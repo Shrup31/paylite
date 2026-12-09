@@ -1,0 +1,7 @@
+
+databaseChangeLog:
+  - include:
+      file: db/changelog/001-create-payments.yaml
+
+  - include:
+      file: db/changelog/002-create-idempotency-keys.yaml
