@@ -10,14 +10,11 @@
 
 ## 1. Introduction
 
-PayLite is a fictional digital payment platform designed to support electronic transactions between customers and
-merchants.
+PayLite is a fictional digital payment platform designed to support electronic transactions between customers and merchants.
 
-This Fees and Charges Policy explains the fees that may apply when users make payments, merchants receive payments,
-funds are settled, or additional payment-related services are used.
+This Fees and Charges Policy explains the fees that may apply when users make payments, merchants receive payments, funds are settled, or additional payment-related services are used.
 
-This document is a proposed policy for the PayLite project. The rates and examples are fictional and do not represent
-Razorpay's pricing or the prices of any actual payment provider.
+This document is a proposed policy for the PayLite project. The rates and examples are fictional and do not represent Razorpay's pricing or the prices of any actual payment provider.
 
 ## 2. Purpose
 
@@ -41,8 +38,7 @@ This policy applies to payment-related services provided through the fictional P
 5. Payment reversals and failed transactions.
 6. Additional platform services, where applicable.
 
-The actual charges applicable to a merchant may depend on the merchant's agreement with PayLite and the payment methods
-enabled for that merchant.
+The actual charges applicable to a merchant may depend on the merchant's agreement with PayLite and the payment methods enabled for that merchant.
 
 ## 4. Types of Fees and Charges
 
@@ -65,8 +61,7 @@ Example:
 - Total fee including illustrative GST: ₹17.70
 - Net amount before other adjustments: ₹982.30
 
-The illustrative tax rate is used only for this example. Actual tax treatment and rates must be determined under
-applicable law.
+The illustrative tax rate is used only for this example. Actual tax treatment and rates must be determined under applicable law.
 
 ### 4.2 Payment Method Charges
 
@@ -74,16 +69,15 @@ Different payment methods may involve different processing costs.
 
 For the initial PayLite project, the following fictional pricing schedule is proposed:
 
-| Payment method |    Proposed processing fee |
-|----------------|---------------------------:|
-| UPI            | 0% platform processing fee |
-| Debit Card     |                       1.5% |
-| Credit Card    |                       1.8% |
-| Net Banking    |                       1.5% |
-| Wallet         |                       1.5% |
+| Payment method | Proposed processing fee |
+|---|---:|
+| UPI | 0% platform processing fee |
+| Debit Card | 1.5% |
+| Credit Card | 1.8% |
+| Net Banking | 1.5% |
+| Wallet | 1.5% |
 
-These are fictional project configuration values, not statements about legally permitted or actual market pricing. In a
-real deployment, payment-method charges must comply with applicable regulations and provider agreements.
+These are fictional project configuration values, not statements about legally permitted or actual market pricing. In a real deployment, payment-method charges must comply with applicable regulations and provider agreements.
 
 ### 4.3 Settlement Charges
 
@@ -101,20 +95,16 @@ For the fictional PayLite platform:
 
 - Customers will not pay a separate fee to request a refund.
 - PayLite will not deduct an undisclosed refund fee from an approved customer refund.
-- Any merchant-side processing cost or non-refundable charge must be clearly stated in the merchant agreement before the
-  transaction.
+- Any merchant-side processing cost or non-refundable charge must be clearly stated in the merchant agreement before the transaction.
 - The refundable amount will be calculated using the original transaction details and applicable refund rules.
 
 Refer to **PL-POL-001 – Refund Policy** for refund eligibility and processing procedures.
 
 ### 4.5 Failed Transaction Charges
 
-If a payment fails and no amount is successfully captured, PayLite will not apply its platform transaction processing
-fee to that unsuccessful payment.
+If a payment fails and no amount is successfully captured, PayLite will not apply its platform transaction processing fee to that unsuccessful payment.
 
-If a customer's account is debited despite a failed or incomplete transaction, the transaction will be reconciled with
-the payment provider or bank. Any eligible reversal or refund will be handled according to the applicable payment
-process.
+If a customer's account is debited despite a failed or incomplete transaction, the transaction will be reconciled with the payment provider or bank. Any eligible reversal or refund will be handled according to the applicable payment process.
 
 ### 4.6 Chargeback and Dispute-Related Charges
 
@@ -145,22 +135,20 @@ Where applicable:
 
 Assume a merchant receives a successful card payment of ₹5,000.
 
-| Description                    |    Amount |
-|--------------------------------|----------:|
-| Transaction amount             | ₹5,000.00 |
-| Processing fee rate            |      1.5% |
-| Processing fee                 |    ₹75.00 |
-| Illustrative GST at 18% on fee |    ₹13.50 |
-| Total fee                      |    ₹88.50 |
-| Net merchant amount            | ₹4,911.50 |
+| Description | Amount |
+|---|---:|
+| Transaction amount | ₹5,000.00 |
+| Processing fee rate | 1.5% |
+| Processing fee | ₹75.00 |
+| Illustrative GST at 18% on fee | ₹13.50 |
+| Total fee | ₹88.50 |
+| Net merchant amount | ₹4,911.50 |
 
-This example assumes that the full transaction amount is eligible for the stated fee and that no other adjustments
-apply.
+This example assumes that the full transaction amount is eligible for the stated fee and that no other adjustments apply.
 
 ## 6. Fee Disclosure
 
-PayLite will display or make available applicable charges before a user confirms a payment or a merchant enters into a
-pricing agreement.
+PayLite will display or make available applicable charges before a user confirms a payment or a merchant enters into a pricing agreement.
 
 Fee disclosures should include:
 
@@ -198,22 +186,21 @@ Customers are responsible for:
 
 ## 9. Fee Deductions and Settlement Reports
 
-Where transaction fees are deducted from merchant funds, PayLite will maintain a transaction-level record of the
-calculation.
+Where transaction fees are deducted from merchant funds, PayLite will maintain a transaction-level record of the calculation.
 
 A merchant settlement report should include:
 
-| Field             | Description                                |
-|-------------------|--------------------------------------------|
-| Transaction ID    | Unique payment reference                   |
-| Gross Amount      | Original successful payment amount         |
-| Fee Rate          | Applicable processing fee rate             |
-| Processing Fee    | Calculated platform fee                    |
-| Tax Amount        | Applicable tax on the fee                  |
+| Field | Description |
+|---|---|
+| Transaction ID | Unique payment reference |
+| Gross Amount | Original successful payment amount |
+| Fee Rate | Applicable processing fee rate |
+| Processing Fee | Calculated platform fee |
+| Tax Amount | Applicable tax on the fee |
 | Other Adjustments | Disclosed additional deductions or credits |
-| Net Settlement    | Amount payable to the merchant             |
-| Settlement ID     | Reference for the settlement batch         |
-| Settlement Date   | Date the settlement was processed          |
+| Net Settlement | Amount payable to the merchant |
+| Settlement ID | Reference for the settlement batch |
+| Settlement Date | Date the settlement was processed |
 
 Merchants should be able to review settlement records through their PayLite dashboard or an authorized report.
 
@@ -232,13 +219,11 @@ The complaint should include:
 
 PayLite will review the transaction record, pricing configuration and applicable agreement.
 
-If an error is confirmed, PayLite will record the correction and communicate the outcome to the affected party. Any
-adjustment will be reflected in the relevant transaction or settlement records.
+If an error is confirmed, PayLite will record the correction and communicate the outcome to the affected party. Any adjustment will be reflected in the relevant transaction or settlement records.
 
 ## 11. Pricing Changes
 
-PayLite may revise its fee schedule due to changes in platform services, payment-provider costs, operational
-requirements or applicable regulations.
+PayLite may revise its fee schedule due to changes in platform services, payment-provider costs, operational requirements or applicable regulations.
 
 For the fictional project, the proposed process is:
 
@@ -246,8 +231,7 @@ For the fictional project, the proposed process is:
 2. The new fee schedule is assigned an effective date.
 3. Affected merchants are notified before the change takes effect.
 4. The previous pricing version is retained for audit purposes.
-5. Transactions are charged according to the pricing configuration applicable at the time of processing, subject to the
-   merchant agreement.
+5. Transactions are charged according to the pricing configuration applicable at the time of processing, subject to the merchant agreement.
 
 ## 12. Prohibited Fee Practices
 
@@ -304,16 +288,13 @@ PayLite will maintain records of:
 - Fee-related complaints and resolutions.
 - Administrator changes to pricing configurations.
 
-Access to financial records will be restricted according to assigned roles and permissions. Records will be retained in
-accordance with the project's retention configuration and applicable legal requirements.
+Access to financial records will be restricted according to assigned roles and permissions. Records will be retained in accordance with the project's retention configuration and applicable legal requirements.
 
 ## 15. Policy Updates
 
-PayLite may update this policy to reflect changes in its services, pricing structure, payment-provider arrangements or
-applicable legal requirements.
+PayLite may update this policy to reflect changes in its services, pricing structure, payment-provider arrangements or applicable legal requirements.
 
-Significant changes will be communicated to affected users and merchants through the platform or another appropriate
-communication channel.
+Significant changes will be communicated to affected users and merchants through the platform or another appropriate communication channel.
 
 The latest approved version will replace earlier versions from its stated effective date.
 
@@ -321,12 +302,9 @@ The latest approved version will replace earlier versions from its stated effect
 
 This document is a fictional policy created for the PayLite academic/software development project.
 
-All fee rates, amounts, examples and operational rules in this document are illustrative project assumptions. They are
-not Razorpay pricing, a representation of any actual payment provider's fees, or a statement that a particular fee may
-legally be charged for every payment method.
+All fee rates, amounts, examples and operational rules in this document are illustrative project assumptions. They are not Razorpay pricing, a representation of any actual payment provider's fees, or a statement that a particular fee may legally be charged for every payment method.
 
-Before a real payment platform is launched, its pricing and fee practices must be reviewed against applicable laws and
-regulations, payment-provider agreements, tax requirements and merchant contracts.
+Before a real payment platform is launched, its pricing and fee practices must be reviewed against applicable laws and regulations, payment-provider agreements, tax requirements and merchant contracts.
 
 ---
 

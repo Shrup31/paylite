@@ -10,17 +10,13 @@
 
 ## 1. Introduction
 
-PayLite is a fictional digital payment platform designed to facilitate secure and convenient online transactions between
-customers and merchants.
+PayLite is a fictional digital payment platform designed to facilitate secure and convenient online transactions between customers and merchants.
 
-This Refund Policy establishes the rules, conditions, procedures and responsibilities associated with refund requests
-initiated through the PayLite platform.
+This Refund Policy establishes the rules, conditions, procedures and responsibilities associated with refund requests initiated through the PayLite platform.
 
-The purpose of this policy is to ensure that refund requests are handled transparently, consistently and within defined
-operational timelines.
+The purpose of this policy is to ensure that refund requests are handled transparently, consistently and within defined operational timelines.
 
-This policy applies to customers, merchants and authorized PayLite administrators involved in payment and refund
-operations.
+This policy applies to customers, merchants and authorized PayLite administrators involved in payment and refund operations.
 
 ## 2. Purpose
 
@@ -44,25 +40,23 @@ This policy applies to the following transaction scenarios:
 5. Eligible disputes resulting in an approved refund.
 6. Payments affected by technical errors.
 
-This policy does not guarantee refunds for every transaction. Each request is evaluated according to its reason,
-transaction status and applicable merchant conditions.
+This policy does not guarantee refunds for every transaction. Each request is evaluated according to its reason, transaction status and applicable merchant conditions.
 
 ## 4. Refund Eligibility
 
 A customer may request a refund under the following circumstances:
 
-| Scenario                          | Refund eligibility                      |
-|-----------------------------------|-----------------------------------------|
-| Duplicate payment                 | Eligible after transaction verification |
-| Order cancelled                   | Subject to merchant cancellation rules  |
-| Service not delivered             | Subject to verification                 |
-| Incorrect amount charged          | Eligible for verified excess amount     |
-| Payment deducted but order failed | Eligible after payment reconciliation   |
-| Customer changes their mind       | Subject to merchant policy              |
-| Unauthorized transaction          | Subject to investigation                |
+| Scenario | Refund eligibility |
+|---|---|
+| Duplicate payment | Eligible after transaction verification |
+| Order cancelled | Subject to merchant cancellation rules |
+| Service not delivered | Subject to verification |
+| Incorrect amount charged | Eligible for verified excess amount |
+| Payment deducted but order failed | Eligible after payment reconciliation |
+| Customer changes their mind | Subject to merchant policy |
+| Unauthorized transaction | Subject to investigation |
 
-PayLite reserves the right to reject requests that do not satisfy the eligibility requirements or contain insufficient
-supporting information.
+PayLite reserves the right to reject requests that do not satisfy the eligibility requirements or contain insufficient supporting information.
 
 ## 5. Refund Types
 
@@ -90,8 +84,7 @@ Example:
 
 ### 5.3 Multiple Partial Refunds
 
-PayLite may support multiple partial refunds against one transaction, provided that the cumulative approved refund
-amount does not exceed the original refundable amount.
+PayLite may support multiple partial refunds against one transaction, provided that the cumulative approved refund amount does not exceed the original refundable amount.
 
 ## 6. Refund Request Procedure
 
@@ -113,31 +106,30 @@ The refund process follows these steps:
 
 PayLite aims to process eligible refund requests within the following indicative timelines.
 
-| Refund stage                     | Target timeline              |
-|----------------------------------|------------------------------|
-| Request acknowledgement          | Within 24 hours              |
-| Initial eligibility verification | Within 2 business days       |
-| Merchant review, where required  | Within 3 business days       |
-| Refund initiation after approval | Within 2 business days       |
-| Bank/payment provider credit     | Typically 5–10 business days |
+| Refund stage | Target timeline |
+|---|---|
+| Request acknowledgement | Within 24 hours |
+| Initial eligibility verification | Within 2 business days |
+| Merchant review, where required | Within 3 business days |
+| Refund initiation after approval | Within 2 business days |
+| Bank/payment provider credit | Typically 5–10 business days |
 
-These are fictional operational targets for the PayLite project, not guaranteed banking timelines. Actual credit times
-may vary depending on the payment method, bank, payment provider and applicable holidays.
+These are fictional operational targets for the PayLite project, not guaranteed banking timelines. Actual credit times may vary depending on the payment method, bank, payment provider and applicable holidays.
 
 ## 8. Refund Status Definitions
 
 Customers can track refund progress through their transaction history.
 
-| Status       | Description                                                  |
-|--------------|--------------------------------------------------------------|
-| Requested    | Customer has submitted a refund request                      |
-| Under Review | Request is being verified                                    |
-| Approved     | Refund request has been accepted                             |
-| Rejected     | Request does not satisfy refund conditions                   |
-| Processing   | Refund instruction has been initiated                        |
-| Processed    | Refund has been successfully processed by the payment system |
-| Failed       | Refund processing was unsuccessful                           |
-| Reversed     | Previously processed refund was reversed or returned         |
+| Status | Description |
+|---|---|
+| Requested | Customer has submitted a refund request |
+| Under Review | Request is being verified |
+| Approved | Refund request has been accepted |
+| Rejected | Request does not satisfy refund conditions |
+| Processing | Refund instruction has been initiated |
+| Processed | Refund has been successfully processed by the payment system |
+| Failed | Refund processing was unsuccessful |
+| Reversed | Previously processed refund was reversed or returned |
 
 A Processed status does not necessarily mean the amount has already appeared in the customer's bank account.
 
@@ -152,8 +144,7 @@ Examples include:
 - Credit cards: Refund to the original card account.
 - Net banking: Refund to the associated bank account.
 
-PayLite may request additional verification if the original payment source is unavailable or a refund cannot be
-completed through the original payment route.
+PayLite may request additional verification if the original payment source is unavailable or a refund cannot be completed through the original payment route.
 
 Refunds will not be redirected to an unrelated account without appropriate verification and authorization.
 
@@ -203,8 +194,7 @@ A refund request may be rejected under the following conditions:
 - The request is identified as fraudulent.
 - The customer cannot provide sufficient information for verification.
 
-The customer will receive a notification explaining the rejection reason, subject to applicable security and legal
-requirements.
+The customer will receive a notification explaining the rejection reason, subject to applicable security and legal requirements.
 
 ## 14. Fraud Prevention and Security
 
@@ -256,8 +246,7 @@ Only authorized personnel can approve or manually initiate refunds according to 
 
 ## 16. Customer Support and Escalation
 
-Customers who experience refund-related problems can raise a support request through the PayLite Help and Support
-section.
+Customers who experience refund-related problems can raise a support request through the PayLite Help and Support section.
 
 Each complaint will receive a unique complaint reference number.
 
@@ -269,15 +258,13 @@ The customer should provide:
 - Refund amount.
 - Description of the issue.
 
-PayLite aims to acknowledge complaints within 24 hours and provide an initial resolution or status update within 5
-business days.
+PayLite aims to acknowledge complaints within 24 hours and provide an initial resolution or status update within 5 business days.
 
 Complex cases may require additional investigation.
 
 ## 17. Policy Updates
 
-PayLite reserves the right to modify this policy to reflect changes in platform functionality, payment processing
-requirements, operational procedures or applicable regulations.
+PayLite reserves the right to modify this policy to reflect changes in platform functionality, payment processing requirements, operational procedures or applicable regulations.
 
 Customers will be informed of significant policy changes through the platform or other available communication channels.
 
@@ -287,11 +274,9 @@ The latest published version will replace previous versions.
 
 This document is a fictional policy created for the PayLite academic/software development project.
 
-It does not represent an actual refund policy of an operating payment company and should not be treated as legal or
-regulatory advice.
+It does not represent an actual refund policy of an operating payment company and should not be treated as legal or regulatory advice.
 
-Actual deployment of a payment platform would require review against applicable laws, regulatory requirements, payment
-provider agreements and merchant contracts.
+Actual deployment of a payment platform would require review against applicable laws, regulatory requirements, payment provider agreements and merchant contracts.
 
 ---
 

@@ -1,8 +1,0 @@
-{
-  "merchantId": "11111111-1111-1111-1111-111111111111",
-  "currency": "INR",
-  "amount": 500.00,
-  "fee": 10.00,
-  "net": 490.00,
-  "description": "Partial refund"
-}

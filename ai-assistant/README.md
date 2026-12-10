@@ -2,22 +2,16 @@
 
 ## Project Purpose
 
-PayLite AI Assistant is the conversational AI service for the PayLite multi-module payment platform. It provides
-merchants and internal operators with natural-language assistance for querying payment statuses, inspecting ledger
-balances, explaining payment declines, initiating refunds, and answering policy questions using Retrieval-Augmented
-Generation (RAG) and tool calling over PayLite domain services.
+PayLite AI Assistant is the conversational AI service for the PayLite multi-module payment platform. It provides merchants and internal operators with natural-language assistance for querying payment statuses, inspecting ledger balances, explaining payment declines, initiating refunds, and answering policy questions using Retrieval-Augmented Generation (RAG) and tool calling over PayLite domain services.
 
 ## Module Responsibilities
 
 - `app/api/` — HTTP API endpoints (including chat endpoints).
 - `app/auth/` — JWT verification and request authentication handling.
-- `app/rag/` — Document loading, text splitting, embeddings generation, vector store management, and retrieval for
-  PayLite policy documents.
+- `app/rag/` — Document loading, text splitting, embeddings generation, vector store management, and retrieval for PayLite policy documents.
 - `app/llm/` — LLM client integration, prompt templates, and agent orchestration.
-- `app/mcp/` — Model Context Protocol (MCP) server and tool definitions (`search_policies`, `get_payment_status`,
-  `list_recent_payments`, `get_balance`, `create_refund`).
-- `app/clients/` — Asynchronous HTTP clients communicating with PayLite backend modules (`payments`, `ledger`,
-  `invoices`).
+- `app/mcp/` — Model Context Protocol (MCP) server and tool definitions (`search_policies`, `get_payment_status`, `list_recent_payments`, `get_balance`, `create_refund`).
+- `app/clients/` — Asynchronous HTTP clients communicating with PayLite backend modules (`payments`, `ledger`, `invoices`).
 - `app/services/` — Business orchestration services (`chat_service`, `refund_service`, `decline_explainer`).
 - `app/schemas/` — Pydantic request/response and domain data schemas.
 - `app/config/` — Typed application configuration and environment settings.
@@ -145,7 +139,6 @@ Copy-Item .env.example .env
 ```
 
 Key environment variables:
-
 - `APP_NAME`, `APP_ENV`, `DEBUG`, `HOST`, `PORT` — FastAPI server settings.
 - `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL` — LLM provider configuration.
 - `EMBEDDING_MODEL`, `VECTOR_STORE_PATH` — RAG embedding and vector index storage settings.
@@ -155,18 +148,15 @@ Key environment variables:
 - `USE_MOCK_BACKEND`, `MOCK_BACKEND_PATH` — Mock backend toggle and path.
 - `CHAT_HISTORY_PATH` — Local chat history database path.
 
-> **Note:** Never commit `.env` or real secrets/API keys/JWT keys to version control. `.env` is excluded via
-> `.gitignore`.
+> **Note:** Never commit `.env` or real secrets/API keys/JWT keys to version control. `.env` is excluded via `.gitignore`.
 
 ## Shared Mock Backend Note
 
-The shared mock backend lives in the repository root `tools/` directory (`paylite/tools/`), referenced by
-`MOCK_BACKEND_PATH=../tools`. Do not create a duplicate mock backend inside `ai-assistant/`.
+The shared mock backend lives in the repository root `tools/` directory (`paylite/tools/`), referenced by `MOCK_BACKEND_PATH=../tools`. Do not create a duplicate mock backend inside `ai-assistant/`.
 
 ## Running the Application
 
-> **Note:** This repository branch sets up the project skeleton only. The FastAPI application entrypoint (`app/main.py`)
-> and feature modules will be implemented in subsequent feature branches.
+> **Note:** This repository branch sets up the project skeleton only. The FastAPI application entrypoint (`app/main.py`) and feature modules will be implemented in subsequent feature branches.
 
 Once `app/main.py` is implemented in a later feature branch, start the development server with:
 
@@ -178,7 +168,6 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 
 Follow feature branch naming for incremental delivery:
 
-- `feature/<short-kebab-case-description>` (for example, `feature/ai-assistant-setup`, `feature/rag-pipeline`,
-  `feature/mcp-tools`)
+- `feature/<short-kebab-case-description>` (for example, `feature/ai-assistant-setup`, `feature/rag-pipeline`, `feature/mcp-tools`)
 - `fix/<short-kebab-case-description>` for bug fixes
 - Branch from `develop` and target `develop` for feature pull requests.
