@@ -1,0 +1,21 @@
+.env
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+*.log
+
+# Generated vector database and indexes
+storage/
+vector_db/
+*.faiss
+*.index
+
+# IDE
+.vscode/
+.idea/
