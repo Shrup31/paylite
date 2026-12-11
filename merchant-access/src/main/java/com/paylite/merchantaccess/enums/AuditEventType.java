@@ -1,0 +1,22 @@
+package com.paylite.merchantaccess.enums;
+
+public enum AuditEventType {
+
+    LOGIN_SUCCESS,
+    LOGIN_FAILED,
+    ACCOUNT_LOCKED,
+
+    MERCHANT_REGISTERED,
+    MERCHANT_APPROVED,
+    MERCHANT_REJECTED,
+    MERCHANT_SUSPENDED,
+    MERCHANT_REACTIVATED,
+
+    USER_CREATED,
+    USER_UPDATED,
+    USER_DISABLED,
+    ROLE_CHANGED,
+
+    LOGOUT,
+    REFRESH_TOKEN_REUSE_DETECTED
+}
