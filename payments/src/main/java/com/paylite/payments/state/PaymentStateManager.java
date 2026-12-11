@@ -17,32 +17,33 @@ public class PaymentStateManager {
 
     public PaymentStateManager(List<PaymentState> paymentStates) {
 
-        Map<PaymentStatus, PaymentState> registry =
+        // Register each state implementation against its payment status.
+        Map<PaymentStatus, PaymentState> stateMap =
                 new EnumMap<>(PaymentStatus.class);
-
+        //An EnumMap is a specialized Java map designed for enum keys.
         for (PaymentState state : paymentStates) {
 
-            if (registry.putIfAbsent(
-                    state.getStatus(), state) != null) {
-
+            // Prevent multiple implementations for the same payment status.
+            if (stateMap.putIfAbsent(state.getStatus(), state) != null) {
                 throw new IllegalStateException(
                         "Duplicate payment state: " + state.getStatus()
                 );
             }
         }
 
-        this.states = Map.copyOf(registry);
+        // Prevent modification of the state registry after initialization.
+        this.states = Map.copyOf(stateMap);
     }
 
+    // Resolve the state implementation based on the current payment status.
     private PaymentState getState(Payment payment) {
-
         PaymentState state = states.get(payment.getStatus());
 
         if (state == null) {
             throw new PaymentException(
                     HttpStatus.CONFLICT,
                     "INVALID_PAYMENT_STATUS",
-                    "Operation not supported in current payment status."
+                    "Unsupported payment status: " + payment.getStatus()
             );
         }
 
@@ -59,5 +60,17 @@ public class PaymentStateManager {
 
     public void fail(Payment payment) {
         getState(payment).fail(payment);
+    }
+
+    public void cancel(Payment payment) {
+        getState(payment).cancel(payment);
+    }
+
+    public void partialRefund(Payment payment) {
+        getState(payment).partialRefund(payment);
+    }
+
+    public void fullRefund(Payment payment) {
+        getState(payment).fullRefund(payment);
     }
 }

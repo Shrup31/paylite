@@ -12,6 +12,7 @@ public class AuthorizedState implements PaymentState {
         return PaymentStatus.AUTHORIZED;
     }
 
+    // Allow payment capture only after successful authorization.
     @Override
     public void capture(Payment payment) {
         payment.setStatus(PaymentStatus.CAPTURED);
