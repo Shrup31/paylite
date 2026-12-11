@@ -30,10 +30,13 @@ Generation (RAG) and tool calling over PayLite domain services.
 - **Language:** Python 3.11+
 - **Web Framework:** FastAPI + Uvicorn
 - **Validation & Settings:** Pydantic, `pydantic-settings`, `python-dotenv`
+- **Document Parsing & Chunking:** PyMuPDF (`fitz`), custom recursive character text splitter
+- **Embeddings:** Sentence Transformers (`BAAI/bge-base-en-v1.5`)
+- **Vector Search & Storage:** FAISS (`IndexFlatIP` similarity index) + ChromaDB (persistent document, metadata, and embedding store)
 - **HTTP Client:** HTTPX
 - **Authentication:** PyJWT (`PyJWT[crypto]`)
 - **Testing:** `pytest`, `pytest-asyncio`
-- *(RAG, LLM, and MCP dependencies will be added in their respective feature branches.)*
+- *(LLM, query retrieval, and MCP tool implementations will be added in their respective feature branches.)*
 
 ## Directory Structure Overview
 
@@ -51,10 +54,13 @@ ai-assistant/
 │   ├── rag/
 │   │   ├── __init__.py
 │   │   ├── document_loader.py
-│   │   ├── text_splitter.py
 │   │   ├── embeddings.py
-│   │   ├── vector_store.py
-│   │   └── retriever.py
+│   │   ├── indexer.py
+│   │   ├── models.py
+│   │   ├── preprocessor.py
+│   │   ├── retriever.py
+│   │   ├── text_splitter.py
+│   │   └── vector_store.py
 │   ├── llm/
 │   │   ├── __init__.py
 │   │   ├── llm_client.py
@@ -148,7 +154,10 @@ Key environment variables:
 
 - `APP_NAME`, `APP_ENV`, `DEBUG`, `HOST`, `PORT` — FastAPI server settings.
 - `LLM_PROVIDER`, `LLM_API_KEY`, `LLM_MODEL` — LLM provider configuration.
-- `EMBEDDING_MODEL`, `VECTOR_STORE_PATH` — RAG embedding and vector index storage settings.
+- `EMBEDDING_MODEL`, `EMBEDDING_BATCH_SIZE` — Sentence Transformers embedding model (`BAAI/bge-base-en-v1.5`) and batch size.
+- `CHUNK_SIZE`, `CHUNK_OVERLAP` — Recursive character chunking parameters (defaults: `800` and `150`).
+- `CHROMA_PERSIST_DIR`, `CHROMA_COLLECTION` — Persistent ChromaDB directory and collection name.
+- `FAISS_INDEX_DIR`, `POLICY_DOCUMENT_DIR` — Persisted FAISS index directory and source policy documents directory.
 - `JWT_PUBLIC_KEY_PATH`, `JWT_ALGORITHM` — JWT verification configuration.
 - `PAYMENTS_API_URL`, `LEDGER_API_URL`, `INVOICES_API_URL` — PayLite backend module URLs.
 - `INTERNAL_API_TOKEN` — Internal service-to-service token.
@@ -162,6 +171,68 @@ Key environment variables:
 
 The shared mock backend lives in the repository root `tools/` directory (`paylite/tools/`), referenced by
 `MOCK_BACKEND_PATH=../tools`. Do not create a duplicate mock backend inside `ai-assistant/`.
+
+## RAG Document Indexing Workflow
+
+The RAG pipeline is split into an **Indexing Phase** (implemented here) and a separate **Query Phase** (upcoming):
+
+```text
+Input Documents (PDF, MD, TXT)
+      │
+      ▼
+DocumentLoader (PyMuPDF page-by-page for PDFs, UTF-8 for MD/TXT)
+      │
+      ▼
+TextPreprocessor (Unicode NFC, whitespace/blank-line normalization)
+      │
+      ▼
+RecursiveTextSplitter (chunk_size=800, chunk_overlap=150 + deterministic metadata)
+      │
+      ▼
+EmbeddingGenerator (BAAI/bge-base-en-v1.5, batched, L2-normalized)
+      │
+      ├─────────────────────────┐
+      ▼                         ▼
+ChromaVectorStore          FaissIndexStore
+(Persistent storage of     (IndexFlatIP cosine index +
+ text, metadata, vectors)   id_mapping.json on disk)
+```
+
+- **ChromaDB** is the persistent source of truth for chunk IDs, chunk text, scalar metadata, and embeddings.
+- **FAISS** (`IndexFlatIP`) is the persisted semantic vector search index paired with `id_mapping.json`, and can be rebuilt from ChromaDB at any time.
+- **Repeatable indexing:** Each document's SHA-256 `file_hash` is tracked in metadata. Unchanged documents are skipped on re-runs, modified documents replace their old chunks, and `IndexingService` keeps ChromaDB and FAISS synchronized.
+
+### Running Document Ingestion
+
+From `paylite/ai-assistant` with the virtual environment activated:
+
+```powershell
+# Index all policy documents from POLICY_DOCUMENT_DIR (default: data/policies)
+python -m scripts.ingest_documents
+
+# Index a specific file or custom directory
+python -m scripts.ingest_documents --path data/policies/PayLite_Refund_Policy.md
+
+# Force re-embedding of unchanged documents
+python -m scripts.ingest_documents --force
+
+# Remove stale chunks for deleted source documents and resync FAISS
+python -m scripts.ingest_documents --remove-missing
+
+# Rebuild FAISS index directly from ChromaDB
+python -m scripts.ingest_documents --rebuild-faiss
+
+# Delete a specific document from the index
+python -m scripts.ingest_documents --delete-document PayLite_Refund_Policy.md
+```
+
+### Running Tests
+
+```powershell
+pytest tests/test_rag.py -v
+```
+
+*(To also run the optional real-model integration test with `BAAI/bge-base-en-v1.5`, set `RUN_RAG_INTEGRATION_TESTS=1` before running `pytest`.)*
 
 ## Running the Application
 
