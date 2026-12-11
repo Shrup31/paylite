@@ -1,0 +1,83 @@
+databaseChangeLog:
+  - changeSet:
+      id: 004-update-idempotency-keys
+      author: paylite
+
+      preConditions:
+        - onFail: HALT
+        - sqlCheck:
+            expectedResult: "0"
+            sql: SELECT COUNT(*) FROM idempotency_keys
+
+      changes:
+        - dropTable:
+            tableName: idempotency_keys
+
+        - createTable:
+            tableName: idempotency_keys
+            columns:
+              - column:
+                  name: id
+                  type: UUID
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+
+              - column:
+                  name: idempotency_key
+                  type: VARCHAR(255)
+                  constraints:
+                    nullable: false
+
+              - column:
+                  name: operation
+                  type: VARCHAR(20)
+                  constraints:
+                    nullable: false
+
+              - column:
+                  name: payment_id
+                  type: UUID
+                  constraints:
+                    nullable: false
+
+              - column:
+                  name: request_fingerprint
+                  type: VARCHAR(64)
+
+              - column:
+                  name: response_body
+                  type: TEXT
+                  constraints:
+                    nullable: false
+
+              - column:
+                  name: http_status
+                  type: INTEGER
+                  constraints:
+                    nullable: false
+
+              - column:
+                  name: created_at
+                  type: TIMESTAMP WITH TIME ZONE
+                  constraints:
+                    nullable: false
+
+        - addForeignKeyConstraint:
+            baseTableName: idempotency_keys
+            baseColumnNames: payment_id
+            referencedTableName: payments
+            referencedColumnNames: id
+            constraintName: fk_idempotency_payment
+
+        - addUniqueConstraint:
+            tableName: idempotency_keys
+            columnNames: idempotency_key, operation
+            constraintName: uk_idempotency_key_operation
+
+        - createIndex:
+            tableName: idempotency_keys
+            indexName: idx_idempotency_payment_id
+            columns:
+              - column:
+                  name: payment_id
