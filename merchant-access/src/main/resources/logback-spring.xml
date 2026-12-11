@@ -2,7 +2,7 @@
 
 <configuration>
 
-    <property name="LOG_DIR" value="logs"/>
+    <springProperty name="EMAIL_LOG_DIR" source="paylite.email.log-directory" defaultValue="logs"/>
 
     <appender name="CONSOLE"
               class="ch.qos.logback.core.ConsoleAppender">
@@ -21,7 +21,7 @@
     <appender name="EMAIL_FILE"
               class="ch.qos.logback.core.FileAppender">
 
-        <file>${LOG_DIR}/emails.log</file>
+        <file>${EMAIL_LOG_DIR}/emails.log</file>
 
         <append>true</append>
 

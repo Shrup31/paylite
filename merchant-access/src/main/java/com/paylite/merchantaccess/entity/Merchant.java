@@ -8,6 +8,7 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 @Entity
@@ -56,13 +57,36 @@ public class Merchant {
     }
 
 
-    // Business method
     public void changeStatus(
             MerchantStatus newStatus,
             Instant now
     ) {
-        this.status = newStatus;
-        this.updatedAt = now;
+        MerchantState state = state();
+        MerchantStatus next = switch (Objects.requireNonNull(newStatus, "newStatus")) {
+            case ACTIVE -> state.activate();
+            case REJECTED -> state.reject();
+            case SUSPENDED -> state.suspend();
+            case PENDING -> throw state.invalidTransition(newStatus);
+        };
+        apply(next, now);
+    }
+
+    public void approve(Instant now) {
+        apply(state().approve(), now);
+    }
+
+    public void reactivate(Instant now) {
+        apply(state().reactivate(), now);
+    }
+
+    private MerchantState state() {
+        return MerchantState.valueOf(status.name());
+    }
+
+    private void apply(MerchantStatus next, Instant now) {
+        Objects.requireNonNull(now, "now");
+        status = next;
+        updatedAt = now;
     }
 
 

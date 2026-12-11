@@ -18,3 +18,7 @@ spring:
 
   liquibase:
     enabled: true
+
+paylite:
+  email:
+    log-directory: "${java.io.tmpdir}/paylite-email-tests/${random.uuid}"
