@@ -1,5 +1,5 @@
 server:
-  port: ${SERVER_PORT:8085}
+  port: ${SERVER_PORT:8086}
 
 spring:
   application:
@@ -37,7 +37,7 @@ paylite:
     read-timeout: PT3S
   security:
     public-key-location: ${PAYLITE_JWT_PUBLIC_KEY_LOCATION:}
-  public-base-url: ${PAYLITE_PUBLIC_BASE_URL:http://localhost:8085}
+  public-base-url: ${PAYLITE_PUBLIC_BASE_URL:http://localhost:8086}
 
 logging:
   pattern:
