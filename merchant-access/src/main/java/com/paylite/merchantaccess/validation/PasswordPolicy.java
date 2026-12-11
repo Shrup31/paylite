@@ -13,7 +13,7 @@ public class PasswordPolicy {
 
     private static final int MIN_LENGTH = 15;
 
-    private static final int MAX_UTF8_BYTES = 72;
+    public static final int MAX_UTF8_BYTES = 72;
 
 
     public void validate(String password) {

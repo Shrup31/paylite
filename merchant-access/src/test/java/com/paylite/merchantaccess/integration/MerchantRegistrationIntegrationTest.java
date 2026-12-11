@@ -23,6 +23,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import com.paylite.merchantaccess.support.TestJwtKeys;
 import org.springframework.test.context.TestPropertySource;
 
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
@@ -51,6 +53,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
+@ContextConfiguration(initializers = TestJwtKeys.class)
 @TestPropertySource(properties = {
 
         "spring.datasource.url=jdbc:h2:mem:merchant_registration_test;"

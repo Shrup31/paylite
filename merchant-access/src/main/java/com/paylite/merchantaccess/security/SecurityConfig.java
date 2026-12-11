@@ -19,6 +19,7 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 
@@ -27,12 +28,18 @@ import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
+import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
 
 import java.io.IOException;
 
 @Configuration
 @EnableWebSecurity
+@EnableMethodSecurity
 public class SecurityConfig {
 
     private final ProblemDetailsFactory problemFactory;
@@ -60,8 +67,20 @@ public class SecurityConfig {
 
     @Bean
     public SecurityFilterChain securityFilterChain(
-            HttpSecurity http
+            HttpSecurity http,
+            JwtAuthenticationConverter payliteJwtAuthenticationConverter
     ) throws Exception {
+
+        var paths = PathPatternRequestMatcher.withDefaults();
+        var tokenExchanges = new OrRequestMatcher(
+                paths.matcher(HttpMethod.POST, "/api/v1/auth/login"),
+                paths.matcher(HttpMethod.POST, "/api/v1/auth/refresh"),
+                paths.matcher(HttpMethod.POST, "/api/v1/auth/logout")
+        );
+        var bearerTokens = new DefaultBearerTokenResolver();
+        AuthenticationEntryPoint bearerRequired = (request, response, exception) ->
+                writeProblem(request, response, HttpStatus.UNAUTHORIZED, ErrorCode.INVALID_TOKEN,
+                        "Authentication required");
 
         http
 
@@ -85,6 +104,8 @@ public class SecurityConfig {
                 )
 
                 .authorizeHttpRequests(auth -> auth
+
+                        .requestMatchers(tokenExchanges).permitAll()
 
                         // Public merchant registration
                         .requestMatchers(
@@ -114,31 +135,14 @@ public class SecurityConfig {
                         )
                         .permitAll()
 
-                        // Protect all other endpoints
-                        // until JWT security is implemented
+                        // Future business routes must opt in with their required authorities.
                         .anyRequest()
                         .denyAll()
                 )
 
                 .exceptionHandling(errors -> errors
 
-                        .authenticationEntryPoint(
-
-                                (request, response, exception) ->
-
-                                        writeProblem(
-
-                                                request,
-
-                                                response,
-
-                                                HttpStatus.UNAUTHORIZED,
-
-                                                ErrorCode.INVALID_TOKEN,
-
-                                                "Authentication required"
-                                        )
-                        )
+                        .authenticationEntryPoint(bearerRequired)
 
                         .accessDeniedHandler(
 
@@ -157,7 +161,12 @@ public class SecurityConfig {
                                                 "Access denied"
                                         )
                         )
-                );
+                )
+                .oauth2ResourceServer(resource -> resource
+                        .authenticationEntryPoint(bearerRequired)
+                        .bearerTokenResolver(request -> tokenExchanges.matches(request)
+                                ? null : bearerTokens.resolve(request))
+                        .jwt(jwt -> jwt.jwtAuthenticationConverter(payliteJwtAuthenticationConverter)));
 
         return http.build();
     }

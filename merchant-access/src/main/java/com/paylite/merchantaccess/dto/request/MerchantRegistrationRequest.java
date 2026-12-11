@@ -5,7 +5,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
-import java.util.Locale;
+import static com.paylite.merchantaccess.validation.EmailNormalization.normalizeEmail;
 
 public record MerchantRegistrationRequest(
 
@@ -100,17 +100,6 @@ public record MerchantRegistrationRequest(
                 ? null
 
                 : value.strip();
-    }
-
-
-    private static String normalizeEmail(String email) {
-
-        return email == null
-
-                ? null
-
-                : email.strip()
-                .toLowerCase(Locale.ROOT);
     }
 
 

@@ -23,6 +23,19 @@ public interface RefreshTokenRepository
             String tokenHash
     );
 
+    interface SessionCandidate extends UserRepository.AuthCandidate {
+        UUID getTokenId();
+    }
+
+    @Query("""
+            SELECT t.id AS tokenId, u.id AS userId, m.id AS merchantId
+            FROM RefreshToken t
+            JOIN t.user u
+            LEFT JOIN u.merchant m
+            WHERE t.tokenHash = :tokenHash
+            """)
+    Optional<SessionCandidate> findSessionCandidate(@Param("tokenHash") String tokenHash);
+
 
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
@@ -51,10 +64,10 @@ public interface RefreshTokenRepository
     );
 
 
-    @Modifying(flushAutomatically = true)
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("""
             UPDATE RefreshToken t
-            SET t.revokedAt = :revokedAt
+            SET t.revokedAt = CASE WHEN t.issuedAt > :revokedAt THEN t.issuedAt ELSE :revokedAt END
             WHERE t.sessionId = :sessionId
               AND t.revokedAt IS NULL
             """)
@@ -66,10 +79,10 @@ public interface RefreshTokenRepository
     );
 
 
-    @Modifying(flushAutomatically = true)
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("""
             UPDATE RefreshToken t
-            SET t.revokedAt = :revokedAt
+            SET t.revokedAt = CASE WHEN t.issuedAt > :revokedAt THEN t.issuedAt ELSE :revokedAt END
             WHERE t.user.id = :userId
               AND t.revokedAt IS NULL
             """)
@@ -81,10 +94,10 @@ public interface RefreshTokenRepository
     );
 
 
-    @Modifying(flushAutomatically = true)
+    @Modifying(flushAutomatically = true, clearAutomatically = true)
     @Query("""
             UPDATE RefreshToken t
-            SET t.revokedAt = :revokedAt
+            SET t.revokedAt = CASE WHEN t.issuedAt > :revokedAt THEN t.issuedAt ELSE :revokedAt END
             WHERE t.user.id IN (
                 SELECT u.id
                 FROM User u
