@@ -17,6 +17,8 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.ContextConfiguration;
+import com.paylite.merchantaccess.support.TestJwtKeys;
 
 import org.springframework.transaction.annotation.Transactional;
 
@@ -31,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest
 @ActiveProfiles("test")
+@ContextConfiguration(initializers = TestJwtKeys.class)
 @Transactional
 class EntityRepositoryIntegrationTest {
 

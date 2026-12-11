@@ -15,6 +15,8 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
 
 import org.springframework.web.bind.MethodArgumentNotValidException;
 
@@ -246,6 +248,12 @@ public class GlobalExceptionHandler
             HttpServletRequest request
     ) {
 
+        if (exception instanceof AccessDeniedException denied) {
+            throw denied;
+        }
+        if (exception instanceof AuthenticationException unauthenticated) {
+            throw unauthenticated;
+        }
         // Do not log arbitrary exception messages
         // or request contents containing credentials.
 

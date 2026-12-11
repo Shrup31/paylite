@@ -74,3 +74,18 @@ logging:
 
     org.hibernate.orm.jdbc.bind: OFF
     org.hibernate.engine.jdbc.spi.SqlExceptionHelper: OFF
+
+paylite:
+  auth:
+    jwt:
+      issuer: ${PAYLITE_JWT_ISSUER:paylite-merchant-access}
+      audience: ${PAYLITE_JWT_AUDIENCE:paylite-api}
+      access-lifetime: ${PAYLITE_JWT_ACCESS_LIFETIME:5m}
+      refresh-lifetime: ${PAYLITE_JWT_REFRESH_LIFETIME:7d}
+      private-key-location: ${PAYLITE_JWT_PRIVATE_KEY_LOCATION:}
+      public-key-location: ${PAYLITE_JWT_PUBLIC_KEY_LOCATION:}
+    bootstrap:
+      enabled: ${PAYLITE_BOOTSTRAP_ENABLED:false}
+      email: ${PAYLITE_BOOTSTRAP_EMAIL:}
+      password: ${PAYLITE_BOOTSTRAP_PASSWORD:}
+      full-name: ${PAYLITE_BOOTSTRAP_FULL_NAME:Platform Administrator}

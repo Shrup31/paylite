@@ -14,6 +14,7 @@ import org.springframework.data.jpa.repository.Query;
 
 import org.springframework.data.repository.query.Param;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -23,6 +24,29 @@ public interface UserRepository
 
     Optional<User> findByEmail(String email);
 
+    interface AuthCandidate {
+        UUID getUserId();
+        UUID getMerchantId();
+    }
+
+    @Query("""
+            SELECT u.id AS userId, m.id AS merchantId
+            FROM User u
+            LEFT JOIN u.merchant m
+            WHERE u.email = :email
+            """)
+    Optional<AuthCandidate> findAuthCandidateByEmail(@Param("email") String email);
+
+    @Query("""
+            SELECT u.id AS userId, m.id AS merchantId
+            FROM User u
+            LEFT JOIN u.merchant m
+            WHERE u.id = :id
+            """)
+    Optional<AuthCandidate> findAuthCandidateById(@Param("id") UUID id);
+
+    @Query("SELECT u.id FROM User u WHERE u.merchant.id = :merchantId ORDER BY u.id")
+    List<UUID> findIdsByMerchantId(@Param("merchantId") UUID merchantId);
 
     boolean existsByEmail(String email);
 
