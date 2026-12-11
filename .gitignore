@@ -4,3 +4,19 @@
 # IDE
 .idea/
 .vscode/
+**/data/
+**/target/
+*.pem
+!**/src/main/resources/keys/module1-public.pem
+.DS_Store
+# IntelliJ IDEA
+.idea/
+
+# macOS
+.DS_Store
+
+# Maven
+target/
+
+# Logs
+*.log

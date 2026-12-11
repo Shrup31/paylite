@@ -1,0 +1,50 @@
+databaseChangeLog:
+  - changeSet:
+      id: 003-create-payment-attempts
+      author: abhishek
+      changes:
+        - createTable:
+            tableName: payment_attempts
+            columns:
+              - column:
+                  name: id
+                  type: UUID
+                  constraints:
+                    primaryKey: true
+                    nullable: false
+
+              - column:
+                  name: payment_id
+                  type: UUID
+                  constraints:
+                    nullable: false
+
+              - column:
+                  name: result
+                  type: VARCHAR(30)
+                  constraints:
+                    nullable: false
+
+              - column:
+                  name: card_last_four
+                  type: VARCHAR(4)
+
+              - column:
+                  name: created_at
+                  type: TIMESTAMP WITH TIME ZONE
+                  constraints:
+                    nullable: false
+
+        - addForeignKeyConstraint:
+            baseTableName: payment_attempts
+            baseColumnNames: payment_id
+            referencedTableName: payments
+            referencedColumnNames: id
+            constraintName: fk_payment_attempts_payment
+
+        - createIndex:
+            tableName: payment_attempts
+            indexName: idx_payment_attempts_payment_id
+            columns:
+              - column:
+                  name: payment_id
