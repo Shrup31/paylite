@@ -65,6 +65,34 @@ class EntityRepositoryIntegrationTest {
 
 
     // TEST 1: Verify predefined roles and permissions
+    @Test
+    void validAndInvalidTransitionsRoundTripThroughJpa() {
+        Merchant pending = merchantRepository.saveAndFlush(
+                new Merchant("Lifecycle fixture", "lifecycle@example.test", now));
+        UUID id = pending.getId();
+        entityManager.clear();
+
+        Merchant reloaded = merchantRepository.findById(id).orElseThrow();
+        Instant approvalTime = now.plusSeconds(1);
+        reloaded.approve(approvalTime);
+        merchantRepository.flush();
+        entityManager.clear();
+
+        Merchant active = merchantRepository.findById(id).orElseThrow();
+        assertEquals(MerchantStatus.ACTIVE, active.getStatus());
+        assertEquals(approvalTime, active.getUpdatedAt());
+        assertThrows(IllegalStateException.class,
+                () -> active.changeStatus(MerchantStatus.REJECTED, approvalTime.plusSeconds(1)));
+        merchantRepository.flush();
+        entityManager.clear();
+
+        Merchant unchanged = merchantRepository.findById(id).orElseThrow();
+        assertEquals(MerchantStatus.ACTIVE, unchanged.getStatus());
+        assertEquals(approvalTime, unchanged.getUpdatedAt());
+        assertEquals(now, unchanged.getCreatedAt());
+    }
+
+    // TEST 1: Verify predefined roles and permissions
 
     @Test
     void shouldLoadRoleAndPermissions() {

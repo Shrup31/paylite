@@ -12,6 +12,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -29,6 +30,24 @@ class MerchantAccessApplicationTests {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Test
+    void liquibaseTracksExactlyTheExistingChangesetsAndRequiredConstraints() {
+        assertThat(jdbcTemplate.queryForList("""
+                SELECT id FROM MERCHANT_ACCESS.DATABASECHANGELOG ORDER BY orderexecuted
+                """, String.class)).containsExactly("001-create-tables", "002-seed-roles-permissions");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT locked FROM MERCHANT_ACCESS.DATABASECHANGELOGLOCK WHERE id = 1
+                """, Boolean.class)).isFalse();
+        assertThat(jdbcTemplate.queryForList("""
+                SELECT LOWER(constraint_name) || ':' || constraint_type
+                FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS
+                WHERE LOWER(constraint_schema) = 'merchant_access'
+                """, String.class)).contains(
+                "uq_merchants_email:UNIQUE", "uq_users_email:UNIQUE", "ck_merchants_status:CHECK",
+                "fk_users_merchant:FOREIGN KEY", "fk_users_role:FOREIGN KEY", "ck_users_failed:CHECK",
+                "fk_rp_role:FOREIGN KEY", "fk_rp_permission:FOREIGN KEY", "fk_refresh_user:FOREIGN KEY");
+    }
 
 
     @Test
