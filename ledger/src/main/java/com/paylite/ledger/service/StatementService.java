@@ -15,17 +15,25 @@ import org.springframework.http.HttpStatus;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
 public class StatementService {
+    private static final Set<String> ALLOWED_SORT_FIELDS = Set.of("createdAt", "amount", "entryType", "currency", "id");
+
     private final JournalEntryRepository entries;
     private final AccountService accounts;
 
     @Transactional(readOnly = true)
     public PageResponse<StatementEntryResponse> statement(UUID id, LocalDate from, LocalDate to, Pageable p, CurrentUser u) {
         accounts.getForUser(id, u);
+        p.getSort().forEach(order -> {
+            if (!ALLOWED_SORT_FIELDS.contains(order.getProperty())) {
+                throw new LedgerException(HttpStatus.BAD_REQUEST, "INVALID_SORT", "Invalid sort field");
+            }
+        });
         if (from != null && to != null && from.isAfter(to))
             throw new LedgerException(HttpStatus.BAD_REQUEST, "INVALID_DATE_RANGE", "from must be on or before to");
         if (LocalDate.MAX.equals(from) || LocalDate.MAX.equals(to))
