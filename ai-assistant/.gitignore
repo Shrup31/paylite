@@ -10,12 +10,21 @@ __pycache__/
 htmlcov/
 *.log
 
-# Generated vector database and indexes
+# Generated vector database, indexes, models, and temporary artifacts
 storage/
 vector_db/
+faiss_index/
 *.faiss
 *.index
+.cache/
+hf_cache/
+models/
+*.bin
+*.safetensors
+*.tmp
 
 # IDE
 .vscode/
 .idea/
+
+chroma_output.txt
