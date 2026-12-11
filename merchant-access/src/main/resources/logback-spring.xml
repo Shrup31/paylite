@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<configuration>
+
+    <property name="LOG_DIR" value="logs"/>
+
+    <appender name="CONSOLE"
+              class="ch.qos.logback.core.ConsoleAppender">
+
+        <encoder>
+
+            <pattern>
+                %d{yyyy-MM-dd HH:mm:ss.SSS,UTC} UTC [%thread] %-5level [correlationId=%X{correlationId:--}] %logger{36} - %msg%n
+            </pattern>
+
+        </encoder>
+
+    </appender>
+
+
+    <appender name="EMAIL_FILE"
+              class="ch.qos.logback.core.FileAppender">
+
+        <file>${LOG_DIR}/emails.log</file>
+
+        <append>true</append>
+
+        <encoder>
+
+            <pattern>
+                %d{yyyy-MM-dd HH:mm:ss.SSS,UTC} UTC [correlationId=%X{correlationId:--}] %msg%n
+            </pattern>
+
+        </encoder>
+
+    </appender>
+
+
+    <logger name="paylite.email"
+            level="INFO"
+            additivity="false">
+
+        <appender-ref ref="EMAIL_FILE"/>
+
+    </logger>
+
+
+    <root level="INFO">
+
+        <appender-ref ref="CONSOLE"/>
+
+    </root>
+
+</configuration>

@@ -1,0 +1,76 @@
+server:
+  port: 8081
+  address: 127.0.0.1
+
+spring:
+  application:
+    name: merchant-access
+
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
+
+  datasource:
+    url: "jdbc:h2:file:./data/merchant-access-local;MODE=PostgreSQL;DEFAULT_NULL_ORDERING=HIGH;INIT=CREATE SCHEMA IF NOT EXISTS MERCHANT_ACCESS"
+
+    driver-class-name: org.h2.Driver
+
+    username: ${PAYLITE_DB_USERNAME:sa}
+    password: ${PAYLITE_DB_PASSWORD:}
+
+  h2:
+    console:
+      enabled: false
+      path: /h2-console
+
+      settings:
+        web-allow-others: false
+
+  jpa:
+    hibernate:
+      ddl-auto: validate
+
+    show-sql: false
+
+    open-in-view: false
+
+    properties:
+      hibernate:
+        default_schema: MERCHANT_ACCESS
+
+        jdbc:
+          time_zone: UTC
+
+  liquibase:
+    enabled: true
+
+    change-log: classpath:db/changelog/db.changelog-master.yaml
+
+    default-schema: MERCHANT_ACCESS
+
+    liquibase-schema: MERCHANT_ACCESS
+
+  sql:
+    init:
+      mode: never
+
+  jackson:
+    time-zone: UTC
+
+    deserialization:
+      fail-on-unknown-properties: true
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+
+  swagger-ui:
+    path: /swagger-ui.html
+
+logging:
+  level:
+    root: INFO
+    com.paylite.merchantaccess: INFO
+
+    org.hibernate.orm.jdbc.bind: OFF
+    org.hibernate.engine.jdbc.spi.SqlExceptionHelper: OFF
