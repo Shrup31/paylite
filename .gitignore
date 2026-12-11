@@ -1,3 +1,9 @@
+# Maven
+**/target/
+
+# IDE
+.idea/
+.vscode/
 **/data/
 **/target/
 *.pem
