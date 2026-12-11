@@ -1,4 +1,3 @@
-
 import faiss
 import json
 from pathlib import Path

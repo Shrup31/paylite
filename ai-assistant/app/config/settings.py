@@ -2,8 +2,9 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -27,6 +28,9 @@ class Settings(BaseSettings):
     # Embedding configuration
     embedding_model: str = Field(default="BAAI/bge-base-en-v1.5")
     embedding_batch_size: int = Field(default=32, ge=1)
+    query_instruction: str = Field(
+        default="Represent this sentence for searching relevant passages: "
+    )
 
     # Chunking configuration
     chunk_size: int = Field(default=800, ge=1)
@@ -38,12 +42,46 @@ class Settings(BaseSettings):
     faiss_index_dir: Path = Field(default=Path("faiss_index"))
     policy_document_dir: Path = Field(default=Path("data/policies"))
 
+    # Retrieval & reranking configuration
+    top_k: int = Field(default=10, ge=1)
+    rerank_top_k: int = Field(default=5, ge=1)
+    min_similarity_score: float | None = Field(default=None)
+    min_rerank_score: float | None = Field(default=None)
+    reranker_model: str = Field(default="cross-encoder/ms-marco-MiniLM-L-6-v2")
+    reranker_local_files_only: bool = Field(default=True)
+
+    # Context configuration
+    max_context_chunks: int = Field(default=5, ge=1)
+    max_context_characters: int | None = Field(default=None, ge=1)
+
+    # Ollama LLM configuration
+    ollama_base_url: str = Field(default="http://localhost:11434")
+    ollama_model: str = Field(default="qwen3:4b")
+    ollama_timeout: float = Field(default=120.0, gt=0.0)
+
+    @field_validator(
+        "min_similarity_score",
+        "min_rerank_score",
+        "max_context_characters",
+        mode="before",
+    )
+    @classmethod
+    def _empty_string_to_none(cls, value: Any) -> Any:
+        """Convert blank environment variable strings into None for optional numeric fields."""
+        if isinstance(value, str) and value.strip() == "":
+            return None
+        return value
+
     @model_validator(mode="after")
-    def validate_chunking_bounds(self) -> "Settings":
-        """Ensure chunk overlap is strictly smaller than chunk size."""
+    def validate_bounds(self) -> "Settings":
+        """Validate chunking and retrieval bounds."""
         if self.chunk_overlap >= self.chunk_size:
             raise ValueError(
                 f"chunk_overlap ({self.chunk_overlap}) must be less than chunk_size ({self.chunk_size})."
+            )
+        if self.rerank_top_k > self.top_k:
+            raise ValueError(
+                f"rerank_top_k ({self.rerank_top_k}) cannot exceed top_k ({self.top_k})."
             )
         return self
 

@@ -478,9 +478,10 @@ def test_integration_real_model_indexing_on_paylite_policies(tmp_path: Path) -> 
     service = IndexingService(settings=settings)
     report = service.index_path()
 
+    expected_docs = len([p for p in project_policies.rglob("*") if p.is_file()])
     assert report.status == IndexingStatus.SUCCESS
-    assert report.total_documents == 2
-    assert report.successful_documents == 2
+    assert report.total_documents == expected_docs
+    assert report.successful_documents == expected_docs
     assert report.failed_documents == 0
     assert report.vector_dimension == 768
     assert report.total_stored_chunks == report.total_chunks
