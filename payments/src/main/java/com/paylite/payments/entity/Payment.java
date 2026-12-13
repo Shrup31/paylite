@@ -13,6 +13,11 @@ public class Payment {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
+    // Store the merchant identifier from Module 1 without a cross-module foreign key.
+    //Cannot be updated after creation.
+    @Column(name = "merchant_id", nullable = false, updatable = false)
+    private UUID merchantId;
+
     @Column(nullable = false, precision = 19, scale = 4)
     private BigDecimal amount;
 
@@ -30,7 +35,7 @@ public class Payment {
     private PaymentStatus status;
 
     @Column(nullable = false, precision = 19, scale = 4)
-    private BigDecimal fee=BigDecimal.ZERO;
+    private BigDecimal fee = BigDecimal.ZERO;
 
     @Column(nullable = false)
     private Instant createdAt;
@@ -41,6 +46,14 @@ public class Payment {
 
     public void setId(UUID id) {
         this.id = id;
+    }
+
+    public UUID getMerchantId() {
+        return merchantId;
+    }
+
+    public void setMerchantId(UUID merchantId) {
+        this.merchantId = merchantId;
     }
 
     public BigDecimal getAmount() {

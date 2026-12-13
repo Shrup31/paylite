@@ -1,0 +1,29 @@
+databaseChangeLog:
+  - changeSet:
+      id: 005-add-merchant-ownership
+      author: paylite
+
+      # Prevent assigning ownership to existing payments without verified merchant data.
+      preConditions:
+        - onFail: HALT
+        - sqlCheck:
+            expectedResult: "0"
+            sql: SELECT COUNT(*) FROM payments
+
+      changes:
+        - addColumn:
+            tableName: payments
+            columns:
+              - column:
+                  name: merchant_id
+                  type: UUID
+                  constraints:
+                    nullable: false
+
+        # Improve merchant-specific payment retrieval.
+        - createIndex:
+            tableName: payments
+            indexName: idx_payments_merchant_id
+            columns:
+              - column:
+                  name: merchant_id
