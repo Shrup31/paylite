@@ -1,3 +1,4 @@
+
 package com.paylite.payments.service;
 
 import com.paylite.payments.entity.IdempotencyKey;
@@ -8,16 +9,13 @@ import com.paylite.payments.repository.IdempotencyKeyRepository;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
-
-
- //Stores and retrieves original idempotent responses.
+import java.util.UUID;
 
 @Service
 public class IdempotencyService {
@@ -36,41 +34,48 @@ public class IdempotencyService {
         this.clock = clock;
     }
 
-
-    // Retrieves the original response for an operation.
-    //Generic type, allowing different response DTOs
+    // Retrieve the original response for the authenticated merchant.
     public <T> Optional<T> findExistingResponse(
+            UUID merchantId,
             String key,
             IdempotencyOperation operation,
             String requestFingerprint,
-            //Tells Jackson which java class to reconstruct
             Class<T> responseType
     ) {
         validateKey(key);
 
-        return repository.findByKeyAndOperation(key, operation)
-                .map(record -> {
-                    //Safely compares two values, including null
-                    if (!Objects.equals(
-                            record.getRequestFingerprint(),
-                            requestFingerprint
-                    )) {
-                        throw new PaymentException(
-                                HttpStatus.CONFLICT,
-                                "IDEMPOTENCY_CONFLICT",
-                                "The key was already used for a different request."
-                        );
-                    }
+        Optional<IdempotencyKey> existingRecord =
+                repository.findByMerchantIdAndKeyAndOperation(
+                        merchantId, key, operation
+                );
 
-                    return objectMapper.readValue(
-                            record.getResponseBody(),
-                            responseType
-                    );
-                });
+        if (existingRecord.isEmpty()) {
+            return Optional.empty();
+        }
+
+        IdempotencyKey record = existingRecord.get();
+
+        // Prevent reuse of the same key for a different request.
+        if (!Objects.equals(
+                record.getRequestFingerprint(),
+                requestFingerprint
+        )) {
+            throw new PaymentException(
+                    HttpStatus.CONFLICT,
+                    "IDEMPOTENCY_CONFLICT",
+                    "The key was already used for a different request."
+            );
+        }
+
+        T response = objectMapper.readValue(
+                record.getResponseBody(),
+                responseType
+        );
+
+        return Optional.of(response);
     }
 
-
-     // Stores the original response for future requests.
+    // Store the original response for future requests.
     public void saveResponse(
             String key,
             IdempotencyOperation operation,
@@ -97,8 +102,7 @@ public class IdempotencyService {
         repository.saveAndFlush(record);
     }
 
-
-    //Validates the supplied idempotency key.
+    // Validate the supplied idempotency key.
     private void validateKey(String key) {
 
         if (key == null || key.isBlank()

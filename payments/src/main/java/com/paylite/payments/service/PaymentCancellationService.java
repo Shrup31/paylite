@@ -26,11 +26,16 @@ public class PaymentCancellationService {
     }
 
     @Transactional
-    public CancelPaymentResponse cancelPayment(UUID paymentId) {
+    public CancelPaymentResponse cancelPayment(
+            UUID merchantId,
+            UUID paymentId
+    )
+    {
         //pessimistic locking
         // Lock the payment to prevent concurrent confirmation or cancellation.
-        Payment payment = paymentRepository.findByIdForUpdate(paymentId)
-                .orElseThrow(() -> new PaymentException(
+        Payment payment = paymentRepository.findByIdAndMerchantIdForUpdate(
+                        paymentId, merchantId
+                ).orElseThrow(() -> new PaymentException(
                         HttpStatus.NOT_FOUND,
                         "PAYMENT_NOT_FOUND",
                         "Payment not found: " + paymentId
