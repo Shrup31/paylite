@@ -1,4 +1,3 @@
-
 package com.paylite.payments.config;
 
 import com.paylite.security.config.JwtSecurityConfig;
@@ -28,9 +27,10 @@ public class SecurityConfig {
     ) throws Exception {
 
         http
-                // Bearer-token APIs do not require session-based CSRF protection.
+                // Disable CSRF protection for bearer-token APIs.
                 .csrf(AbstractHttpConfigurer::disable)
 
+                // Configure stateless authentication.
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(
                                 SessionCreationPolicy.STATELESS))
@@ -52,6 +52,12 @@ public class SecurityConfig {
                                 HttpMethod.POST,
                                 "/api/payments/*/cancel"
                         ).hasAuthority("PAYMENT_CANCEL")
+
+                        // Restrict refunds to authorized users.
+                        .requestMatchers(
+                                HttpMethod.POST,
+                                "/api/payments/*/refund"
+                        ).hasAuthority("REFUND_CREATE")
 
                         .requestMatchers(
                                 HttpMethod.GET,

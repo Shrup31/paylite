@@ -12,4 +12,14 @@ public interface LedgerClient {
             BigDecimal fee,
             BigDecimal net
     );
+
+    UUID refund(
+            UUID refundId,
+            UUID paymentId,
+            UUID merchantId,
+            String currency,
+            BigDecimal gross,
+            BigDecimal fee,
+            BigDecimal net
+    );
 }
