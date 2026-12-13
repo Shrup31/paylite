@@ -5,5 +5,10 @@ pydantic-settings
 python-dotenv
 httpx
 PyJWT[crypto]
+pymupdf
+sentence-transformers
+chromadb
+faiss-cpu
+numpy
 pytest
 pytest-asyncio

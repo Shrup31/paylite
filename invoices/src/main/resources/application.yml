@@ -1,0 +1,48 @@
+server:
+  port: ${SERVER_PORT:8086}
+
+spring:
+  application:
+    name: paylite-invoices
+  datasource:
+    url: jdbc:h2:mem:paylite_invoices;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password:
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
+  liquibase:
+    change-log: classpath:db/changelog/db.changelog-master.yaml
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
+
+paylite:
+  tax:
+    rate: 0.18
+  payment:
+    mode: ${PAYLITE_PAYMENT_MODE:fake}
+    base-url: ${PAYLITE_PAYMENT_BASE_URL:http://localhost:8082}
+  exchange:
+    base-url: ${PAYLITE_EXCHANGE_BASE_URL:https://api.frankfurter.app}
+    cache-ttl: PT1H
+    connect-timeout: PT2S
+    read-timeout: PT3S
+  security:
+    public-key-location: ${PAYLITE_JWT_PUBLIC_KEY_LOCATION:}
+  public-base-url: ${PAYLITE_PUBLIC_BASE_URL:http://localhost:8086}
+
+logging:
+  pattern:
+    level: "%5p [corr:%X{correlationId:-none}]"
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html

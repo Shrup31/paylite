@@ -8,25 +8,61 @@ import com.paylite.ledger.enums.AccountType;
 import com.paylite.ledger.enums.Currency;
 import com.paylite.ledger.enums.NormalBalance;
 import com.paylite.ledger.exception.AccountNotFoundException;
+import com.paylite.ledger.exception.LedgerException;
 import com.paylite.ledger.repository.AccountRepository;
 import com.paylite.ledger.security.CurrentUser;
-import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 
 @Service
-@RequiredArgsConstructor
 public class AccountService {
-    private final AccountRepository accounts;
+    private static final int LOCK_STRIPES = 256;
+    private static final Set<String> ALLOWED_SORT_FIELDS = Set.of("createdAt", "accountName", "accountType", "normalBalance", "currency", "status", "id");
 
-    @Transactional
+    private final AccountRepository accounts;
+    private final TransactionTemplate requiresNew;
+    private final Object[] creationLocks = new Object[LOCK_STRIPES];
+
+    public AccountService(AccountRepository accounts, PlatformTransactionManager transactionManager) {
+        this.accounts = accounts;
+        TransactionTemplate tt = new TransactionTemplate(transactionManager);
+        tt.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        this.requiresNew = tt;
+        for (int i = 0; i < LOCK_STRIPES; i++) {
+            creationLocks[i] = new Object();
+        }
+    }
+
     public Account createMerchantAccount(UUID m, Currency c) {
-        return accounts.findByMerchantIdAndCurrencyAndAccountType(m, c, AccountType.MERCHANT_PAYABLE).orElseGet(() -> accounts.save(new Account(m, "Merchant " + m + " payable", AccountType.MERCHANT_PAYABLE, NormalBalance.CREDIT, c)));
+        Optional<Account> existing = accounts.findByMerchantIdAndCurrencyAndAccountType(m, c, AccountType.MERCHANT_PAYABLE);
+        if (existing.isPresent()) {
+            return existing.get();
+        }
+        Object stripe = creationLocks[Math.floorMod(Objects.hash(m, c), LOCK_STRIPES)];
+        synchronized (stripe) {
+            try {
+                return requiresNew.execute(status ->
+                        accounts.findByMerchantIdAndCurrencyAndAccountType(m, c, AccountType.MERCHANT_PAYABLE)
+                                .orElseGet(() -> accounts.saveAndFlush(
+                                        new Account(m, "Merchant " + m + " payable", AccountType.MERCHANT_PAYABLE, NormalBalance.CREDIT, c))));
+            } catch (DataIntegrityViolationException e) {
+                return requiresNew.execute(status ->
+                        accounts.findByMerchantIdAndCurrencyAndAccountType(m, c, AccountType.MERCHANT_PAYABLE)
+                                .orElseThrow(() -> e));
+            }
+        }
     }
 
     public Account merchantAccount(UUID m, Currency c) {
@@ -49,7 +85,17 @@ public class AccountService {
     }
 
     public PageResponse<AccountResponse> list(CurrentUser u, Pageable p) {
-        Page<Account> page = u.isPlatformAdmin() ? accounts.findAll(p) : accounts.findByMerchantId(u.merchantId(), p);
-        return PageResponse.of(page.map(AccountResponse::from));
+        p.getSort().forEach(order -> {
+            if (!ALLOWED_SORT_FIELDS.contains(order.getProperty())) {
+                throw new LedgerException(HttpStatus.BAD_REQUEST, "INVALID_SORT", "Invalid sort field");
+            }
+        });
+        if (u.isPlatformAdmin()) {
+            return PageResponse.of(accounts.findAll(p).map(AccountResponse::from));
+        }
+        if (u.merchantId() == null) {
+            return PageResponse.of(Page.empty(p));
+        }
+        return PageResponse.of(accounts.findByMerchantId(u.merchantId(), p).map(AccountResponse::from));
     }
 }
