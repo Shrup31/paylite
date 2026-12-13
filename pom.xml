@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0
+         https://maven.apache.org/xsd/maven-4.0.0.xsd">
+
+    <modelVersion>4.0.0</modelVersion>
+
+    <groupId>com.paylite</groupId>
+    <artifactId>paylite</artifactId>
+    <version>0.0.1-SNAPSHOT</version>
+
+    <!-- Aggregate independent Maven modules without creating an executable application. -->
+    <packaging>pom</packaging>
+
+    <name>PayLite</name>
+
+    <!-- Define the Java modules included in the Maven reactor build. -->
+    <modules>
+        <module>common-security</module>
+        <module>merchant-access</module>
+        <module>payments</module>
+        <module>ledger</module>
+        <module>invoices</module>
+    </modules>
+
+</project>
