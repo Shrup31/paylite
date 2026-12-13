@@ -1,3 +1,4 @@
+
 package com.paylite.payments.repository;
 
 import com.paylite.payments.entity.IdempotencyKey;
@@ -10,7 +11,9 @@ import java.util.UUID;
 public interface IdempotencyKeyRepository
         extends JpaRepository<IdempotencyKey, UUID> {
 
-    Optional<IdempotencyKey> findByKeyAndOperation(
+    // Find an existing operation belonging to the merchant.
+    Optional<IdempotencyKey> findByMerchantIdAndKeyAndOperation(
+            UUID merchantId,
             String key,
             IdempotencyOperation operation
     );

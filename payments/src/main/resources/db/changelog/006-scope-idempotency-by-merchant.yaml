@@ -1,0 +1,37 @@
+
+databaseChangeLog:
+  - changeSet:
+      id: 006-scope-idempotency-by-merchant
+      author: paylite
+
+      changes:
+        - addColumn:
+            tableName: idempotency_keys
+            columns:
+              - column:
+                  name: merchant_id
+                  type: UUID
+
+        # Copy merchant ownership from the associated payment.
+        - sql:
+            sql: >
+              UPDATE idempotency_keys
+              SET merchant_id = (
+                  SELECT payments.merchant_id
+                  FROM payments
+                  WHERE payments.id = idempotency_keys.payment_id
+              )
+
+        - addNotNullConstraint:
+            tableName: idempotency_keys
+            columnName: merchant_id
+            columnDataType: UUID
+
+        - dropUniqueConstraint:
+            tableName: idempotency_keys
+            constraintName: uk_idempotency_key_operation
+
+        - addUniqueConstraint:
+            tableName: idempotency_keys
+            columnNames: merchant_id, idempotency_key, operation
+            constraintName: uk_idempotency_merchant_key_operation

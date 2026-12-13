@@ -1,3 +1,4 @@
+
 package com.paylite.payments.service;
 
 import com.paylite.payments.dto.CreatePaymentRequest;
@@ -7,7 +8,6 @@ import com.paylite.payments.entity.Payment;
 import com.paylite.payments.entity.PaymentStatus;
 import com.paylite.payments.repository.PaymentRepository;
 import com.paylite.payments.util.RequestFingerprint;
-
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.stereotype.Service;
 
@@ -15,6 +15,7 @@ import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Optional;
+import java.util.UUID;
 
 @Service
 public class PaymentService {
@@ -35,17 +36,17 @@ public class PaymentService {
 
     @Transactional
     public CreatePaymentResponse createPayment(
+            UUID merchantId,
             CreatePaymentRequest request,
             String idempotencyKey
     ) {
-
-        // Generate a fingerprint from the request.
         String fingerprint =
                 RequestFingerprint.forInitiation(request);
 
-        // Return the original response if already processed.
+        // Check idempotency within the merchant's scope.
         Optional<CreatePaymentResponse> existingResponse =
                 idempotencyService.findExistingResponse(
+                        merchantId,
                         idempotencyKey,
                         IdempotencyOperation.INITIATE,
                         fingerprint,
@@ -56,9 +57,10 @@ public class PaymentService {
             return existingResponse.get();
         }
 
-        // Create a new payment.
         Payment payment = new Payment();
 
+        // Assign ownership using the authenticated merchant ID.
+        payment.setMerchantId(merchantId);
         payment.setAmount(request.getAmount());
         payment.setCurrency(request.getCurrency());
         payment.setMethod(request.getMethod());

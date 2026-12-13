@@ -1,12 +1,11 @@
+
 package com.paylite.payments.entity;
 
 import jakarta.persistence.*;
-
 import java.time.Instant;
 import java.util.UUID;
 
-
- //Stores the original result of an idempotent operation.
+// Stores the original response of an idempotent operation.
 @Entity
 @Table(name = "idempotency_keys")
 public class IdempotencyKey {
@@ -14,6 +13,9 @@ public class IdempotencyKey {
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
+
+    @Column(name = "merchant_id", nullable = false, updatable = false)
+    private UUID merchantId;
 
     @Column(name = "idempotency_key", nullable = false)
     private String key;
@@ -52,6 +54,8 @@ public class IdempotencyKey {
             int httpStatus,
             Instant createdAt
     ) {
+        // Derive merchant ownership from the associated payment.
+        this.merchantId = payment.getMerchantId();
         this.key = key;
         this.operation = operation;
         this.payment = payment;
@@ -63,6 +67,10 @@ public class IdempotencyKey {
 
     public UUID getId() {
         return id;
+    }
+
+    public UUID getMerchantId() {
+        return merchantId;
     }
 
     public String getKey() {

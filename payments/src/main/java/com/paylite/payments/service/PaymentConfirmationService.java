@@ -1,4 +1,4 @@
-//Left to cross check
+
 package com.paylite.payments.service;
 
 import com.paylite.payments.dto.CardPaymentRequest;
@@ -66,28 +66,30 @@ public class PaymentConfirmationService {
 
     @Transactional
     public ConfirmPaymentResponse confirmPayment(
+            UUID merchantId,
             UUID paymentId,
             ConfirmPaymentRequest request,
             String idempotencyKey
     ) {
 
-        // 1. Retrieve and lock the payment
-
+        // 1. Retrieve and lock the merchant-owned payment.
         Payment payment = paymentRepository
-                .findByIdForUpdate(paymentId)
+                .findByIdAndMerchantIdForUpdate(
+                        paymentId, merchantId
+                )
                 .orElseThrow(() -> new PaymentException(
                         HttpStatus.NOT_FOUND,
                         "PAYMENT_NOT_FOUND",
                         "Payment not found."
                 ));
 
-        // 2. Check idempotency
-
+        // 2. Check idempotency within the merchant's scope.
         String fingerprint =
                 RequestFingerprint.forConfirmation(paymentId);
 
         Optional<ConfirmPaymentResponse> existingResponse =
                 idempotencyService.findExistingResponse(
+                        merchantId,
                         idempotencyKey,
                         IdempotencyOperation.CONFIRM,
                         fingerprint,
@@ -98,23 +100,20 @@ public class PaymentConfirmationService {
             return existingResponse.get();
         }
 
-        // 3. Validate payment and credentials
-
+        // 3. Validate payment details and credentials.
         validatePayment(payment);
 
         PaymentNetworkRequest networkRequest =
                 buildNetworkRequest(payment, request);
 
-        // 4. Select simulator and authorize
-
+        // 4. Authorize the payment using the network simulator.
         PaymentNetworkResult result = networkFactory
                 .getNetwork(payment.getMethod())
                 .authorize(networkRequest);
 
         Instant confirmedAt = Instant.now(clock);
 
-        // 5. Record payment attempt
-
+        // 5. Record the payment attempt without sensitive card details.
         String cardLastFour = null;
 
         if ("CARD".equals(payment.getMethod())) {
@@ -133,8 +132,7 @@ public class PaymentConfirmationService {
 
         attemptRepository.save(attempt);
 
-        // 6. Initialize financial values
-
+        // 6. Initialize financial values.
         BigDecimal zero = BigDecimal.ZERO
                 .setScale(2, RoundingMode.UNNECESSARY);
 
@@ -142,8 +140,7 @@ public class PaymentConfirmationService {
         BigDecimal netAmount = zero;
         String failureReason = null;
 
-        // 7. Process the network result
-
+        // 7. Process the network authorization result.
         if (result == PaymentNetworkResult.SUCCESS) {
 
             stateManager.authorize(payment);
@@ -156,6 +153,7 @@ public class PaymentConfirmationService {
                     .subtract(fee)
                     .setScale(2, RoundingMode.UNNECESSARY);
 
+            // Send the financial details to the ledger client.
             ledgerClient.capture(
                     payment.getId(),
                     payment.getCurrency(),
@@ -175,12 +173,10 @@ public class PaymentConfirmationService {
             failureReason = attempt.getResult().name();
         }
 
-        // 8. Save updated payment
-
+        // 8. Save the updated payment.
         paymentRepository.save(payment);
 
-        // 9. Build confirmation response
-
+        // 9. Build the confirmation response.
         ConfirmPaymentResponse response =
                 new ConfirmPaymentResponse(
                         payment.getId(),
@@ -195,8 +191,7 @@ public class PaymentConfirmationService {
                         confirmedAt
                 );
 
-        // 10. Save original response for idempotency
-
+        // 10. Store the original response for idempotency.
         idempotencyService.saveResponse(
                 idempotencyKey,
                 IdempotencyOperation.CONFIRM,
@@ -209,6 +204,7 @@ public class PaymentConfirmationService {
         return response;
     }
 
+    // Validate the payment before confirmation.
     private void validatePayment(Payment payment) {
 
         if (payment.getStatus() != PaymentStatus.CREATED) {
@@ -248,6 +244,7 @@ public class PaymentConfirmationService {
         }
     }
 
+    // Build the network request according to the payment method.
     private PaymentNetworkRequest buildNetworkRequest(
             Payment payment,
             ConfirmPaymentRequest request
@@ -257,11 +254,13 @@ public class PaymentConfirmationService {
 
             if (request.getCard() == null
                     || request.getUpi() != null) {
+
                 throw methodMismatch();
             }
 
             CardPaymentRequest card = request.getCard();
 
+            // Validate the card number using the Luhn algorithm.
             if (!cardValidator.isValidCardNumber(
                     card.getNumber())) {
 
@@ -272,6 +271,7 @@ public class PaymentConfirmationService {
                 );
             }
 
+            // Validate the card expiry date.
             if (!cardValidator.isValidExpiryDate(
                     card.getExpiryMonth(),
                     card.getExpiryYear())) {
@@ -303,6 +303,7 @@ public class PaymentConfirmationService {
 
             if (request.getUpi() == null
                     || request.getCard() != null) {
+
                 throw methodMismatch();
             }
 
@@ -326,6 +327,7 @@ public class PaymentConfirmationService {
         );
     }
 
+    // Return a consistent error when credentials do not match.
     private PaymentException methodMismatch() {
 
         return new PaymentException(

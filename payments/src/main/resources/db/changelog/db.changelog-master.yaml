@@ -13,3 +13,6 @@ databaseChangeLog:
 
   - include:
       file: db/changelog/005-add-merchant-ownership.yaml
+
+  - include:
+      file: db/changelog/006-scope-idempotency-by-merchant.yaml
