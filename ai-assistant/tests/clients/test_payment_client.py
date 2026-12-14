@@ -225,7 +225,16 @@ def test_concurrent_refunds_cannot_exceed_captured_amount(payment_client: MockPa
     assert payment_client.get_payment_status(P1_CAPTURED_INR, MERCHANT_1).status == PaymentStatus.REFUNDED
 
 
-def test_rest_payment_client_placeholder_raises() -> None:
+def test_get_remaining_refundable_amount_and_rest_placeholder(payment_client: MockPaymentClient) -> None:
+    assert payment_client.get_remaining_refundable_amount(P1_CAPTURED_INR, MERCHANT_1) == Decimal("1500.00")
+    assert payment_client.get_remaining_refundable_amount(P1_PARTIAL_INR, MERCHANT_1) == Decimal("1500.00")
+    assert payment_client.get_remaining_refundable_amount(P1_REFUNDED_INR, MERCHANT_1) == Decimal("0.00")
+
+    with pytest.raises(InvalidPaymentStateError):
+        payment_client.get_remaining_refundable_amount(P1_FAILED_INR, MERCHANT_1)
+
     rest = RestPaymentClient("http://localhost:8082")
     with pytest.raises(BackendNotImplementedError):
         rest.get_payment_status(P1_CAPTURED_INR, MERCHANT_1)
+    with pytest.raises(BackendNotImplementedError):
+        rest.get_remaining_refundable_amount(P1_CAPTURED_INR, MERCHANT_1)

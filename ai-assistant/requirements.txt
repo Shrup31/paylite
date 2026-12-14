@@ -5,6 +5,7 @@ pydantic-settings
 python-dotenv
 httpx
 PyJWT[crypto]
+mcp==2.3.0
 pymupdf
 sentence-transformers
 chromadb
