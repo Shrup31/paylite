@@ -517,7 +517,9 @@ class PaymentRefundIntegrationTest {
             MvcResult rejected =
                     firstStatus == 409 ? firstResult : secondResult;
 
-            assertField(rejected, "code", "REFUND_AMOUNT_EXCEEDED");
+            String code = objectMapper.readTree(rejected.getResponse().getContentAsString())
+                    .get("code").asString();
+            assertTrue("REFUND_AMOUNT_EXCEEDED".equals(code) || "REFUND_PENDING".equals(code));
 
             assertMoney(successful, "fee", "0.00");
             assertMoney(successful, "netAmount", "700.00");

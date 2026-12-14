@@ -1,12 +1,14 @@
-package com.paylite.payments.ledger;
+package com.paylite.payments.integration.ledger;
 
 import java.math.BigDecimal;
 import java.util.UUID;
 
+// Defines the contract for Ledger communication.
 public interface LedgerClient {
 
     UUID capture(
             UUID paymentId,
+            UUID merchantId,
             String currency,
             BigDecimal gross,
             BigDecimal fee,

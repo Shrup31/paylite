@@ -1,18 +1,22 @@
-
 package com.paylite.payments.service;
 
 import com.paylite.payments.entity.IdempotencyKey;
 import com.paylite.payments.entity.IdempotencyOperation;
+import com.paylite.payments.entity.IdempotencyStatus;
 import com.paylite.payments.entity.Payment;
 import com.paylite.payments.exception.PaymentException;
 import com.paylite.payments.repository.IdempotencyKeyRepository;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
+
+import java.util.Locale;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -34,7 +38,39 @@ public class IdempotencyService {
         this.clock = clock;
     }
 
-    // Retrieve the original response for the authenticated merchant.
+    // Retrieves an operation and validates its request fingerprint.
+    public Optional<IdempotencyKey> findOperation(
+            UUID merchantId,
+            String key,
+            IdempotencyOperation operation,
+            String requestFingerprint
+    ) {
+        validateKey(key);
+
+        Optional<IdempotencyKey> existingRecord =
+                repository.findByMerchantIdAndKeyAndOperation(
+                        merchantId,
+                        key,
+                        operation
+                );
+
+        existingRecord.ifPresent(record -> {
+            if (!Objects.equals(
+                    record.getRequestFingerprint(),
+                    requestFingerprint
+            )) {
+                throw new PaymentException(
+                        HttpStatus.CONFLICT,
+                        "IDEMPOTENCY_CONFLICT",
+                        "The key was already used for a different request."
+                );
+            }
+        });
+
+        return existingRecord;
+    }
+
+    // Returns the original response of a completed operation.
     public <T> Optional<T> findExistingResponse(
             UUID merchantId,
             String key,
@@ -42,40 +78,78 @@ public class IdempotencyService {
             String requestFingerprint,
             Class<T> responseType
     ) {
+        return findOperation(
+                merchantId,
+                key,
+                operation,
+                requestFingerprint
+        )
+                .filter(IdempotencyKey::isCompleted)
+                .map(record -> objectMapper.readValue(
+                        record.getResponseBody(),
+                        responseType
+                ));
+    }
+
+    // Reserves an idempotency key before external processing.
+    public IdempotencyKey reserveOperation(
+            String key,
+            IdempotencyOperation operation,
+            Payment payment,
+            String requestFingerprint
+    ) {
         validateKey(key);
 
         Optional<IdempotencyKey> existingRecord =
-                repository.findByMerchantIdAndKeyAndOperation(
-                        merchantId, key, operation
+                findOperation(
+                        payment.getMerchantId(),
+                        key,
+                        operation,
+                        requestFingerprint
                 );
 
-        if (existingRecord.isEmpty()) {
-            return Optional.empty();
+        if (existingRecord.isPresent()) {
+            return existingRecord.get();
         }
 
-        IdempotencyKey record = existingRecord.get();
-
-        // Prevent reuse of the same key for a different request.
-        if (!Objects.equals(
-                record.getRequestFingerprint(),
-                requestFingerprint
-        )) {
-            throw new PaymentException(
-                    HttpStatus.CONFLICT,
-                    "IDEMPOTENCY_CONFLICT",
-                    "The key was already used for a different request."
-            );
-        }
-
-        T response = objectMapper.readValue(
-                record.getResponseBody(),
-                responseType
+        IdempotencyKey record = new IdempotencyKey(
+                key,
+                operation,
+                payment,
+                requestFingerprint,
+                Instant.now(clock)
         );
 
-        return Optional.of(response);
+        return persistNewRecord(record);
     }
 
-    // Store the original response for future requests.
+    // Retrieves pending operations associated with a payment.
+    public List<IdempotencyKey> findPendingOperations(
+            UUID paymentId,
+            IdempotencyOperation operation
+    ) {
+        return repository.findByPayment_IdAndOperationAndStatus(
+                paymentId,
+                operation,
+                IdempotencyStatus.PENDING
+        );
+    }
+
+    // Completes a reserved operation with its final response.
+    public void completeOperation(
+            IdempotencyKey record,
+            Object response,
+            int httpStatus
+    ) {
+        String responseBody =
+                objectMapper.writeValueAsString(response);
+
+        record.complete(responseBody, httpStatus);
+
+        repository.saveAndFlush(record);
+    }
+
+    // Stores a completed response for existing payment workflows.
     public void saveResponse(
             String key,
             IdempotencyOperation operation,
@@ -99,10 +173,30 @@ public class IdempotencyService {
                 Instant.now(clock)
         );
 
-        repository.saveAndFlush(record);
+        persistNewRecord(record);
     }
 
-    // Validate the supplied idempotency key.
+    // Maps only the merchant-scoped idempotency constraint violation.
+    private IdempotencyKey persistNewRecord(IdempotencyKey record) {
+        try {
+            return repository.saveAndFlush(record);
+        } catch (DataIntegrityViolationException exception) {
+            for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
+                if (cause instanceof org.hibernate.exception.ConstraintViolationException violation) {
+                    String name = violation.getConstraintName();
+                    if (name != null && name.toLowerCase(Locale.ROOT)
+                            .contains("uk_idempotency_merchant_key_operation")) {
+                        throw new PaymentException(HttpStatus.CONFLICT,
+                                "IDEMPOTENCY_CONFLICT",
+                                "The key was already used for a different request.");
+                    }
+                }
+            }
+            throw exception;
+        }
+    }
+
+    // Validates the supplied idempotency key.
     private void validateKey(String key) {
 
         if (key == null || key.isBlank()

@@ -1,4 +1,4 @@
-package com.paylite.payments.ledger;
+package com.paylite.payments.integration.ledger;
 
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
@@ -18,11 +18,13 @@ public class FakeLedgerClient implements LedgerClient {
     @Override
     public UUID capture(
             UUID paymentId,
+            UUID merchantId,
             String currency,
             BigDecimal gross,
             BigDecimal fee,
             BigDecimal net
     ) {
+        // Generate a deterministic reference for each capture.
         return UUID.nameUUIDFromBytes(
                 ("capture:" + paymentId)
                         .getBytes(StandardCharsets.UTF_8)
@@ -39,7 +41,7 @@ public class FakeLedgerClient implements LedgerClient {
             BigDecimal fee,
             BigDecimal net
     ) {
-        // Generate a unique deterministic reference for each refund.
+        // Generate a deterministic reference for each refund.
         return UUID.nameUUIDFromBytes(
                 ("refund:" + refundId)
                         .getBytes(StandardCharsets.UTF_8)
