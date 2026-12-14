@@ -1,5 +1,6 @@
 package com.paylite.merchantaccess.controller;
 
+import com.paylite.merchantaccess.config.ApiProblem;
 import com.paylite.merchantaccess.dto.response.MerchantLifecycleResponse;
 import com.paylite.merchantaccess.enums.ErrorCode;
 import com.paylite.merchantaccess.exception.ApiException;
@@ -28,18 +29,24 @@ import java.util.UUID;
 @ApiResponse(responseCode = "200", description = "Committed merchant transition",
         content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
                 schema = @Schema(implementation = MerchantLifecycleResponse.class)))
-@ApiResponse(responseCode = "400", description = "Invalid UUID or unexpected body or query parameters",
-        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
-@ApiResponse(responseCode = "401", description = "Missing or invalid access token",
-        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
-@ApiResponse(responseCode = "403", description = "Platform role, permission or current eligibility required",
-        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
-@ApiResponse(responseCode = "404", description = "Merchant not found",
-        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
-@ApiResponse(responseCode = "409", description = "Invalid merchant transition",
-        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
-@ApiResponse(responseCode = "500", description = "Unexpected persistence or audit failure",
-        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+@ApiResponse(responseCode = "400", description = "VALIDATION_ERROR for invalid UUIDs or unexpected input",
+        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                schema = @Schema(implementation = ApiProblem.class)))
+@ApiResponse(responseCode = "401", description = "INVALID_TOKEN for missing or invalid access tokens",
+        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                schema = @Schema(implementation = ApiProblem.class)))
+@ApiResponse(responseCode = "403", description = "ACCESS_DENIED for insufficient authority or ineligible actor",
+        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                schema = @Schema(implementation = ApiProblem.class)))
+@ApiResponse(responseCode = "404", description = "MERCHANT_NOT_FOUND",
+        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                schema = @Schema(implementation = ApiProblem.class)))
+@ApiResponse(responseCode = "409", description = "INVALID_MERCHANT_TRANSITION",
+        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                schema = @Schema(implementation = ApiProblem.class)))
+@ApiResponse(responseCode = "500", description = "INTERNAL_SERVER_ERROR on persistence or audit failure",
+        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                schema = @Schema(implementation = ApiProblem.class)))
 public class PlatformMerchantController {
 
     private final MerchantLifecycleService lifecycle;

@@ -35,19 +35,29 @@ public final class OfflineTestTokens {
         var wrongSigner = new AccessTokens((RSAPrivateKey) wrongKeys.getPrivate(), properties, json);
         Instant deadline = now.plus(properties.accessLifetime());
         UUID tenant = UUID.randomUUID();
+        UUID otherTenant = UUID.randomUUID();
         UUID staff = UUID.randomUUID();
         UUID admin = UUID.randomUUID();
-        List<String> staffGrants = List.of("PAYMENT_READ");
-        List<String> adminGrants = List.of("USER_MANAGE", "PAYMENT_CREATE", "REFUND_CREATE");
+        // Keep generation database-free. OfflineTestTokensIntegrationTest compares each JWT to Liquibase.
+        List<String> platformGrants = List.of("MERCHANT_READ", "MERCHANT_APPROVE", "MERCHANT_SUSPEND",
+                "LEDGER_READ", "PAYOUT_CREATE", "TRIAL_BALANCE_READ", "LEDGER_REVERSE");
+        List<String> adminGrants = List.of("USER_MANAGE", "PAYMENT_CREATE", "PAYMENT_READ", "PAYMENT_CANCEL",
+                "REFUND_CREATE", "LEDGER_READ", "INVOICE_CREATE", "INVOICE_READ", "INVOICE_UPDATE",
+                "INVOICE_SEND", "INVOICE_CANCEL", "ASSISTANT_USE");
+        List<String> staffGrants = List.of("PAYMENT_CREATE", "PAYMENT_READ", "INVOICE_CREATE", "INVOICE_READ",
+                "INVOICE_UPDATE", "INVOICE_SEND", "ASSISTANT_USE");
         Files.writeString(directory.resolve("public.pem"), TestJwtKeys.pem("PUBLIC KEY", keys.getPublic()));
         write(directory, "platform-admin", signer.issue(UUID.randomUUID(), null, RoleType.PLATFORM_ADMIN,
-                List.of("MERCHANT_APPROVE"), now, deadline));
+                platformGrants, now, deadline));
         write(directory, "merchant-admin", signer.issue(admin, tenant, RoleType.MERCHANT_ADMIN,
                 adminGrants, now, deadline));
         write(directory, "merchant-staff", signer.issue(staff, tenant, RoleType.MERCHANT_STAFF,
                 staffGrants, now, deadline));
+        write(directory, "merchant-b-admin", signer.issue(UUID.randomUUID(), otherTenant, RoleType.MERCHANT_ADMIN,
+                adminGrants, now, deadline));
+        Instant expiredAt = now.minusSeconds(1);
         write(directory, "expired", signer.issue(staff, tenant, RoleType.MERCHANT_STAFF,
-                staffGrants, now.minusSeconds(600), now.minusSeconds(1)));
+                staffGrants, expiredAt.minus(properties.accessLifetime()), expiredAt));
         write(directory, "wrong-key", wrongSigner.issue(staff, tenant, RoleType.MERCHANT_STAFF,
                 staffGrants, now, deadline));
         write(directory, "insufficient-permissions", signer.issue(admin, tenant, RoleType.MERCHANT_ADMIN,

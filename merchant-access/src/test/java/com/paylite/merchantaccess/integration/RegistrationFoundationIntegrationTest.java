@@ -90,6 +90,62 @@ class RegistrationFoundationIntegrationTest {
     }
 
     @Test
+    void generatedOpenApiDescribesRegistrationAndPublicRoutes() throws Exception {
+        var response = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andReturn().getResponse();
+        var docs = mapper.readTree(response.getContentAsByteArray());
+        var paths = docs.path("paths");
+        var register = paths.path(REGISTER_URL).path("post");
+        assertThat(docs.path("security").isEmpty()).isTrue();
+        assertThat(register.path("security").isEmpty()).isTrue();
+        var responses = register.path("responses");
+        assertThat(responses.has("200")).isFalse();
+        assertThat(responses.at("/201/content/application~1json/schema/$ref").asText())
+                .endsWith("/MerchantRegistrationResponse");
+        assertThat(responses.at("/400/description").asText()).contains("VALIDATION_ERROR");
+        assertThat(responses.at("/409/description").asText()).contains("MERCHANT_EMAIL_EXISTS", "USER_EMAIL_EXISTS");
+        for (String code : List.of("400", "401", "409", "415", "500")) {
+            assertThat(responses.path(code).at("/content/application~1problem+json/schema/$ref").asText())
+                    .as(code).isEqualTo("#/components/schemas/ApiProblem");
+        }
+        var problem = docs.at("/components/schemas/ApiProblem");
+        assertThat(problem.path("required").valueStream().map(node -> node.asText()).toList())
+                .containsExactlyInAnyOrder("type", "title", "status", "detail", "instance", "code", "correlationId");
+        assertThat(problem.at("/properties/fieldErrors/additionalProperties/type").asText()).isEqualTo("string");
+        var health = paths.path("/api/health").path("get");
+        assertThat(health.path("security").isEmpty()).isTrue();
+        assertThat(health.at("/responses/200/content/application~1json/schema/type").asText()).isEqualTo("object");
+        for (String action : List.of("login", "refresh", "logout")) {
+            var operation = paths.path("/api/v1/auth/" + action).path("post");
+            assertThat(operation.path("security").isEmpty()).isTrue();
+            var auth = operation.path("responses");
+            assertThat(auth.at("/400/description").asText()).contains("VALIDATION_ERROR");
+            assertThat(auth.at("/415/description").asText()).contains("HTTP_415");
+            assertThat(auth.at("/500/description").asText()).contains("INTERNAL_SERVER_ERROR");
+        }
+        assertThat(paths.path("/api/v1/auth/login").at("/post/responses/401/description").asText())
+                .contains("INVALID_CREDENTIALS");
+        assertThat(paths.path("/api/v1/auth/refresh").at("/post/responses/401/description").asText())
+                .contains("INVALID_REFRESH_TOKEN");
+        assertThat(paths.path("/api/v1/auth/logout").at("/post/responses/204/content").isMissingNode()).isTrue();
+    }
+
+    @Test
+    void publicRoutesReturnDocumentedBearerAndMediaTypeProblems() throws Exception {
+        for (var request : List.of(get("/api/health"), post(REGISTER_URL))) {
+            mvc.perform(request.header("Authorization", "Bearer invalid"))
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
+        }
+        for (String path : List.of(REGISTER_URL, "/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout")) {
+            mvc.perform(post(path).contentType(MediaType.TEXT_PLAIN).content("unsupported"))
+                    .andExpect(status().isUnsupportedMediaType())
+                    .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                    .andExpect(jsonPath("$.code").value("HTTP_415"));
+        }
+    }
+
+    @Test
     void committedRegistrationWritesOneCorrelatedWelcomeWithoutSecrets(CapturedOutput output) throws Exception {
         int linesBefore = Files.readAllLines(emailLog).size();
         String merchant = email("merchant");
