@@ -1,0 +1,117 @@
+"""Tests for the `search_policies` MCP tool."""
+
+from app.auth.auth_context import StaticAuthContextProvider
+from app.llm.llm_client import LLMConnectionError
+from app.mcp.dependencies import MCPDependencies
+from app.mcp.tools.search_policies import execute_search_policies
+from app.rag.query_service import INSUFFICIENT_CONTEXT_ANSWER
+from app.rag.schemas.query import (
+    Citation,
+    QueryStatus,
+    RAGQueryResponse,
+    RetrievalSummary,
+)
+from tests.mcp_helpers import StubQueryService, make_auth_context
+
+
+def test_search_policies_returns_answer_and_citations(mcp_deps: MCPDependencies) -> None:
+    stub = StubQueryService(
+        response=RAGQueryResponse(
+            question="What is the standard processing fee?",
+            answer="The standard transaction processing fee is 1.5% plus applicable taxes.",
+            citations=[
+                Citation(
+                    source="PayLite_Fees_and_Charges_Policy.md",
+                    page_number=None,
+                    chunk_id="d53b283990989d2c_c0004",
+                    source_reference=1,
+                )
+            ],
+            retrieval=RetrievalSummary(retrieved_chunks=10, reranked_chunks=5),
+            status=QueryStatus.SUCCESS,
+        )
+    )
+    mcp_deps._query_service = stub
+
+    result = execute_search_policies("What is the standard processing fee?", mcp_deps)
+
+    assert result.success is True
+    assert "1.5%" in result.answer
+    assert len(result.sources) == 1
+    assert result.sources[0].source == "PayLite_Fees_and_Charges_Policy.md"
+    assert result.sources[0].page_number is None
+    assert stub.calls == ["What is the standard processing fee?"]
+
+
+def test_search_policies_handles_insufficient_context(mcp_deps: MCPDependencies) -> None:
+    mcp_deps._query_service = StubQueryService(
+        response=RAGQueryResponse(
+            question="Does PayLite support Dogecoin?",
+            answer=INSUFFICIENT_CONTEXT_ANSWER,
+            citations=[],
+            retrieval=RetrievalSummary(retrieved_chunks=0, reranked_chunks=0),
+            status=QueryStatus.INSUFFICIENT_CONTEXT,
+        )
+    )
+
+    result = execute_search_policies("Does PayLite support Dogecoin?", mcp_deps)
+
+    assert result.success is True
+    assert result.answer == INSUFFICIENT_CONTEXT_ANSWER
+    assert result.sources == []
+    assert result.message is not None
+
+
+def test_search_policies_handles_rag_failure_and_empty_input(mcp_deps: MCPDependencies) -> None:
+    empty_res = execute_search_policies("   ", mcp_deps)
+    assert empty_res.success is False
+    assert empty_res.error_code == "INVALID_INPUT"
+
+    mcp_deps._query_service = StubQueryService(
+        exc=LLMConnectionError("http://localhost:11434 unreachable")
+    )
+    err_res = execute_search_policies("What are the refund timelines?", mcp_deps)
+    assert err_res.success is False
+    assert err_res.error_code == "RAG_QUERY_FAILED"
+    assert "localhost" not in (err_res.message or "")
+
+
+def test_search_policies_requires_permission(mcp_deps: MCPDependencies) -> None:
+    mcp_deps.auth_provider = StaticAuthContextProvider(
+        make_auth_context(permissions=["PAYMENT_READ"])
+    )
+    res = execute_search_policies("What is the refund policy?", mcp_deps)
+    assert res.success is False
+    assert res.error_code == "PERMISSION_DENIED"
+
+
+def test_search_policies_handles_long_valid_query(mcp_deps: MCPDependencies) -> None:
+    long_query = (
+        "Please explain PayLite's refund eligibility timelines, processing fees, "
+        "chargeback rules, and settlement schedules for international card payments " * 30
+    ).strip()
+    assert len(long_query) > 2000
+
+    stub = StubQueryService(
+        response=RAGQueryResponse(
+            question=long_query,
+            answer="Refunds settle within 5 to 7 business days; standard fee is 1.5% plus taxes.",
+            citations=[
+                Citation(
+                    source="PayLite_Refund_Policy.md",
+                    page_number=None,
+                    chunk_id="c0b59e8ec8802434_c0001",
+                    source_reference=1,
+                )
+            ],
+            retrieval=RetrievalSummary(retrieved_chunks=10, reranked_chunks=5),
+            status=QueryStatus.SUCCESS,
+        )
+    )
+    mcp_deps._query_service = stub
+
+    res = execute_search_policies(long_query, mcp_deps)
+    assert res.success is True
+    assert "5 to 7 business days" in res.answer
+    assert len(res.sources) == 1
+    assert stub.calls == [long_query]
