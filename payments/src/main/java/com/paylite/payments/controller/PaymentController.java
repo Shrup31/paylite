@@ -18,7 +18,7 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/payments")
-public class PaymentControllerTemp {
+public class PaymentController {
 
     private final PaymentService paymentService;
     private final PaymentConfirmationService paymentConfirmationService;
@@ -27,7 +27,7 @@ public class PaymentControllerTemp {
     private final PaymentRefundService paymentRefundService;
     private final MerchantContext merchantContext;
 
-    public PaymentControllerTemp(
+    public PaymentController(
             PaymentService paymentService,
             PaymentConfirmationService paymentConfirmationService,
             PaymentCancellationService paymentCancellationService,

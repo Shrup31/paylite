@@ -113,11 +113,15 @@ public class PaymentRefundService {
             );
         }
 
-        BigDecimal alreadyRefunded =
-                refundRepository.sumRefundedAmount(paymentId);
+        BigDecimal capturedAmount = payment.getAmount()
+                .setScale(2, RoundingMode.UNNECESSARY);
+
+        BigDecimal alreadyRefunded = refundRepository
+                .sumRefundedAmount(paymentId)
+                .setScale(2, RoundingMode.UNNECESSARY);
 
         BigDecimal remainingAmount =
-                payment.getAmount().subtract(alreadyRefunded);
+                capturedAmount.subtract(alreadyRefunded);
 
         // Reject refunds exceeding the remaining captured amount.
         if (amount.compareTo(remainingAmount) > 0) {
@@ -131,9 +135,9 @@ public class PaymentRefundService {
         BigDecimal totalRefunded = alreadyRefunded.add(amount);
 
         BigDecimal remainingRefundable =
-                payment.getAmount().subtract(totalRefunded);
+                capturedAmount.subtract(totalRefunded);
 
-        // Retain the original processing fee under Option B.
+        // Platform fees are non-refundable for full and partial refunds.
         BigDecimal fee = BigDecimal.ZERO.setScale(2);
         BigDecimal net = amount;
 
