@@ -295,7 +295,7 @@ class LedgerAcceptanceIT {
                 .andExpect(jsonPath("$.date").value(today.toString()))
                 .andExpect(jsonPath("$.totalCaptured").value(1000.0))
                 .andExpect(jsonPath("$.totalFees").value(20.0))
-                .andExpect(jsonPath("$.totalRefunds").value(200.0))
+                .andExpect(jsonPath("$.totalRefunds").value(196.0))
                 .andExpect(jsonPath("$.totalPayouts").value(0.0))
                 .andExpect(jsonPath("$.net").value(784.0));
 
@@ -339,7 +339,7 @@ class LedgerAcceptanceIT {
                                 """.formatted(merchantA)))
                 .andExpect(status().isCreated());
 
-        // Captured = 1000 + 400 = 1400; Fees = 20 + 8 = 28; Refunds = 200; Payouts = 100;
+        // Captured = 1000 + 400 = 1400; Fees = 20 + 8 = 28; Refunds = 196; Payouts = 100;
         // Net = 980 - 196 + 392 - 392 - 100 = 684.00
         mvc.perform(get("/api/v1/ledger/reports/daily-summary")
                         .header("Authorization", merchantToken(merchantA))
@@ -349,7 +349,7 @@ class LedgerAcceptanceIT {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.totalCaptured").value(1400.0))
                 .andExpect(jsonPath("$.totalFees").value(28.0))
-                .andExpect(jsonPath("$.totalRefunds").value(200.0))
+                .andExpect(jsonPath("$.totalRefunds").value(196.0))
                 .andExpect(jsonPath("$.totalPayouts").value(100.0))
                 .andExpect(jsonPath("$.net").value(684.0));
     }

@@ -11,7 +11,7 @@ Ledger accounts represent balances, not users. Create one merchant payable accou
 ## Required behavior
 
 - **Capture:** post a balanced transaction with customer clearing debit for the gross amount, merchant payable credit for the net amount, and platform fee income credit for the fee.
-- **Refund:** record the refund as a new balanced transaction using the amounts supplied by Module 2. Reject postings that would make a merchant payable balance negative.
+- **Refund:** The platform retains its 2% fee. Debit merchant payable and credit customer clearing for the net amount supplied by Module 2. Reject postings that would make a merchant payable balance negative.
 - **Payout:** allow a platform admin to transfer a merchant payable balance to a platform bank account. Payouts are simulated.
 - **Idempotency:** money-moving POST requests require an idempotency key/reference. Replaying the same reference and request returns the first transaction without adding entries; reusing it for different content is an error.
 - **Reversal:** reverse a transaction by creating opposite entries in a new transaction. Never edit or delete posted entries; do not reverse a transaction twice.
