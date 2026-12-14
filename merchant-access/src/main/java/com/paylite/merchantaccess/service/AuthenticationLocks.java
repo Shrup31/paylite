@@ -5,6 +5,9 @@ import com.paylite.merchantaccess.repository.MerchantRepository;
 import com.paylite.merchantaccess.repository.UserRepository;
 import org.springframework.stereotype.Component;
 
+import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -37,6 +40,15 @@ class AuthenticationLocks {
             users.findByIdForUpdate(userId);
         }
         return true;
+    }
+
+    // The caller already owns the merchant lock. Foreign or missing identities are omitted.
+    Map<UUID, User> lockScopedUsers(UUID merchantId, Collection<UUID> ids) {
+        Map<UUID, User> locked = new HashMap<>();
+        for (UUID id : users.findScopedIdsInLockOrder(merchantId, ids)) {
+            users.findScopedUserForUpdate(merchantId, id).ifPresent(user -> locked.put(id, user));
+        }
+        return locked;
     }
 
     // The caller already owns the merchant lock. Include the actor in the same user lock order.

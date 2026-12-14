@@ -1,6 +1,6 @@
 # PayLite Merchant Access
 
-Merchant Access owns merchant registration and identity for PayLite. Registration creates a `PENDING` merchant and its first `MERCHANT_ADMIN` in one transaction, with a registration audit and a welcome email after commit. The module supports platform administrator provisioning, RS256 login and refresh sessions, and protected merchant lifecycle operations with audit, approval email and suspension revocation.
+Merchant Access owns merchant registration, identity and team administration for PayLite. Registration creates a `PENDING` merchant and its first `MERCHANT_ADMIN` in one transaction, with a registration audit and a welcome email after commit. The module supports platform administrator provisioning, RS256 login and refresh sessions, protected merchant lifecycle operations, and merchant-scoped user management.
 
 ## Run locally
 
@@ -63,6 +63,10 @@ Use an operator-chosen password of at least 15 Unicode code points and at most 7
 | POST | `/api/v1/platform/merchants/{merchantId}/reject` | Bodyless. Requires `PLATFORM_ADMIN` and `MERCHANT_APPROVE`. Moves `PENDING` to `REJECTED`. |
 | POST | `/api/v1/platform/merchants/{merchantId}/suspend` | Bodyless. Requires `PLATFORM_ADMIN` and `MERCHANT_SUSPEND`. Moves `ACTIVE` to `SUSPENDED`. |
 | POST | `/api/v1/platform/merchants/{merchantId}/reactivate` | Bodyless. Requires `PLATFORM_ADMIN` and `MERCHANT_SUSPEND`. Moves `SUSPENDED` to `ACTIVE`. |
+| POST | `/api/v1/users` | Creates an enabled merchant user and returns 201 with `UserView`. |
+| GET | `/api/v1/users` | Returns 200 with a tenant-scoped page of enabled and disabled users. |
+| PATCH | `/api/v1/users/{userId}` | Updates one or more permitted fields and returns 200 with `UserView`. |
+| POST | `/api/v1/users/{userId}/disable` | Bodyless. Disables the user and returns an empty 204, including repeat calls. |
 
 Login and refresh return `accessToken`, `refreshToken`, `tokenType` (`Bearer`) and `expiresIn` (JWT lifetime in seconds), with `Cache-Control: no-store`. The three auth routes use credentials in their JSON bodies. Send the access JWT in the `Authorization: Bearer <access-token>` header for protected operations. Refresh tokens are used only by Merchant Access.
 
@@ -84,6 +88,49 @@ The four actions take a UUID path parameter and accept an empty body and no quer
 Each successful transition commits with an audit containing the actor, merchant, previous and resulting status, UTC timestamp and correlation ID. Initial approval sends one best-effort confirmation to the registered merchant email after commit. Sender exceptions are logged with the correlation ID and the approval remains committed.
 
 Suspension commits the status change, audit and merchant-wide refresh revocation together. Login and refresh fail for suspended merchants. Reactivation allows eligible users to sign in and start fresh sessions. Revoked refresh tokens stay revoked, and only initial approval triggers the confirmation. Previously issued access JWTs remain independently verifiable until their expiration.
+
+### Merchant team administration
+
+All four routes require a Bearer token with `MERCHANT_ADMIN` and `USER_MANAGE`. The account must still belong to the signed merchant, be enabled and unlocked, and hold that role and grant in the database. The merchant must be `ACTIVE`. Merchant staff and platform administrators receive 403. The service derives tenant scope from the verified token and applies it to target lookups, page items and page totals. A foreign or unknown user ID returns 404 `USER_NOT_FOUND`.
+
+- Create requires `fullName`, `email`, `password` and `role`. Assignable roles are `MERCHANT_ADMIN` and `MERCHANT_STAFF`. Team creation records a user audit. The new user signs in separately. Welcome email is sent on merchant registration.
+- PATCH accepts any nonempty subset of `fullName`, `email` and `role`. Omitted fields retain their values. Explicit nulls, unknown fields and immutable fields receive 400. Disabled users can be edited and stay disabled.
+- Name and email follow registration validation. Names are stripped and email is stripped and lowercased. A normalized login email is globally unique across merchants. New passwords must be nonblank, at least 15 Unicode code points and at most 72 UTF-8 bytes. BCrypt preserves meaningful whitespace.
+- Use `page` (zero-based, default 0), `size` (1–100, default 20) and one `sort` pair such as `createdAt,asc` (the default). Sort fields are `id`, `fullName`, `email` and `createdAt`, with `asc` or `desc`. A separate ascending UUID tie-breaker stabilizes non-ID sorts. Out-of-range pages return an empty `content` array and scoped totals. The W00 pagination shape is provisional pending team confirmation.
+
+```json
+{
+  "content": [
+    {
+      "userId": "1c880e3c-115f-41ff-9454-c95244de2496",
+      "merchantId": "421fc704-3204-437a-8116-7eca9158fde0",
+      "fullName": "Example Staff",
+      "email": "staff@example.test",
+      "role": "MERCHANT_STAFF",
+      "enabled": true,
+      "createdAt": "2026-12-14T05:30:00Z",
+      "updatedAt": "2026-12-14T05:30:00Z"
+    }
+  ],
+  "page": 1,
+  "size": 1,
+  "totalElements": 2,
+  "totalPages": 2
+}
+```
+
+Administrators can edit their own profile. Self-disable and self-demotion return 409 `SELF_ADMIN_CHANGE`. The merchant lock serializes team writes and protects the last enabled administrator. Removing the last enabled administrator would return 409 `LAST_ADMIN_REQUIRED` if reached after the self-protection check.
+
+Effective role changes and disablement commit the user update, target-only refresh revocation and success audit in one transaction. Audit details contain the previous and resulting role or enabled state. Profile-only edits, unchanged roles and repeated disable calls leave sessions and mutation audit counts unchanged. Disabled users cannot log in or refresh. Eligible users can sign in after a role change to obtain current permissions. Issued access JWTs remain verifiable by offline consumers until expiry. Merchant Access checks current account and grants on each team operation.
+
+| HTTP | Problem codes |
+| --- | --- |
+| 400 | `VALIDATION_ERROR` for malformed input, unsupported fields or query parameters, or invalid IDs or pagination |
+| 401 | `INVALID_TOKEN` |
+| 403 | `ACCESS_DENIED`, `ROLE_ASSIGNMENT_FORBIDDEN` for attempted platform assignment |
+| 404 | `USER_NOT_FOUND` |
+| 409 | `USER_EMAIL_EXISTS`, `SELF_ADMIN_CHANGE`, `LAST_ADMIN_REQUIRED` |
+| 500 | `INTERNAL_SERVER_ERROR` for unexpected storage or mandatory audit failures |
 
 ### Login, refresh and logout behavior
 
@@ -111,6 +158,14 @@ $env:PAYLITE_EMAIL_LOG_DIRECTORY = Join-Path ([IO.Path]::GetTempPath()) ('paylit
 5. Suspend the active merchant with the platform token. Verify that the merchant admin's login and refresh both return 401. Reactivate with the platform token and verify fresh merchant login succeeds and the old refresh token still returns 401. Register and reject a second pending merchant to check the terminal state.
 6. With a fresh session, rotate the refresh token, then replay the predecessor and expect 401. Log out using the predecessor and confirm the successor now fails to refresh. Repeat logout and expect 204. Use the disposable platform account for a five-failure lockout check after completing the platform actions.
 
+#### Two-merchant team verification
+
+1. Register two synthetic merchants, A and B, with distinct registration and login emails. Approve both through the platform routes. Sign in as each first administrator and keep their access tokens only in the disposable test session.
+2. Authorize as A. Create a staff user and a second merchant administrator. List A with `size=1` and move to the next page. Check the page shape, stable ordering and A's total. Authorize as B, create a staff user and copy its UUID.
+3. Authorize as A again. Confirm B's row and count are absent from A's page. PATCH and disable B's staff UUID and an unused UUID. Compare the 404 codes and details. Send a user email already used by B and expect 409.
+4. PATCH A's staff profile and promote the staff user. Verify an earlier refresh token for that user returns 401 and a fresh login supplies the admin role and grant. Disable the user with A's first administrator. Expect an empty 204 on both calls, a disabled row in A's list, and 401 on login and refresh as the disabled account.
+5. Try self-disable and self-demotion as A's first administrator and expect 409. Repeat the four team actions as B's staff account and as the platform administrator and expect 403. Check that a request without Bearer credentials returns 401. Record status codes and correlation IDs only.
+
 ## Offline JWT fixtures
 
 Use this command from the module with Java 21 and Maven. It runs a test-class entry point without Spring application startup or a database. [Spring Boot Maven Plugin documentation](https://docs.spring.io/spring-boot/3.5/maven-plugin/run.html)
@@ -125,7 +180,7 @@ The helper prints the disposable output directory and saves `public.pem` plus `p
 
 Logback writes welcome and approval email to `logs/emails.log` by default. Choose the directory with `paylite.email.log-directory` or `PAYLITE_EMAIL_LOG_DIRECTORY`. Development file logging has no durable delivery or retry guarantee.
 
-Run `mvn clean test` from the module. Spring integration tests use isolated in-memory H2 databases, ephemeral RSA keys, and normal Logback with a disposable email directory beneath `${java.io.tmpdir}/paylite-email-tests/`. The tests exercise lifecycle routes through the real Bearer chain and cover lockout, concurrent decisions and session operations, rollback, approval file output and credential redaction.
+Run `mvn clean test` from the module. Spring integration tests use isolated in-memory H2 databases, ephemeral RSA keys, and normal Logback with a disposable email directory beneath `${java.io.tmpdir}/paylite-email-tests/`. The tests exercise lifecycle and team routes through the real Bearer chain and cover lockout, tenant isolation, competing writes, session operations, rollback, email file output and credential redaction.
 
 If Mockito self-attachment fails on Windows, run the suite with its cached startup agent.
 
@@ -140,4 +195,14 @@ mvn clean test "-DargLine=-javaagent:$agent"
 - **Observer and Adapter.** Committed registration and approval events drive the welcome and approval notifications. `LogEmailSender` implements the `EmailSender` interface and writes a sanitized Logback entry.
 - **Transactions and locking.** Login denials commit counter and audit changes before HTTP mapping. Rotation updates the predecessor and successor atomically. Lifecycle mutations and authentication lock the merchant first, then relevant users in stable ID order, then refresh tokens. Suspension captures its response before the bulk revocation flushes the status update and clears managed state. The audit still commits in the same transaction.
 
-P3 implements secured merchant lifecycle operations, approval email, lifecycle audit and suspension revocation. P4 still covers merchant team management, tenant isolation, role-change and disable audits, and per-user session revocation. P5 covers shared contract publication, consumer acceptance, permission-catalog confirmation and cross-module verification.
+| Original task | Local status |
+| --- | --- |
+| 1. Registration with first administrator | Implemented and covered by regression tests |
+| 2. Merchant lifecycle and platform approval | Implemented and covered by State and API tests |
+| 3. Login, RS256 JWT, refresh and logout | Implemented and covered by authentication and session tests |
+| 4. Create, list, update and disable merchant users | Implemented and covered by tenant API tests |
+| 5. Roles, grants and permission checks | Implemented and covered by platform and merchant-team authorization tests |
+| 6. Welcome and approval email via `EmailSender` | Implemented and covered by disposable file checks |
+| 7. Password policy, lockout and audit logging | Implemented and covered by validation, authentication, audit and rollback tests |
+
+P5 covers the browser Swagger walkthrough, shared JWT and pagination confirmation, permission-catalog review, shared contract publication, consumer interoperability and final release acceptance.

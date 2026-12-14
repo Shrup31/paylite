@@ -32,7 +32,7 @@ public class RefreshSessionRevocation {
     @Transactional
     public int revokeForUser(UUID userId) {
         boolean locked = users.findAuthCandidateById(userId).flatMap(locks::lockIdentity).isPresent();
-        return locked ? tokens.revokeAllByUserId(userId, clock.instant()) : 0;
+        return locked ? revokeForLockedUser(userId, clock.instant()) : 0;
     }
 
     /**
@@ -47,5 +47,10 @@ public class RefreshSessionRevocation {
     // The surrounding transaction already holds the merchant and affected user locks.
     int revokeForLockedMerchant(UUID merchantId, Instant now) {
         return tokens.revokeAllByMerchantId(merchantId, now);
+    }
+
+    // The surrounding transaction already holds the merchant and affected user locks.
+    int revokeForLockedUser(UUID userId, Instant now) {
+        return tokens.revokeAllByUserId(userId, now);
     }
 }

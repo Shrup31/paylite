@@ -6,6 +6,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 import static com.paylite.merchantaccess.validation.EmailNormalization.normalizeEmail;
+import static com.paylite.merchantaccess.validation.RegistrationFields.*;
 
 public record MerchantRegistrationRequest(
 
@@ -13,11 +14,11 @@ public record MerchantRegistrationRequest(
                 message = "Merchant name is required"
         )
         @Size(
-                max = 150,
+                max = NAME_MAX_LENGTH,
                 message = "Merchant name cannot exceed 150 characters"
         )
         @Pattern(
-                regexp = "[^\\p{Cntrl}]+",
+                regexp = NO_CONTROL_CHARACTERS,
                 message = "Merchant name contains invalid characters"
         )
         String merchantName,
@@ -30,11 +31,11 @@ public record MerchantRegistrationRequest(
                 message = "Invalid merchant email address"
         )
         @Size(
-                max = 254,
+                max = EMAIL_MAX_LENGTH,
                 message = "Merchant email cannot exceed 254 characters"
         )
         @Pattern(
-                regexp = "[^\\p{Cntrl}]+",
+                regexp = NO_CONTROL_CHARACTERS,
                 message = "Merchant email contains invalid characters"
         )
         String merchantEmail,
@@ -44,11 +45,11 @@ public record MerchantRegistrationRequest(
                 message = "Admin name is required"
         )
         @Size(
-                max = 150,
+                max = NAME_MAX_LENGTH,
                 message = "Admin name cannot exceed 150 characters"
         )
         @Pattern(
-                regexp = "[^\\p{Cntrl}]+",
+                regexp = NO_CONTROL_CHARACTERS,
                 message = "Admin name contains invalid characters"
         )
         String adminName,
@@ -61,11 +62,11 @@ public record MerchantRegistrationRequest(
                 message = "Invalid admin email address"
         )
         @Size(
-                max = 254,
+                max = EMAIL_MAX_LENGTH,
                 message = "Admin email cannot exceed 254 characters"
         )
         @Pattern(
-                regexp = "[^\\p{Cntrl}]+",
+                regexp = NO_CONTROL_CHARACTERS,
                 message = "Admin email contains invalid characters"
         )
         String adminEmail,
@@ -81,25 +82,15 @@ public record MerchantRegistrationRequest(
     // Compact record constructor
     public MerchantRegistrationRequest {
 
-        merchantName = trim(merchantName);
+        merchantName = normalizeName(merchantName);
 
         merchantEmail = normalizeEmail(merchantEmail);
 
-        adminName = trim(adminName);
+        adminName = normalizeName(adminName);
 
         adminEmail = normalizeEmail(adminEmail);
 
         // Never modify the password.
-    }
-
-
-    private static String trim(String value) {
-
-        return value == null
-
-                ? null
-
-                : value.strip();
     }
 
 

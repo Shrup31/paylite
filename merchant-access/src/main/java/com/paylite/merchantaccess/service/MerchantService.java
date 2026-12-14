@@ -20,6 +20,7 @@ import com.paylite.merchantaccess.mapper.MerchantMapper;
 
 import com.paylite.merchantaccess.repository.MerchantRepository;
 import com.paylite.merchantaccess.repository.RoleRepository;
+import com.paylite.merchantaccess.repository.UniqueConstraints;
 import com.paylite.merchantaccess.repository.UserRepository;
 
 import com.paylite.merchantaccess.validation.PasswordPolicy;
@@ -36,12 +37,8 @@ import org.springframework.stereotype.Service;
 
 import org.springframework.transaction.annotation.Transactional;
 
-import java.sql.SQLException;
-
 import java.time.Clock;
 import java.time.Instant;
-
-import java.util.Locale;
 
 @Service
 public class MerchantService {
@@ -198,7 +195,7 @@ public class MerchantService {
 
         } catch (DataIntegrityViolationException exception) {
 
-            if (isUniqueConstraintViolation(
+            if (UniqueConstraints.isViolation(
                     exception,
                     "uq_merchants_email"
             )) {
@@ -241,7 +238,7 @@ public class MerchantService {
 
         } catch (DataIntegrityViolationException exception) {
 
-            if (isUniqueConstraintViolation(
+            if (UniqueConstraints.isViolation(
                     exception,
                     "uq_users_email"
             )) {
@@ -321,49 +318,5 @@ public class MerchantService {
 
                 "User email already exists"
         );
-    }
-
-
-    // Handles concurrent duplicate registration attempts.
-    // H2 uses SQL state 23505 for unique constraint violations.
-
-    private boolean isUniqueConstraintViolation(
-
-            Throwable exception,
-
-            String constraintName
-
-    ) {
-
-        Throwable current = exception;
-
-        while (current != null) {
-
-            if (current instanceof SQLException sqlException) {
-
-                String message =
-                        sqlException.getMessage();
-
-                if ("23505".equals(
-                        sqlException.getSQLState()
-                )
-
-                        && message != null
-
-                        && message.toLowerCase(Locale.ROOT)
-                        .contains(
-                                constraintName.toLowerCase(
-                                        Locale.ROOT
-                                )
-                        )) {
-
-                    return true;
-                }
-            }
-
-            current = current.getCause();
-        }
-
-        return false;
     }
 }

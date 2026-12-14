@@ -92,6 +92,13 @@ public class SecurityConfig {
                 paths.matcher(HttpMethod.POST, "/api/v1/platform/merchants/{merchantId}/suspend"),
                 paths.matcher(HttpMethod.POST, "/api/v1/platform/merchants/{merchantId}/reactivate")
         );
+        var listUsers = paths.matcher(HttpMethod.GET, "/api/v1/users");
+        var editUsers = new OrRequestMatcher(
+                paths.matcher(HttpMethod.POST, "/api/v1/users"),
+                paths.matcher(HttpMethod.PATCH, "/api/v1/users/{userId}")
+        );
+        var disableUser = paths.matcher(HttpMethod.POST, "/api/v1/users/{userId}/disable");
+        var teamRoutes = new OrRequestMatcher(listUsers, editUsers, disableUser);
         var bearerTokens = new DefaultBearerTokenResolver();
         AuthenticationEntryPoint bearerRequired = (request, response, exception) ->
                 writeProblem(request, response, HttpStatus.UNAUTHORIZED, ErrorCode.INVALID_TOKEN,
@@ -158,6 +165,10 @@ public class SecurityConfig {
                         .access(AuthorizationManagers.allOf(
                                 AuthorityAuthorizationManager.hasRole("PLATFORM_ADMIN"),
                                 AuthorityAuthorizationManager.hasAuthority("PERMISSION_MERCHANT_SUSPEND")))
+                        .requestMatchers(teamRoutes)
+                        .access(AuthorizationManagers.allOf(
+                                AuthorityAuthorizationManager.hasRole("MERCHANT_ADMIN"),
+                                AuthorityAuthorizationManager.hasAuthority("PERMISSION_USER_MANAGE")))
 
                         // Future business routes must opt in with their required authorities.
                         .anyRequest()
@@ -191,27 +202,30 @@ public class SecurityConfig {
                         .bearerTokenResolver(request -> tokenExchanges.matches(request)
                                 ? null : bearerTokens.resolve(request))
                         .jwt(jwt -> jwt.jwtAuthenticationConverter(payliteJwtAuthenticationConverter)))
-                .addFilterAfter(requireBodyless(new OrRequestMatcher(approvalRoutes, suspensionRoutes)),
+                .addFilterAfter(rejectUnexpectedInput(
+                                new OrRequestMatcher(approvalRoutes, suspensionRoutes, listUsers, disableUser),
+                                new OrRequestMatcher(approvalRoutes, suspensionRoutes, editUsers, disableUser)),
                         AuthorizationFilter.class);
 
         return http.build();
     }
 
     // Check raw input after Bearer authorization and before MVC can parse a multipart request.
-    private OncePerRequestFilter requireBodyless(RequestMatcher routes) {
+    private OncePerRequestFilter rejectUnexpectedInput(RequestMatcher bodyless, RequestMatcher noQuery) {
         return new OncePerRequestFilter() {
             @Override
             protected boolean shouldNotFilter(HttpServletRequest request) {
-                return !routes.matches(request);
+                return !bodyless.matches(request) && !noQuery.matches(request);
             }
 
             @Override
             protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                             FilterChain chain) throws ServletException, IOException {
-                if (request.getQueryString() != null || request.getContentLengthLong() > 0
-                        || request.getInputStream().read() != -1) {
+                if ((noQuery.matches(request) && request.getQueryString() != null)
+                        || (bodyless.matches(request) && (request.getContentLengthLong() > 0
+                        || request.getInputStream().read() != -1))) {
                     writeProblem(request, response, HttpStatus.BAD_REQUEST, ErrorCode.VALIDATION_ERROR,
-                            "Lifecycle commands accept no request body or query parameters");
+                            "Unexpected request body or query parameters");
                     return;
                 }
                 chain.doFilter(request, response);
