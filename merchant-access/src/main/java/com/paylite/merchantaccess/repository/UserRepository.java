@@ -14,6 +14,7 @@ import org.springframework.data.jpa.repository.Query;
 
 import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -47,6 +48,20 @@ public interface UserRepository
 
     @Query("SELECT u.id FROM User u WHERE u.merchant.id = :merchantId ORDER BY u.id")
     List<UUID> findIdsByMerchantId(@Param("merchantId") UUID merchantId);
+
+    @Query("""
+            SELECT u.id FROM User u
+            WHERE u.merchant.id = :merchantId AND u.id IN :ids
+            ORDER BY u.id
+            """)
+    List<UUID> findScopedIdsInLockOrder(@Param("merchantId") UUID merchantId,
+                                       @Param("ids") Collection<UUID> ids);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT u FROM User u WHERE u.merchant.id = :merchantId AND u.id = :id")
+    Optional<User> findScopedUserForUpdate(@Param("merchantId") UUID merchantId, @Param("id") UUID id);
+
+    long countByMerchantId(UUID merchantId);
 
     @Query("""
             SELECT u.id FROM User u LEFT JOIN u.merchant m
