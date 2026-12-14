@@ -174,9 +174,9 @@ class LedgerApiIT {
                         .content(refundBody))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.type").value("REFUND"))
-                .andExpect(jsonPath("$.totalDebit").value(200.0))
-                .andExpect(jsonPath("$.totalCredit").value(200.0))
-                .andExpect(jsonPath("$.entries.length()").value(3))
+                .andExpect(jsonPath("$.totalDebit").value(196.0))
+                .andExpect(jsonPath("$.totalCredit").value(196.0))
+                .andExpect(jsonPath("$.entries.length()").value(2))
                 .andExpect(jsonPath("$.idempotentReplay").value(false))
                 .andReturn();
 
@@ -188,19 +188,14 @@ class LedgerApiIT {
             assertThat(e.get("amount").decimalValue()).isEqualByComparingTo("196.00");
         });
         assertThat(refundJson.get("entries")).anySatisfy(e -> {
-            assertThat(e.get("accountId").asText()).isEqualTo(feeIncome.getId().toString());
-            assertThat(e.get("entryType").asText()).isEqualTo("DEBIT");
-            assertThat(e.get("amount").decimalValue()).isEqualByComparingTo("4.00");
-        });
-        assertThat(refundJson.get("entries")).anySatisfy(e -> {
             assertThat(e.get("accountId").asText()).isEqualTo(clearing.getId().toString());
             assertThat(e.get("entryType").asText()).isEqualTo("CREDIT");
-            assertThat(e.get("amount").decimalValue()).isEqualByComparingTo("200.00");
+            assertThat(e.get("amount").decimalValue()).isEqualByComparingTo("196.00");
         });
 
         assertThat(balances.compute(merchantAcc)).isEqualByComparingTo("784.00");
-        assertThat(balances.compute(feeIncome).subtract(feeBefore)).isEqualByComparingTo("16.00");
-        assertThat(balances.compute(clearing).subtract(clearingBefore)).isEqualByComparingTo("800.00");
+        assertThat(balances.compute(feeIncome).subtract(feeBefore)).isEqualByComparingTo("20.00");
+        assertThat(balances.compute(clearing).subtract(clearingBefore)).isEqualByComparingTo("804.00");
 
         // Replay refund
         mvc.perform(post("/api/v1/ledger/refund")
@@ -213,8 +208,8 @@ class LedgerApiIT {
                 .andExpect(jsonPath("$.idempotentReplay").value(true));
 
         assertThat(balances.compute(merchantAcc)).isEqualByComparingTo("784.00");
-        assertThat(balances.compute(feeIncome).subtract(feeBefore)).isEqualByComparingTo("16.00");
-        assertThat(balances.compute(clearing).subtract(clearingBefore)).isEqualByComparingTo("800.00");
+        assertThat(balances.compute(feeIncome).subtract(feeBefore)).isEqualByComparingTo("20.00");
+        assertThat(balances.compute(clearing).subtract(clearingBefore)).isEqualByComparingTo("804.00");
 
         // Overdraw refund rejected
         mvc.perform(post("/api/v1/ledger/refund")

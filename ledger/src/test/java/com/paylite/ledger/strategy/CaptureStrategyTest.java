@@ -63,17 +63,15 @@ class CaptureStrategyTest {
     }
 
     @Test
-    void refund_posts_opposite_entries_with_fee_reversal() {
+    void refund_credits_only_net_and_retains_platform_fee() {
         UUID merchant = UUID.randomUUID();
-        Account clearing = account(AccountType.CUSTOMER_CLEARING), fee = account(AccountType.PLATFORM_FEE_INCOME), payable = account(AccountType.MERCHANT_PAYABLE);
+        Account clearing = account(AccountType.CUSTOMER_CLEARING), payable = account(AccountType.MERCHANT_PAYABLE);
         when(accounts.platformAccount(AccountType.CUSTOMER_CLEARING, Currency.INR)).thenReturn(clearing);
-        when(accounts.platformAccount(AccountType.PLATFORM_FEE_INCOME, Currency.INR)).thenReturn(fee);
         when(accounts.merchantAccount(merchant, Currency.INR)).thenReturn(payable);
         PostingPlan plan = new RefundStrategy(accounts).plan(new PostingContext(merchant, Currency.INR, new BigDecimal("200.00"), new BigDecimal("4.00"), new BigDecimal("196.00"), null, "refund"));
         assertThat(plan.lines()).containsExactlyInAnyOrder(
                 new PostingLine(payable.getId(), EntryType.DEBIT, new BigDecimal("196.00")),
-                new PostingLine(fee.getId(), EntryType.DEBIT, new BigDecimal("4.00")),
-                new PostingLine(clearing.getId(), EntryType.CREDIT, new BigDecimal("200.00"))
+                new PostingLine(clearing.getId(), EntryType.CREDIT, new BigDecimal("196.00"))
         );
     }
 
