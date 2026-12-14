@@ -1,11 +1,11 @@
-
 package com.paylite.payments.entity;
 
 import jakarta.persistence.*;
+
 import java.time.Instant;
 import java.util.UUID;
 
-// Stores the original response of an idempotent operation.
+// Stores the lifecycle and response of an idempotent operation.
 @Entity
 @Table(name = "idempotency_keys")
 public class IdempotencyKey {
@@ -31,12 +31,15 @@ public class IdempotencyKey {
     @Column(name = "request_fingerprint", length = 64)
     private String requestFingerprint;
 
-    @Column(name = "response_body",
-            nullable = false, columnDefinition = "TEXT")
+    @Enumerated(EnumType.STRING)
+    @Column(nullable = false, length = 20)
+    private IdempotencyStatus status;
+
+    @Column(name = "response_body", columnDefinition = "TEXT")
     private String responseBody;
 
-    @Column(name = "http_status", nullable = false)
-    private int httpStatus;
+    @Column(name = "http_status")
+    private Integer httpStatus;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
@@ -45,6 +48,24 @@ public class IdempotencyKey {
         // Required by JPA.
     }
 
+    // Creates a pending operation before external processing.
+    public IdempotencyKey(
+            String key,
+            IdempotencyOperation operation,
+            Payment payment,
+            String requestFingerprint,
+            Instant createdAt
+    ) {
+        this.merchantId = payment.getMerchantId();
+        this.key = key;
+        this.operation = operation;
+        this.payment = payment;
+        this.requestFingerprint = requestFingerprint;
+        this.createdAt = createdAt;
+        this.status = IdempotencyStatus.PENDING;
+    }
+
+    // Preserves compatibility with existing completed operations.
     public IdempotencyKey(
             String key,
             IdempotencyOperation operation,
@@ -54,15 +75,49 @@ public class IdempotencyKey {
             int httpStatus,
             Instant createdAt
     ) {
-        // Derive merchant ownership from the associated payment.
-        this.merchantId = payment.getMerchantId();
-        this.key = key;
-        this.operation = operation;
-        this.payment = payment;
-        this.requestFingerprint = requestFingerprint;
+        this(
+                key,
+                operation,
+                payment,
+                requestFingerprint,
+                createdAt
+        );
+
+        complete(responseBody, httpStatus);
+    }
+
+    // Completes an operation and stores its original response.
+    public void complete(String responseBody, int httpStatus) {
+
+        if (status != IdempotencyStatus.PENDING) {
+            throw new IllegalStateException(
+                    "Idempotent operation is already completed."
+            );
+        }
+
+        if (responseBody == null || responseBody.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Response body must not be empty."
+            );
+        }
+
+        if (httpStatus < 100 || httpStatus > 599) {
+            throw new IllegalArgumentException(
+                    "Invalid HTTP status."
+            );
+        }
+
         this.responseBody = responseBody;
         this.httpStatus = httpStatus;
-        this.createdAt = createdAt;
+        this.status = IdempotencyStatus.COMPLETED;
+    }
+
+    public boolean isPending() {
+        return status == IdempotencyStatus.PENDING;
+    }
+
+    public boolean isCompleted() {
+        return status == IdempotencyStatus.COMPLETED;
     }
 
     public UUID getId() {
@@ -89,11 +144,15 @@ public class IdempotencyKey {
         return requestFingerprint;
     }
 
+    public IdempotencyStatus getStatus() {
+        return status;
+    }
+
     public String getResponseBody() {
         return responseBody;
     }
 
-    public int getHttpStatus() {
+    public Integer getHttpStatus() {
         return httpStatus;
     }
 

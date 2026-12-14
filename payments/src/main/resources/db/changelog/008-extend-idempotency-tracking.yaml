@@ -1,0 +1,25 @@
+databaseChangeLog:
+  - changeSet:
+      id: 008-extend-idempotency-tracking
+      author: abhishek
+
+      changes:
+        - addColumn:
+            tableName: idempotency_keys
+            columns:
+              - column:
+                  name: status
+                  type: VARCHAR(20)
+                  defaultValue: COMPLETED
+                  constraints:
+                    nullable: false
+
+        - dropNotNullConstraint:
+            tableName: idempotency_keys
+            columnName: response_body
+            columnDataType: TEXT
+
+        - dropNotNullConstraint:
+            tableName: idempotency_keys
+            columnName: http_status
+            columnDataType: INTEGER
