@@ -1,0 +1,231 @@
+"""Unit tests for MockPaymentClient and RestPaymentClient."""
+
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
+import json
+from pathlib import Path
+import shutil
+from uuid import UUID
+
+import pytest
+
+from app.clients.base import MerchantContext
+from app.clients.exceptions import (
+    BackendNotImplementedError,
+    IdempotencyConflictError,
+    InsufficientRefundableAmountError,
+    InvalidPaymentStateError,
+    MerchantAccessDeniedError,
+    PaymentNotFoundError,
+)
+from app.clients.payment_client import MockPaymentClient, RestPaymentClient
+from app.schemas.payment import PaymentStatus
+from app.schemas.refund import RefundStatus
+
+ROOT_TOOLS = Path(__file__).resolve().parents[3] / "tools"
+MERCHANT_1 = UUID("11111111-1111-4111-8111-111111111111")
+MERCHANT_2 = UUID("22222222-2222-4222-8222-222222222222")
+
+P1_CAPTURED_INR = UUID("a1000000-0000-4000-8000-000000000001")  # 1500.00 INR
+P1_PARTIAL_INR = UUID("a1000000-0000-4000-8000-000000000002")   # 2500.00 INR (1000.00 refunded)
+P1_FAILED_INR = UUID("a1000000-0000-4000-8000-000000000004")    # FAILED
+P1_REFUNDED_INR = UUID("a1000000-0000-4000-8000-000000000005")  # REFUNDED
+P1_AUTHORIZED_INR = UUID("a1000000-0000-4000-8000-000000000006")
+P2_CAPTURED_USD = UUID("b2000000-0000-4000-8000-000000000001")
+
+
+@pytest.fixture()
+def payment_client(tmp_path: Path) -> MockPaymentClient:
+    temp_file = tmp_path / "mock_payments.json"
+    shutil.copy2(ROOT_TOOLS / "mock_payments.json", temp_file)
+    return MockPaymentClient(data_file=temp_file)
+
+
+def test_get_existing_payment_and_merchant_context(payment_client: MockPaymentClient) -> None:
+    ctx = MerchantContext(
+        userId=UUID("99999999-9999-4999-8999-999999999999"),
+        merchantId=MERCHANT_1,
+        role="MERCHANT_ADMIN",
+        permissions=["PAYMENT_READ"],
+    )
+    record = payment_client.get_payment_status(P1_CAPTURED_INR, ctx, correlation_id="corr-pay-1")
+
+    assert record.payment_id == P1_CAPTURED_INR
+    assert record.merchant_id == MERCHANT_1
+    assert record.amount == Decimal("1500.00")
+    assert record.currency == "INR"
+    assert record.status == PaymentStatus.CAPTURED
+    assert record.card_last_four == "4242"
+
+
+def test_get_nonexistent_payment_raises_not_found(payment_client: MockPaymentClient) -> None:
+    missing_id = UUID("00000000-0000-4000-8000-000000000999")
+    with pytest.raises(PaymentNotFoundError) as exc_info:
+        payment_client.get_payment_status(missing_id, MERCHANT_1)
+    assert exc_info.value.code == "PAYMENT_NOT_FOUND"
+
+
+def test_merchant_isolation_blocks_other_merchant_payment(payment_client: MockPaymentClient) -> None:
+    with pytest.raises(MerchantAccessDeniedError) as exc_info:
+        payment_client.get_payment_status(P2_CAPTURED_USD, MERCHANT_1)
+    assert exc_info.value.code == "MERCHANT_ACCESS_DENIED"
+
+
+def test_list_recent_payments_pagination_and_status_filter(payment_client: MockPaymentClient) -> None:
+    page1 = payment_client.list_recent_payments(MERCHANT_1, limit=2, page=1)
+    page2 = payment_client.list_recent_payments(MERCHANT_1, limit=2, page=2)
+
+    assert page1.total_items == 6
+    assert page1.total_pages == 3
+    assert len(page1.items) == 2
+    assert len(page2.items) == 2
+    assert page1.items[0].created_at >= page1.items[1].created_at >= page2.items[0].created_at
+    assert all(p.merchant_id == MERCHANT_1 for p in page1.items + page2.items)
+
+    failed_only = payment_client.list_recent_payments(
+        MERCHANT_1,
+        limit=10,
+        page=1,
+        status=PaymentStatus.FAILED,
+    )
+    assert failed_only.total_items == 1
+    assert failed_only.items[0].decline_code == "INSUFFICIENT_FUNDS"
+
+
+def test_create_full_refund_and_persistence(payment_client: MockPaymentClient) -> None:
+    refund = payment_client.create_refund(
+        P1_CAPTURED_INR,
+        MERCHANT_1,
+        Decimal("1500.00"),
+        idempotency_key="refund-full-001",
+        reason="Customer requested full refund",
+    )
+
+    assert refund.status == RefundStatus.PROCESSED
+    assert refund.amount == Decimal("1500.00")
+    assert refund.currency == "INR"
+
+    # Reload via a fresh client reading the same JSON file to verify persistence.
+    reloaded = MockPaymentClient(data_file=payment_client.data_file)
+    updated_payment = reloaded.get_payment_status(P1_CAPTURED_INR, MERCHANT_1)
+    assert updated_payment.status == PaymentStatus.REFUNDED
+
+
+def test_create_multiple_partial_refunds_and_reject_excess(payment_client: MockPaymentClient) -> None:
+    # P1_PARTIAL_INR has amount 2500.00 and 1000.00 already refunded -> 1500.00 remaining.
+    r1 = payment_client.create_refund(
+        P1_PARTIAL_INR,
+        MERCHANT_1,
+        Decimal("500.00"),
+        idempotency_key="partial-01",
+    )
+    assert r1.amount == Decimal("500.00")
+    assert payment_client.get_payment_status(P1_PARTIAL_INR, MERCHANT_1).status == PaymentStatus.PARTIALLY_REFUNDED
+
+    with pytest.raises(InsufficientRefundableAmountError) as exc_info:
+        payment_client.create_refund(
+            P1_PARTIAL_INR,
+            MERCHANT_1,
+            Decimal("1000.01"),
+            idempotency_key="partial-02-too-high",
+        )
+    assert exc_info.value.code == "INSUFFICIENT_REFUNDABLE_AMOUNT"
+
+    # Refund exact remaining 1000.00 -> transitions to REFUNDED.
+    r2 = payment_client.create_refund(
+        P1_PARTIAL_INR,
+        MERCHANT_1,
+        Decimal("1000.00"),
+        idempotency_key="partial-03-final",
+    )
+    assert r2.amount == Decimal("1000.00")
+    assert payment_client.get_payment_status(P1_PARTIAL_INR, MERCHANT_1).status == PaymentStatus.REFUNDED
+
+
+@pytest.mark.parametrize("invalid_payment_id", [P1_FAILED_INR, P1_AUTHORIZED_INR])
+def test_reject_refund_on_invalid_payment_status(
+    payment_client: MockPaymentClient,
+    invalid_payment_id: UUID,
+) -> None:
+    with pytest.raises(InvalidPaymentStateError):
+        payment_client.create_refund(
+            invalid_payment_id,
+            MERCHANT_1,
+            Decimal("100.00"),
+            idempotency_key=f"invalid-{invalid_payment_id}",
+        )
+
+
+def test_reject_refund_on_already_refunded_or_other_merchant(payment_client: MockPaymentClient) -> None:
+    with pytest.raises(InsufficientRefundableAmountError):
+        payment_client.create_refund(
+            P1_REFUNDED_INR,
+            MERCHANT_1,
+            Decimal("10.00"),
+            idempotency_key="already-refunded-key",
+        )
+
+    with pytest.raises(MerchantAccessDeniedError):
+        payment_client.create_refund(
+            P2_CAPTURED_USD,
+            MERCHANT_1,
+            Decimal("10.00"),
+            idempotency_key="cross-merchant-refund",
+        )
+
+
+def test_idempotency_replay_and_conflict(payment_client: MockPaymentClient) -> None:
+    first = payment_client.create_refund(
+        P1_CAPTURED_INR,
+        MERCHANT_1,
+        Decimal("400.00"),
+        idempotency_key="idem-key-123",
+    )
+    replay = payment_client.create_refund(
+        P1_CAPTURED_INR,
+        MERCHANT_1,
+        Decimal("400.00"),
+        idempotency_key="idem-key-123",
+    )
+    assert replay.refund_id == first.refund_id
+
+    data = json.loads(payment_client.data_file.read_text(encoding="utf-8"))
+    matching_refunds = [r for r in data["refunds"] if r["idempotency_key"] == "idem-key-123"]
+    assert len(matching_refunds) == 1
+
+    with pytest.raises(IdempotencyConflictError) as exc_info:
+        payment_client.create_refund(
+            P1_CAPTURED_INR,
+            MERCHANT_1,
+            Decimal("500.00"),
+            idempotency_key="idem-key-123",
+        )
+    assert exc_info.value.code == "IDEMPOTENCY_CONFLICT"
+
+
+def test_concurrent_refunds_cannot_exceed_captured_amount(payment_client: MockPaymentClient) -> None:
+    # P1_CAPTURED_INR is 1500.00. Launch 6 concurrent 500.00 refund requests -> at most 3 can succeed!
+    def attempt(idx: int) -> str:
+        try:
+            payment_client.create_refund(
+                P1_CAPTURED_INR,
+                MERCHANT_1,
+                Decimal("500.00"),
+                idempotency_key=f"concurrent-key-{idx}",
+            )
+            return "OK"
+        except InsufficientRefundableAmountError:
+            return "REJECTED"
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        outcomes = list(pool.map(attempt, range(6)))
+
+    assert outcomes.count("OK") == 3
+    assert outcomes.count("REJECTED") == 3
+    assert payment_client.get_payment_status(P1_CAPTURED_INR, MERCHANT_1).status == PaymentStatus.REFUNDED
+
+
+def test_rest_payment_client_placeholder_raises() -> None:
+    rest = RestPaymentClient("http://localhost:8082")
+    with pytest.raises(BackendNotImplementedError):
+        rest.get_payment_status(P1_CAPTURED_INR, MERCHANT_1)

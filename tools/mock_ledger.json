@@ -1,0 +1,161 @@
+{
+  "accounts": [
+    {
+      "account_id": "d1000000-0000-4000-8000-000000000001",
+      "merchant_id": "11111111-1111-4111-8111-111111111111",
+      "currency": "INR",
+      "available_balance": "2128.00",
+      "updated_at": "2026-12-10T12:00:00Z"
+    },
+    {
+      "account_id": "d1000000-0000-4000-8000-000000000002",
+      "merchant_id": "11111111-1111-4111-8111-111111111111",
+      "currency": "USD",
+      "available_balance": "117.60",
+      "updated_at": "2026-12-10T07:21:00Z"
+    },
+    {
+      "account_id": "d2000000-0000-4000-8000-000000000001",
+      "merchant_id": "22222222-2222-4222-8222-222222222222",
+      "currency": "INR",
+      "available_balance": "4137.00",
+      "updated_at": "2026-12-10T15:10:30Z"
+    },
+    {
+      "account_id": "d2000000-0000-4000-8000-000000000002",
+      "merchant_id": "22222222-2222-4222-8222-222222222222",
+      "currency": "USD",
+      "available_balance": "490.00",
+      "updated_at": "2026-12-09T12:01:00Z"
+    },
+    {
+      "account_id": "d3000000-0000-4000-8000-000000000001",
+      "merchant_id": "33333333-3333-4333-8333-333333333333",
+      "currency": "INR",
+      "available_balance": "2955.00",
+      "updated_at": "2026-12-10T11:00:20Z"
+    }
+  ],
+  "transactions": [
+    {
+      "transaction_id": "f1000000-0000-4000-8000-000000000001",
+      "merchant_id": "11111111-1111-4111-8111-111111111111",
+      "reference_id": "a1000000-0000-4000-8000-000000000005",
+      "transaction_type": "CAPTURE",
+      "amount": "800.00",
+      "currency": "INR",
+      "debit": "0.00",
+      "credit": "788.00",
+      "description": "Payment capture net credit (gross 800.00, fee 12.00)",
+      "created_at": "2026-12-08T14:00:30Z"
+    },
+    {
+      "transaction_id": "f1000000-0000-4000-8000-000000000002",
+      "merchant_id": "11111111-1111-4111-8111-111111111111",
+      "reference_id": "a1000000-0000-4000-8000-000000000001",
+      "transaction_type": "CAPTURE",
+      "amount": "1500.00",
+      "currency": "INR",
+      "debit": "0.00",
+      "credit": "1477.50",
+      "description": "Payment capture net credit (gross 1500.00, fee 22.50)",
+      "created_at": "2026-12-09T09:01:20Z"
+    },
+    {
+      "transaction_id": "f1000000-0000-4000-8000-000000000003",
+      "merchant_id": "11111111-1111-4111-8111-111111111111",
+      "reference_id": "a1000000-0000-4000-8000-000000000002",
+      "transaction_type": "CAPTURE",
+      "amount": "2500.00",
+      "currency": "INR",
+      "debit": "0.00",
+      "credit": "2462.50",
+      "description": "Payment capture net credit (gross 2500.00, fee 37.50)",
+      "created_at": "2026-12-09T11:30:20Z"
+    },
+    {
+      "transaction_id": "f1000000-0000-4000-8000-000000000004",
+      "merchant_id": "11111111-1111-4111-8111-111111111111",
+      "reference_id": "a1000000-0000-4000-8000-000000000005",
+      "transaction_type": "REFUND",
+      "amount": "800.00",
+      "currency": "INR",
+      "debit": "800.00",
+      "credit": "0.00",
+      "description": "Full refund debit for payment ORD-1005",
+      "created_at": "2026-12-09T16:00:10Z"
+    },
+    {
+      "transaction_id": "f1000000-0000-4000-8000-000000000005",
+      "merchant_id": "11111111-1111-4111-8111-111111111111",
+      "reference_id": "a1000000-0000-4000-8000-000000000003",
+      "transaction_type": "CAPTURE",
+      "amount": "120.00",
+      "currency": "USD",
+      "debit": "0.00",
+      "credit": "117.60",
+      "description": "Payment capture net credit (gross 120.00, fee 2.40)",
+      "created_at": "2026-12-10T07:21:05Z"
+    },
+    {
+      "transaction_id": "f1000000-0000-4000-8000-000000000006",
+      "merchant_id": "11111111-1111-4111-8111-111111111111",
+      "reference_id": "a1000000-0000-4000-8000-000000000002",
+      "transaction_type": "REFUND",
+      "amount": "1000.00",
+      "currency": "INR",
+      "debit": "1000.00",
+      "credit": "0.00",
+      "description": "Partial refund debit for payment ORD-1002",
+      "created_at": "2026-12-10T08:15:10Z"
+    },
+    {
+      "transaction_id": "f1000000-0000-4000-8000-000000000007",
+      "merchant_id": "11111111-1111-4111-8111-111111111111",
+      "reference_id": "99000000-0000-4000-8000-000000000001",
+      "transaction_type": "PAYOUT",
+      "amount": "800.00",
+      "currency": "INR",
+      "debit": "800.00",
+      "credit": "0.00",
+      "description": "Scheduled merchant bank payout settlement",
+      "created_at": "2026-12-10T12:00:00Z"
+    },
+    {
+      "transaction_id": "f2000000-0000-4000-8000-000000000001",
+      "merchant_id": "22222222-2222-4222-8222-222222222222",
+      "reference_id": "b2000000-0000-4000-8000-000000000001",
+      "transaction_type": "CAPTURE",
+      "amount": "500.00",
+      "currency": "USD",
+      "debit": "0.00",
+      "credit": "490.00",
+      "description": "Payment capture net credit (gross 500.00, fee 10.00)",
+      "created_at": "2026-12-09T12:01:05Z"
+    },
+    {
+      "transaction_id": "f2000000-0000-4000-8000-000000000002",
+      "merchant_id": "22222222-2222-4222-8222-222222222222",
+      "reference_id": "b2000000-0000-4000-8000-000000000002",
+      "transaction_type": "CAPTURE",
+      "amount": "4200.00",
+      "currency": "INR",
+      "debit": "0.00",
+      "credit": "4137.00",
+      "description": "Payment capture net credit (gross 4200.00, fee 63.00)",
+      "created_at": "2026-12-10T15:10:35Z"
+    },
+    {
+      "transaction_id": "f3000000-0000-4000-8000-000000000001",
+      "merchant_id": "33333333-3333-4333-8333-333333333333",
+      "reference_id": "c3000000-0000-4000-8000-000000000001",
+      "transaction_type": "CAPTURE",
+      "amount": "3000.00",
+      "currency": "INR",
+      "debit": "0.00",
+      "credit": "2955.00",
+      "description": "Payment capture net credit (gross 3000.00, fee 45.00)",
+      "created_at": "2026-12-10T11:00:25Z"
+    }
+  ]
+}
