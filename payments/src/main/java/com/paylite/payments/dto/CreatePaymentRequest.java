@@ -6,22 +6,28 @@ import java.math.BigDecimal;
 
 public class CreatePaymentRequest {
 
+    // Validate positive monetary amounts with two decimal places.
     @NotNull
-    @DecimalMin(value="0.00", inclusive = false)
+    @DecimalMin("0.01")
+    @Digits(integer = 15, fraction = 2)
     private BigDecimal amount;
 
+    // Restrict supported currencies.
     @NotBlank
     @Pattern(regexp = "INR|USD")
     private String currency;
 
+    // Restrict supported payment methods.
     @NotBlank
     @Pattern(regexp = "CARD|UPI")
     private String method;
 
+    // Validate the merchant reference.
     @NotBlank
     @Pattern(regexp = "^[A-Za-z0-9_-]+$")
     @Size(max = 100)
     private String merchantReference;
+
     public BigDecimal getAmount() {
         return amount;
     }

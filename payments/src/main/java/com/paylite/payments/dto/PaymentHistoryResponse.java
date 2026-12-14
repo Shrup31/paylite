@@ -15,6 +15,10 @@ public record PaymentHistoryResponse(
         String method,
         PaymentStatus status,
         BigDecimal fee,
-        Instant createdAt
+        Instant createdAt,
+        UUID merchantId,
+        String failureReason,
+        String cardLastFour,
+        Instant updatedAt
 ) {
 }

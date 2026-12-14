@@ -6,6 +6,7 @@ import com.paylite.payments.service.*;
 import com.paylite.security.context.MerchantContext;
 
 import jakarta.validation.Valid;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
 
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
@@ -45,6 +46,7 @@ public class PaymentController {
 
     // Initiate a payment for the authenticated merchant.
     @PostMapping
+    @ApiResponse(responseCode = "201", description = "Payment created")
     public ResponseEntity<CreatePaymentResponse> createPayment(
             @Valid @RequestBody CreatePaymentRequest request,
             @RequestHeader("Idempotency-Key") String idempotencyKey

@@ -1,0 +1,6 @@
+{
+  "amount": 1000.00,
+  "currency": "INR",
+  "method": "CARD",
+  "merchantReference": "ORDER-001"
+}

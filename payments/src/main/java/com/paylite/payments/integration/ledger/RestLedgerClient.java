@@ -142,7 +142,7 @@ public class RestLedgerClient implements LedgerClient {
 
             return response.transactionId();
 
-        } catch (RestClientException exception) {
+        } catch (RestClientException _) {
             throw ledgerUnavailable();
         }
     }

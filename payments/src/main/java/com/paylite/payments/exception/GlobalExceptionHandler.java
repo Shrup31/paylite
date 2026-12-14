@@ -1,21 +1,27 @@
 package com.paylite.payments.exception;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.ErrorResponse;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
-
-//Converts application exceptions into standardized problem details.
 @RestControllerAdvice
 public class GlobalExceptionHandler {
 
+    private static final Logger LOGGER =
+            LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
-     // Handles payment-related business exceptions.
+    // Handles payment-related business exceptions.
     @ExceptionHandler(PaymentException.class)
     public ProblemDetail handlePaymentException(
             PaymentException exception
@@ -27,8 +33,7 @@ public class GlobalExceptionHandler {
         );
     }
 
-
-     //Handles request body validation failures.
+    // Handles request body validation failures.
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ProblemDetail handleValidationException(
             MethodArgumentNotValidException exception
@@ -40,8 +45,7 @@ public class GlobalExceptionHandler {
         );
     }
 
-
-     // Handles missing required request headers.
+    // Handles missing required request headers.
     @ExceptionHandler(MissingRequestHeaderException.class)
     public ProblemDetail handleMissingHeader(
             MissingRequestHeaderException exception
@@ -53,8 +57,7 @@ public class GlobalExceptionHandler {
         );
     }
 
-
-     //Handles malformed JSON request bodies.
+    // Handles malformed JSON request bodies.
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ProblemDetail handleMalformedRequest(
             HttpMessageNotReadableException exception
@@ -66,8 +69,7 @@ public class GlobalExceptionHandler {
         );
     }
 
-
-     //Handles invalid path and request parameter types.
+    // Handles invalid path and request parameter types.
     @ExceptionHandler(MethodArgumentTypeMismatchException.class)
     public ProblemDetail handleTypeMismatch(
             MethodArgumentTypeMismatchException exception
@@ -79,18 +81,47 @@ public class GlobalExceptionHandler {
         );
     }
 
+    // Handles unexpected errors without exposing sensitive information.
+    @ExceptionHandler(Exception.class)
+    public ProblemDetail handleUnexpectedException(
+            Exception exception
+    ) {
 
-     //Builds a standardized error response.
+        if (exception instanceof ErrorResponse error) {
+            return createProblem(
+                    error.getStatusCode(),
+                    "HTTP_" + error.getStatusCode().value(),
+                    "Request could not be processed."
+            );
+        }
+
+        LOGGER.error(
+                "Unexpected payment error: {}",
+                exception.getClass().getSimpleName()
+        );
+
+        return createProblem(
+                HttpStatus.INTERNAL_SERVER_ERROR,
+                "INTERNAL_ERROR",
+                "An unexpected error occurred."
+        );
+    }
+
+    // Builds a standardized RFC7807 error response.
     private ProblemDetail createProblem(
-            HttpStatus status,
+            HttpStatusCode status,
             String code,
             String detail
     ) {
+
         ProblemDetail problem =
                 ProblemDetail.forStatusAndDetail(status, detail);
 
-        problem.setTitle(status.getReasonPhrase());
         problem.setProperty("code", code);
+        problem.setProperty(
+                "correlationId",
+                MDC.get("correlationId")
+        );
 
         return problem;
     }

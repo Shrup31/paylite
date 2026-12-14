@@ -3,8 +3,10 @@ package com.paylite.payments.service;
 import com.paylite.payments.dto.PageResponse;
 import com.paylite.payments.dto.PaymentHistoryResponse;
 import com.paylite.payments.entity.Payment;
+import com.paylite.payments.entity.PaymentAttempt;
 import com.paylite.payments.entity.PaymentStatus;
 import com.paylite.payments.exception.PaymentException;
+import com.paylite.payments.repository.PaymentAttemptRepository;
 import com.paylite.payments.repository.PaymentRepository;
 import com.paylite.payments.specification.PaymentSpecification;
 
@@ -26,14 +28,17 @@ import java.util.UUID;
 public class PaymentHistoryService {
 
     private final PaymentRepository paymentRepository;
+    private final PaymentAttemptRepository attemptRepository;
 
     public PaymentHistoryService(
-            PaymentRepository paymentRepository
+            PaymentRepository paymentRepository,
+            PaymentAttemptRepository attemptRepository
     ) {
         this.paymentRepository = paymentRepository;
+        this.attemptRepository = attemptRepository;
     }
 
-    // Retrieve details of a merchant-owned payment.
+    // Retrieves an individual merchant-owned payment.
     public PaymentHistoryResponse getPayment(
             UUID merchantId,
             UUID paymentId
@@ -49,7 +54,7 @@ public class PaymentHistoryService {
         return toResponse(payment);
     }
 
-    // Retrieve filtered and paginated payment history.
+    // Retrieves filtered and paginated merchant payment history.
     public PageResponse<PaymentHistoryResponse> getPaymentHistory(
             UUID merchantId,
             PaymentStatus status,
@@ -70,11 +75,8 @@ public class PaymentHistoryService {
                 sortBy, sortDirection
         );
 
-        // Merchant ownership is always mandatory.
         Specification<Payment> specification =
-                PaymentSpecification.belongsToMerchant(
-                        merchantId
-                );
+                PaymentSpecification.belongsToMerchant(merchantId);
 
         if (status != null) {
             specification = specification.and(
@@ -109,17 +111,14 @@ public class PaymentHistoryService {
         Sort.Direction direction =
                 Sort.Direction.fromString(sortDirection);
 
-        // Use payment ID as a stable secondary sorting field.
+        // Uses payment ID as a stable secondary sorting field.
         Sort sort = Sort.by(direction, sortBy)
                 .and(Sort.by(direction, "id"));
 
-        Pageable pageable = PageRequest.of(
-                page, size, sort
-        );
+        Pageable pageable = PageRequest.of(page, size, sort);
 
         Page<PaymentHistoryResponse> result =
-                paymentRepository
-                        .findAll(specification, pageable)
+                paymentRepository.findAll(specification, pageable)
                         .map(this::toResponse);
 
         return new PageResponse<>(
@@ -133,7 +132,7 @@ public class PaymentHistoryService {
         );
     }
 
-    // Validate filtering, pagination and sorting parameters.
+    // Validates filtering, pagination and sorting parameters.
     private void validateFilters(
             Instant fromDate,
             Instant toDate,
@@ -159,7 +158,6 @@ public class PaymentHistoryService {
 
         if (fromDate != null && toDate != null
                 && fromDate.isAfter(toDate)) {
-
             throw invalidFilter(
                     "From date cannot be after to date."
             );
@@ -179,7 +177,6 @@ public class PaymentHistoryService {
 
         if (minAmount != null && maxAmount != null
                 && minAmount.compareTo(maxAmount) > 0) {
-
             throw invalidFilter(
                     "Minimum amount cannot exceed maximum amount."
             );
@@ -188,7 +185,6 @@ public class PaymentHistoryService {
         if (!"createdAt".equals(sortBy)
                 && !"amount".equals(sortBy)
                 && !"status".equals(sortBy)) {
-
             throw invalidFilter(
                     "Sort field must be createdAt, amount or status."
             );
@@ -196,16 +192,13 @@ public class PaymentHistoryService {
 
         if (!"asc".equalsIgnoreCase(sortDirection)
                 && !"desc".equalsIgnoreCase(sortDirection)) {
-
             throw invalidFilter(
                     "Sort direction must be asc or desc."
             );
         }
     }
 
-    // Return a consistent error for invalid filters.
     private PaymentException invalidFilter(String message) {
-
         return new PaymentException(
                 HttpStatus.BAD_REQUEST,
                 "INVALID_FILTER",
@@ -213,8 +206,25 @@ public class PaymentHistoryService {
         );
     }
 
-    // Convert the payment entity into the API response.
+    // Maps payment and authorization details without exposing credentials.
     private PaymentHistoryResponse toResponse(Payment payment) {
+
+        PaymentAttempt attempt = attemptRepository
+                .findFirstByPayment_IdOrderByCreatedAtDescIdDesc(
+                        payment.getId()
+                )
+                .orElse(null);
+
+        String failureReason = null;
+        String cardLastFour = null;
+
+        if (attempt != null) {
+            cardLastFour = attempt.getCardLastFour();
+
+            if (payment.getStatus() == PaymentStatus.FAILED) {
+                failureReason = attempt.getResult().name();
+            }
+        }
 
         return new PaymentHistoryResponse(
                 payment.getId(),
@@ -224,7 +234,11 @@ public class PaymentHistoryService {
                 payment.getMethod(),
                 payment.getStatus(),
                 payment.getFee(),
-                payment.getCreatedAt()
+                payment.getCreatedAt(),
+                payment.getMerchantId(),
+                failureReason,
+                cardLastFour,
+                payment.getUpdatedAt()
         );
     }
 }

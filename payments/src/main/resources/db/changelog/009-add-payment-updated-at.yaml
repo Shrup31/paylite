@@ -1,0 +1,19 @@
+databaseChangeLog:
+  - changeSet:
+      id: 009-add-payment-updated-at
+      author: abhishek
+      changes:
+        - addColumn:
+            tableName: payments
+            columns:
+              - column:
+                  name: updated_at
+                  type: TIMESTAMP
+
+        - sql:
+            sql: UPDATE payments SET updated_at = created_at
+
+        - addNotNullConstraint:
+            tableName: payments
+            columnName: updated_at
+            columnDataType: TIMESTAMP

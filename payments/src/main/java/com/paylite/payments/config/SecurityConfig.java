@@ -31,9 +31,18 @@ public class SecurityConfig {
 
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(
-                                SessionCreationPolicy.STATELESS))
+                                SessionCreationPolicy.STATELESS
+                        ))
 
                 .authorizeHttpRequests(auth -> auth
+
+                        // Allows access to API documentation.
+                        .requestMatchers(
+                                "/swagger-ui.html",
+                                "/swagger-ui/**",
+                                "/v3/api-docs",
+                                "/v3/api-docs/**"
+                        ).permitAll()
 
                         // Internal endpoints validate their shared token.
                         .requestMatchers(
@@ -77,7 +86,8 @@ public class SecurityConfig {
                         .accessDeniedHandler(accessDeniedHandler)
                         .jwt(jwt -> jwt
                                 .jwtAuthenticationConverter(
-                                        jwtPermissionConverter)));
+                                        jwtPermissionConverter
+                                )));
 
         return http.build();
     }
