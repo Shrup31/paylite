@@ -1,5 +1,14 @@
 """Domain schema exports for PayLite AI Assistant."""
 
+from app.schemas.chat import (
+    ChatCitation,
+    ChatHistoryMessage,
+    ChatHistoryResponse,
+    ChatRequest,
+    ChatResponse,
+    PendingRefundSummary,
+    ToolCallSummary,
+)
 from app.schemas.invoice import (
     InvoiceItem,
     InvoiceRecord,
@@ -21,6 +30,11 @@ from app.schemas.payment import (
 from app.schemas.refund import RefundRecord, RefundStatus
 
 __all__ = [
+    "ChatCitation",
+    "ChatHistoryMessage",
+    "ChatHistoryResponse",
+    "ChatRequest",
+    "ChatResponse",
     "InvoiceItem",
     "InvoiceRecord",
     "InvoiceStatus",
@@ -32,7 +46,9 @@ __all__ = [
     "PaginatedPayments",
     "PaymentRecord",
     "PaymentStatus",
+    "PendingRefundSummary",
     "RefundRecord",
     "RefundStatus",
+    "ToolCallSummary",
     "quantize_money",
 ]
