@@ -2,10 +2,7 @@ package com.paylite.payments.controller;
 
 import com.paylite.payments.dto.*;
 import com.paylite.payments.entity.PaymentStatus;
-import com.paylite.payments.service.PaymentService;
-import com.paylite.payments.service.PaymentConfirmationService;
-import com.paylite.payments.service.PaymentCancellationService;
-import com.paylite.payments.service.PaymentHistoryService;
+import com.paylite.payments.service.*;
 import com.paylite.security.context.MerchantContext;
 
 import jakarta.validation.Valid;
@@ -27,6 +24,7 @@ public class PaymentController {
     private final PaymentConfirmationService paymentConfirmationService;
     private final PaymentCancellationService paymentCancellationService;
     private final PaymentHistoryService paymentHistoryService;
+    private final PaymentRefundService paymentRefundService;
     private final MerchantContext merchantContext;
 
     public PaymentController(
@@ -34,69 +32,74 @@ public class PaymentController {
             PaymentConfirmationService paymentConfirmationService,
             PaymentCancellationService paymentCancellationService,
             PaymentHistoryService paymentHistoryService,
+            PaymentRefundService paymentRefundService,
             MerchantContext merchantContext
     ) {
         this.paymentService = paymentService;
         this.paymentConfirmationService = paymentConfirmationService;
         this.paymentCancellationService = paymentCancellationService;
         this.paymentHistoryService = paymentHistoryService;
+        this.paymentRefundService = paymentRefundService;
         this.merchantContext = merchantContext;
     }
 
     // Initiate a payment for the authenticated merchant.
     @PostMapping
     public ResponseEntity<CreatePaymentResponse> createPayment(
-            @RequestHeader("Idempotency-Key") String idempotencyKey,
-            @Valid @RequestBody CreatePaymentRequest request
+            @Valid @RequestBody CreatePaymentRequest request,
+            @RequestHeader("Idempotency-Key") String idempotencyKey
     ) {
         UUID merchantId = merchantContext.getMerchantId();
 
-        return ResponseEntity.status(HttpStatus.CREATED)
-                .body(paymentService.createPayment(
-                        merchantId,
-                        request,
-                        idempotencyKey
-                ));
+        CreatePaymentResponse response = paymentService.createPayment(
+                merchantId,
+                request,
+                idempotencyKey
+        );
+
+        return ResponseEntity.status(HttpStatus.CREATED).body(response);
     }
 
-    // Confirm a merchant-owned payment.
+    // Confirm an existing merchant payment.
     @PostMapping("/{paymentId}/confirm")
     public ResponseEntity<ConfirmPaymentResponse> confirmPayment(
-            @PathVariable("paymentId") UUID paymentId,
-            @RequestHeader("Idempotency-Key") String idempotencyKey,
-            @Valid @RequestBody ConfirmPaymentRequest request
+            @PathVariable UUID paymentId,
+            @Valid @RequestBody ConfirmPaymentRequest request,
+            @RequestHeader("Idempotency-Key") String idempotencyKey
     ) {
         UUID merchantId = merchantContext.getMerchantId();
 
-        return ResponseEntity.ok(
+        ConfirmPaymentResponse response =
                 paymentConfirmationService.confirmPayment(
                         merchantId,
                         paymentId,
                         request,
                         idempotencyKey
-                )
-        );
+                );
+
+        return ResponseEntity.ok(response);
     }
 
-    // Cancel a merchant-owned payment.
+    // Cancel an eligible merchant payment.
     @PostMapping("/{paymentId}/cancel")
     public ResponseEntity<CancelPaymentResponse> cancelPayment(
-            @PathVariable("paymentId") UUID paymentId
+            @PathVariable UUID paymentId
     ) {
         UUID merchantId = merchantContext.getMerchantId();
 
-        return ResponseEntity.ok(
+        CancelPaymentResponse response =
                 paymentCancellationService.cancelPayment(
                         merchantId,
                         paymentId
-                )
-        );
+                );
+
+        return ResponseEntity.ok(response);
     }
 
-    // Retrieve individual payment details.
+    // Retrieve an individual merchant payment.
     @GetMapping("/{paymentId}")
     public ResponseEntity<PaymentHistoryResponse> getPayment(
-            @PathVariable("paymentId") UUID paymentId
+            @PathVariable UUID paymentId
     ) {
         UUID merchantId = merchantContext.getMerchantId();
 
@@ -108,13 +111,10 @@ public class PaymentController {
         );
     }
 
-    // Retrieve filtered and paginated payment history.
+    // Retrieve filtered, sorted and paginated merchant payment history.
     @GetMapping
-    public ResponseEntity<PageResponse<PaymentHistoryResponse>>
-    getPaymentHistory(
-
-            @RequestParam(required = false)
-            PaymentStatus status,
+    public ResponseEntity<PageResponse<PaymentHistoryResponse>> getPaymentHistory(
+            @RequestParam(required = false) PaymentStatus status,
 
             @RequestParam(required = false)
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
@@ -124,25 +124,13 @@ public class PaymentController {
             @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
             Instant toDate,
 
-            @RequestParam(required = false)
-            BigDecimal minAmount,
-
-            @RequestParam(required = false)
-            BigDecimal maxAmount,
-
-            @RequestParam(defaultValue = "0")
-            int page,
-
-            @RequestParam(defaultValue = "20")
-            int size,
-
-            @RequestParam(defaultValue = "createdAt")
-            String sortBy,
-
-            @RequestParam(defaultValue = "desc")
-            String sortDirection
+            @RequestParam(required = false) BigDecimal minAmount,
+            @RequestParam(required = false) BigDecimal maxAmount,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(defaultValue = "createdAt") String sortBy,
+            @RequestParam(defaultValue = "desc") String sortDirection
     ) {
-
         UUID merchantId = merchantContext.getMerchantId();
 
         return ResponseEntity.ok(
@@ -159,5 +147,25 @@ public class PaymentController {
                         sortDirection
                 )
         );
+    }
+
+    // Process a full or partial refund for a captured payment.
+    @PostMapping("/{paymentId}/refund")
+    public ResponseEntity<RefundResponse> refundPayment(
+            @PathVariable UUID paymentId,
+            @Valid @RequestBody RefundRequest request,
+            @RequestHeader("Idempotency-Key") String idempotencyKey
+    ) {
+        UUID merchantId = merchantContext.getMerchantId();
+
+        RefundResponse response =
+                paymentRefundService.refundPayment(
+                        merchantId,
+                        paymentId,
+                        request,
+                        idempotencyKey
+                );
+
+        return ResponseEntity.ok(response);
     }
 }

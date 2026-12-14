@@ -8,7 +8,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 
 @Component
-//create the FakeLedgerClient bean only when a particular configuration condition is satisfied.
 @ConditionalOnProperty(
         name = "paylite.ledger.mode",
         havingValue = "fake",
@@ -24,9 +23,25 @@ public class FakeLedgerClient implements LedgerClient {
             BigDecimal fee,
             BigDecimal net
     ) {
-
         return UUID.nameUUIDFromBytes(
                 ("capture:" + paymentId)
+                        .getBytes(StandardCharsets.UTF_8)
+        );
+    }
+
+    @Override
+    public UUID refund(
+            UUID refundId,
+            UUID paymentId,
+            UUID merchantId,
+            String currency,
+            BigDecimal gross,
+            BigDecimal fee,
+            BigDecimal net
+    ) {
+        // Generate a unique deterministic reference for each refund.
+        return UUID.nameUUIDFromBytes(
+                ("refund:" + refundId)
                         .getBytes(StandardCharsets.UTF_8)
         );
     }

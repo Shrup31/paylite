@@ -16,3 +16,6 @@ databaseChangeLog:
 
   - include:
       file: db/changelog/006-scope-idempotency-by-merchant.yaml
+
+  - include:
+      file: db/changelog/007-create-refunds.yaml
