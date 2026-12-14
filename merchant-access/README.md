@@ -1,6 +1,6 @@
 # PayLite Merchant Access
 
-Merchant Access owns merchant registration and identity for PayLite. Registration creates a `PENDING` merchant and its first `MERCHANT_ADMIN` in one transaction, with a registration audit and a welcome email after commit. P2 adds opt-in platform administrator provisioning, login, RS256 access JWTs, refresh rotation, session logout, permission extraction and login security audit.
+Merchant Access owns merchant registration and identity for PayLite. Registration creates a `PENDING` merchant and its first `MERCHANT_ADMIN` in one transaction, with a registration audit and a welcome email after commit. The module supports platform administrator provisioning, RS256 login and refresh sessions, and protected merchant lifecycle operations with audit, approval email and suspension revocation.
 
 ## Run locally
 
@@ -59,10 +59,31 @@ Use an operator-chosen password of at least 15 Unicode code points and at most 7
 | POST | `/api/v1/auth/login` | JSON `email`, `password`. Returns 200 with a new token pair. |
 | POST | `/api/v1/auth/refresh` | JSON `refreshToken`. Returns 200 with a rotated token pair. |
 | POST | `/api/v1/auth/logout` | JSON `refreshToken`. Returns 204 with an empty body, including for repeated requests and unknown validly formed tokens. |
+| POST | `/api/v1/platform/merchants/{merchantId}/approve` | Bodyless. Requires `PLATFORM_ADMIN` and `MERCHANT_APPROVE`. Moves `PENDING` to `ACTIVE`. |
+| POST | `/api/v1/platform/merchants/{merchantId}/reject` | Bodyless. Requires `PLATFORM_ADMIN` and `MERCHANT_APPROVE`. Moves `PENDING` to `REJECTED`. |
+| POST | `/api/v1/platform/merchants/{merchantId}/suspend` | Bodyless. Requires `PLATFORM_ADMIN` and `MERCHANT_SUSPEND`. Moves `ACTIVE` to `SUSPENDED`. |
+| POST | `/api/v1/platform/merchants/{merchantId}/reactivate` | Bodyless. Requires `PLATFORM_ADMIN` and `MERCHANT_SUSPEND`. Moves `SUSPENDED` to `ACTIVE`. |
 
 Login and refresh return `accessToken`, `refreshToken`, `tokenType` (`Bearer`) and `expiresIn` (JWT lifetime in seconds), with `Cache-Control: no-store`. The three auth routes use credentials in their JSON bodies. Send the access JWT in the `Authorization: Bearer <access-token>` header for protected operations. Refresh tokens are used only by Merchant Access.
 
 RFC 7807 responses include stable codes and a correlation ID. Malformed requests return 400 `VALIDATION_ERROR`. Login denials return 401 `INVALID_CREDENTIALS`, refresh denials return 401 `INVALID_REFRESH_TOKEN`, and Bearer verification failures return 401 `INVALID_TOKEN`. Authenticated actors who lack a required authority receive 403 `ACCESS_DENIED`. Registration duplicates return 409 with `MERCHANT_EMAIL_EXISTS` or `USER_EMAIL_EXISTS`. Valid incoming `X-Correlation-Id` values are echoed and correlated with audit events. The application supplies an ID for absent or invalid values.
+
+### Platform merchant lifecycle
+
+The four actions take a UUID path parameter and accept an empty body and no query parameters. Each success returns 200 with `merchantId`, the resulting `status`, and `updatedAt` as a UTC ISO-8601 timestamp. The service rechecks the verified actor's current account, platform scope, role and grant before disclosing a missing merchant. `REJECTED` is terminal.
+
+| HTTP | Problem code | When returned |
+| --- | --- | --- |
+| 400 | `VALIDATION_ERROR` | Invalid UUID, unexpected body or query parameters |
+| 401 | `INVALID_TOKEN` | Missing, expired, invalid or tampered Bearer token |
+| 403 | `ACCESS_DENIED` | Missing required authority or the current actor is ineligible |
+| 404 | `MERCHANT_NOT_FOUND` | An authorized request targets an unknown merchant |
+| 409 | `INVALID_MERCHANT_TRANSITION` | Illegal or repeated transition |
+| 500 | `INTERNAL_SERVER_ERROR` | Unexpected persistence or mandatory audit failure |
+
+Each successful transition commits with an audit containing the actor, merchant, previous and resulting status, UTC timestamp and correlation ID. Initial approval sends one best-effort confirmation to the registered merchant email after commit. Sender exceptions are logged with the correlation ID and the approval remains committed.
+
+Suspension commits the status change, audit and merchant-wide refresh revocation together. Login and refresh fail for suspended merchants. Reactivation allows eligible users to sign in and start fresh sessions. Revoked refresh tokens stay revoked, and only initial approval triggers the confirmation. Previously issued access JWTs remain independently verifiable until their expiration.
 
 ### Login, refresh and logout behavior
 
@@ -85,8 +106,10 @@ $env:PAYLITE_EMAIL_LOG_DIRECTORY = Join-Path ([IO.Path]::GetTempPath()) ('paylit
 
 1. Open Swagger UI and check that health returns 200. Register a synthetic merchant and check for 201, `PENDING` and a welcome email in the disposable email directory. Signing in as its first admin should return 401 until the merchant is active. [Swagger UI](http://127.0.0.1:8081/swagger-ui.html)
 2. Sign in as the bootstrapped platform administrator. Check for HTTP 200, the token pair and `Cache-Control: no-store`. Inspect the Bearer scheme in the OpenAPI JSON. [OpenAPI JSON](http://127.0.0.1:8081/v3/api-docs)
-3. Refresh with the returned refresh token. Check that using the first token again returns 401. Log out using the first token and check that the successor now fails to refresh. Repeat logout and expect 204.
-4. On the disposable platform account, submit five wrong passwords, then try the correct one during the lock. Expect the same generic 401. Use the automated tests for clock boundaries and protected-operation Bearer checks.
+3. Use **Authorize** with the platform access token. Execute `POST /api/v1/platform/merchants/{merchantId}/approve` for the ID from registration. Leave the request body empty and expect 200 with `ACTIVE` and a UTC `updatedAt`. Find one approval line addressed to the registered merchant contact in the disposable `emails.log`. Match its correlation ID with the response header.
+4. Sign in as the first merchant admin and expect 200. Use that access token in **Authorize** for a platform action and expect 403. Restore the platform token and repeat approval to check for 409 and a single approval log entry.
+5. Suspend the active merchant with the platform token. Verify that the merchant admin's login and refresh both return 401. Reactivate with the platform token and verify fresh merchant login succeeds and the old refresh token still returns 401. Register and reject a second pending merchant to check the terminal state.
+6. With a fresh session, rotate the refresh token, then replay the predecessor and expect 401. Log out using the predecessor and confirm the successor now fails to refresh. Repeat logout and expect 204. Use the disposable platform account for a five-failure lockout check after completing the platform actions.
 
 ## Offline JWT fixtures
 
@@ -100,9 +123,9 @@ The helper prints the disposable output directory and saves `public.pem` plus `p
 
 ## Logging and tests
 
-Logback writes welcome email to `logs/emails.log` by default. Choose the directory with `paylite.email.log-directory` or `PAYLITE_EMAIL_LOG_DIRECTORY`. Development file logging has no durable delivery or retry guarantee.
+Logback writes welcome and approval email to `logs/emails.log` by default. Choose the directory with `paylite.email.log-directory` or `PAYLITE_EMAIL_LOG_DIRECTORY`. Development file logging has no durable delivery or retry guarantee.
 
-Run `mvn clean test` from the module. Spring integration tests use isolated in-memory H2 databases, ephemeral RSA keys, and normal Logback with a disposable email directory beneath `${java.io.tmpdir}/paylite-email-tests/`. The tests cover the real Bearer chain, a test-scope permission check, lockout boundaries, concurrent session operations, rollback, and credential redaction.
+Run `mvn clean test` from the module. Spring integration tests use isolated in-memory H2 databases, ephemeral RSA keys, and normal Logback with a disposable email directory beneath `${java.io.tmpdir}/paylite-email-tests/`. The tests exercise lifecycle routes through the real Bearer chain and cover lockout, concurrent decisions and session operations, rollback, approval file output and credential redaction.
 
 If Mockito self-attachment fails on Windows, run the suite with its cached startup agent.
 
@@ -114,7 +137,7 @@ mvn clean test "-DargLine=-javaagent:$agent"
 ## Design and remaining work
 
 - **State.** Merchant transitions are enforced in the domain. Pending can be approved or rejected, active can be suspended, and suspended can be reactivated. Rejected is terminal.
-- **Observer and Adapter.** The registration listener sends welcome email after commit. `LogEmailSender` implements the `EmailSender` interface and writes a sanitized Logback entry.
-- **Transactions and locking.** Login denials commit counter and audit changes before HTTP mapping. Rotation updates the predecessor and successor atomically. The order is merchant, users in stable ID order, then refresh tokens. Bulk revocation flushes and clears managed state.
+- **Observer and Adapter.** Committed registration and approval events drive the welcome and approval notifications. `LogEmailSender` implements the `EmailSender` interface and writes a sanitized Logback entry.
+- **Transactions and locking.** Login denials commit counter and audit changes before HTTP mapping. Rotation updates the predecessor and successor atomically. Lifecycle mutations and authentication lock the merchant first, then relevant users in stable ID order, then refresh tokens. Suspension captures its response before the bulk revocation flushes the status update and clears managed state. The audit still commits in the same transaction.
 
-P3 covers secured merchant lifecycle operations, approval emails and lifecycle audit. P4 covers merchant team management, tenant isolation, role/disable audits and wiring of session revocation. P5 covers shared contract publication, consumer acceptance, permission-catalog confirmation and cross-module verification.
+P3 implements secured merchant lifecycle operations, approval email, lifecycle audit and suspension revocation. P4 still covers merchant team management, tenant isolation, role-change and disable audits, and per-user session revocation. P5 covers shared contract publication, consumer acceptance, permission-catalog confirmation and cross-module verification.

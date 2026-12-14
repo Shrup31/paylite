@@ -6,15 +6,15 @@ import org.springframework.boot.autoconfigure.SpringBootApplication;
 @SpringBootApplication
 public class MerchantAccessApplication {
 
-	public static void main(String[] args) {
+    public static void main(String[] args) {
 
 
-		SpringApplication.run
-				(MerchantAccessApplication.class,
-						args
-				);
+        SpringApplication.run
+                (MerchantAccessApplication.class,
+                        args
+                );
 
 
-	}
+    }
 
 }

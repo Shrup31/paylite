@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 
 import com.paylite.merchantaccess.enums.ErrorCode;
 import com.paylite.merchantaccess.exception.ProblemDetailsFactory;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
@@ -17,6 +19,8 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.authorization.AuthorityAuthorizationManager;
+import org.springframework.security.authorization.AuthorizationManagers;
 
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
@@ -32,8 +36,11 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtAut
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.access.intercept.AuthorizationFilter;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
+import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
 
@@ -76,6 +83,14 @@ public class SecurityConfig {
                 paths.matcher(HttpMethod.POST, "/api/v1/auth/login"),
                 paths.matcher(HttpMethod.POST, "/api/v1/auth/refresh"),
                 paths.matcher(HttpMethod.POST, "/api/v1/auth/logout")
+        );
+        var approvalRoutes = new OrRequestMatcher(
+                paths.matcher(HttpMethod.POST, "/api/v1/platform/merchants/{merchantId}/approve"),
+                paths.matcher(HttpMethod.POST, "/api/v1/platform/merchants/{merchantId}/reject")
+        );
+        var suspensionRoutes = new OrRequestMatcher(
+                paths.matcher(HttpMethod.POST, "/api/v1/platform/merchants/{merchantId}/suspend"),
+                paths.matcher(HttpMethod.POST, "/api/v1/platform/merchants/{merchantId}/reactivate")
         );
         var bearerTokens = new DefaultBearerTokenResolver();
         AuthenticationEntryPoint bearerRequired = (request, response, exception) ->
@@ -135,6 +150,15 @@ public class SecurityConfig {
                         )
                         .permitAll()
 
+                        .requestMatchers(approvalRoutes)
+                        .access(AuthorizationManagers.allOf(
+                                AuthorityAuthorizationManager.hasRole("PLATFORM_ADMIN"),
+                                AuthorityAuthorizationManager.hasAuthority("PERMISSION_MERCHANT_APPROVE")))
+                        .requestMatchers(suspensionRoutes)
+                        .access(AuthorizationManagers.allOf(
+                                AuthorityAuthorizationManager.hasRole("PLATFORM_ADMIN"),
+                                AuthorityAuthorizationManager.hasAuthority("PERMISSION_MERCHANT_SUSPEND")))
+
                         // Future business routes must opt in with their required authorities.
                         .anyRequest()
                         .denyAll()
@@ -166,11 +190,34 @@ public class SecurityConfig {
                         .authenticationEntryPoint(bearerRequired)
                         .bearerTokenResolver(request -> tokenExchanges.matches(request)
                                 ? null : bearerTokens.resolve(request))
-                        .jwt(jwt -> jwt.jwtAuthenticationConverter(payliteJwtAuthenticationConverter)));
+                        .jwt(jwt -> jwt.jwtAuthenticationConverter(payliteJwtAuthenticationConverter)))
+                .addFilterAfter(requireBodyless(new OrRequestMatcher(approvalRoutes, suspensionRoutes)),
+                        AuthorizationFilter.class);
 
         return http.build();
     }
 
+    // Check raw input after Bearer authorization and before MVC can parse a multipart request.
+    private OncePerRequestFilter requireBodyless(RequestMatcher routes) {
+        return new OncePerRequestFilter() {
+            @Override
+            protected boolean shouldNotFilter(HttpServletRequest request) {
+                return !routes.matches(request);
+            }
+
+            @Override
+            protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
+                                            FilterChain chain) throws ServletException, IOException {
+                if (request.getQueryString() != null || request.getContentLengthLong() > 0
+                        || request.getInputStream().read() != -1) {
+                    writeProblem(request, response, HttpStatus.BAD_REQUEST, ErrorCode.VALIDATION_ERROR,
+                            "Lifecycle commands accept no request body or query parameters");
+                    return;
+                }
+                chain.doFilter(request, response);
+            }
+        };
+    }
 
     private void writeProblem(
             HttpServletRequest request,

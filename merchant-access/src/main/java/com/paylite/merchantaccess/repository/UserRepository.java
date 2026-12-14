@@ -48,6 +48,14 @@ public interface UserRepository
     @Query("SELECT u.id FROM User u WHERE u.merchant.id = :merchantId ORDER BY u.id")
     List<UUID> findIdsByMerchantId(@Param("merchantId") UUID merchantId);
 
+    @Query("""
+            SELECT u.id FROM User u LEFT JOIN u.merchant m
+            WHERE u.id = :actorId OR m.id = :merchantId
+            ORDER BY u.id
+            """)
+    List<UUID> findIdsForMerchantSuspension(@Param("merchantId") UUID merchantId,
+                                           @Param("actorId") UUID actorId);
+
     boolean existsByEmail(String email);
 
 
