@@ -6,6 +6,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.UUID;
 
 @Service
@@ -40,6 +41,11 @@ public class RefreshSessionRevocation {
      */
     @Transactional
     public int revokeForMerchant(UUID merchantId) {
-        return locks.lockMerchantUsers(merchantId) ? tokens.revokeAllByMerchantId(merchantId, clock.instant()) : 0;
+        return locks.lockMerchantUsers(merchantId) ? revokeForLockedMerchant(merchantId, clock.instant()) : 0;
+    }
+
+    // The surrounding transaction already holds the merchant and affected user locks.
+    int revokeForLockedMerchant(UUID merchantId, Instant now) {
+        return tokens.revokeAllByMerchantId(merchantId, now);
     }
 }

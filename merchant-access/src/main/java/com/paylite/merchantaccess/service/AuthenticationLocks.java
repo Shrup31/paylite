@@ -39,6 +39,18 @@ class AuthenticationLocks {
         return true;
     }
 
+    // The caller already owns the merchant lock. Include the actor in the same user lock order.
+    Optional<User> lockSuspensionUsers(UUID merchantId, UUID actorId) {
+        Optional<User> actor = Optional.empty();
+        for (UUID userId : users.findIdsForMerchantSuspension(merchantId, actorId)) {
+            Optional<User> user = users.findByIdForUpdate(userId);
+            if (userId.equals(actorId)) {
+                actor = user;
+            }
+        }
+        return actor;
+    }
+
     static UUID merchantId(User user) {
         return user.getMerchant() == null ? null : user.getMerchant().getId();
     }
