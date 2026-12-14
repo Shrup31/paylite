@@ -10,7 +10,7 @@ Generation (RAG) and tool calling over PayLite domain services.
 ## Module Responsibilities
 
 - `app/api/` — HTTP API endpoints (`rag.py` for RAG policy queries; `chat.py` reserved for future chat endpoints).
-- `app/auth/` — JWT verification and request authentication handling.
+- `app/auth/` — Development-only `AuthContextProvider` (`auth_context.py`); `jwt_handler.py` reserved for Module 1 JWT verification.
 - `app/rag/` — Document indexing (`document_loader.py`, `preprocessor.py`, `text_splitter.py`, `embeddings.py`, `vector_store.py`, `indexer.py`, `models.py`) and RAG query pipeline (`query_processor.py`, `retriever.py`, `reranker.py`, `context_builder.py`, `citation_handler.py`, `query_service.py`, `schemas/`).
 - `app/llm/` — Modular Ollama HTTP client (`llm_client.py`) and RAG prompt templates (`prompt_templates.py`).
 - `app/mcp/` — Model Context Protocol (MCP) server and tool definitions (`search_policies`, `get_payment_status`,
@@ -33,10 +33,11 @@ Generation (RAG) and tool calling over PayLite domain services.
 - **Reranking:** Sentence Transformers Cross-Encoder (`cross-encoder/ms-marco-MiniLM-L-6-v2`)
 - **Vector Search & Storage:** FAISS (`IndexFlatIP` dense cosine similarity index) + ChromaDB (persistent document, metadata, and embedding store)
 - **LLM & Runtime:** Ollama (`qwen3:4b`) via HTTP API (`httpx`)
+- **MCP Server:** Official MCP Python SDK (`mcp==2.3.0`, `MCPServer`) supporting Streamable HTTP (`/mcp`) and `stdio` transports
 - **HTTP Client:** HTTPX
-- **Authentication:** PyJWT (`PyJWT[crypto]`)
+- **Authentication:** PyJWT (`PyJWT[crypto]`) (reserved for upcoming JWT integration)
 - **Testing:** `pytest`, `pytest-asyncio`
-- *(MCP tool calling and chat orchestration will be added in subsequent feature branches.)*
+- *(Agent orchestration, chat API, and Module 1 JWT verification will be added in subsequent feature branches.)*
 
 ## Directory Structure Overview
 
@@ -51,7 +52,22 @@ ai-assistant/
 │   │   └── rag.py
 │   ├── auth/
 │   │   ├── __init__.py
+│   │   ├── auth_context.py
 │   │   └── jwt_handler.py
+│   ├── clients/
+│   │   ├── test_client_integration.py
+│   │   ├── test_invoice_client.py
+│   │   ├── test_ledger_client.py
+│   │   └── test_payment_client.py
+│   ├── mcp/
+│   │   ├── conftest.py
+│   │   ├── test_create_refund.py
+│   │   ├── test_get_balance.py
+│   │   ├── test_get_payment_status.py
+│   │   ├── test_list_recent_payments.py
+│   │   ├── test_mcp_server.py
+│   │   └── test_search_policies.py
+│   ├── mcp_helpers.py
 │   ├── rag/
 │   │   ├── __init__.py
 │   │   ├── citation_handler.py
@@ -78,6 +94,10 @@ ai-assistant/
 │   │   └── agent.py
 │   ├── mcp/
 │   │   ├── __init__.py
+│   │   ├── confirmation.py
+│   │   ├── dependencies.py
+│   │   ├── errors.py
+│   │   ├── schemas.py
 │   │   ├── server.py
 │   │   └── tools/
 │   │       ├── __init__.py
@@ -88,6 +108,9 @@ ai-assistant/
 │   │       └── create_refund.py
 │   ├── clients/
 │   │   ├── __init__.py
+│   │   ├── base.py
+│   │   ├── exceptions.py
+│   │   ├── factory.py
 │   │   ├── payment_client.py
 │   │   ├── ledger_client.py
 │   │   └── invoice_client.py
@@ -107,6 +130,20 @@ ai-assistant/
 ├── scripts/
 │   └── ingest_documents.py
 ├── tests/
+│   ├── clients/
+│   │   ├── test_client_integration.py
+│   │   ├── test_invoice_client.py
+│   │   ├── test_ledger_client.py
+│   │   └── test_payment_client.py
+│   ├── mcp/
+│   │   ├── conftest.py
+│   │   ├── test_create_refund.py
+│   │   ├── test_get_balance.py
+│   │   ├── test_get_payment_status.py
+│   │   ├── test_list_recent_payments.py
+│   │   ├── test_mcp_server.py
+│   │   └── test_search_policies.py
+│   ├── mcp_helpers.py
 │   ├── rag/
 │   │   ├── test_context_and_citations.py
 │   │   ├── test_llm_client.py
@@ -321,9 +358,42 @@ CitationHandler (strict validation against source_map, deduplication)
 - **Ollama Setup:** Ensure Ollama is running (`http://localhost:11434`) with `qwen3:4b` installed (`ollama list`, `ollama serve`).
 - **Modular LLM Reuse:** `app/llm/llm_client.py` (`OllamaClient`) is decoupled from RAG retrieval and prompt formatting so future MCP integration can reuse the same client and configuration.
 
+## MCP Server & Tools
+
+The MCP server (`app/mcp/server.py`) uses `MCPServer` from `mcp==2.3.0` and exposes exactly five tools backed by the existing RAG `QueryService` and backend client factories (`PaymentClient`, `LedgerClient`):
+
+| Tool | Delegated Component | Description |
+|---|---|---|
+| `search_policies` | `QueryService.query` | Grounded PayLite policy Q&A with validated citations |
+| `get_payment_status` | `PaymentClient.get_payment_status` | Merchant-scoped single payment lookup (masked card details) |
+| `list_recent_payments` | `PaymentClient.list_recent_payments` | Paginated (`limit`, `offset`) & status-filtered merchant payments |
+| `get_balance` | `LedgerClient.get_balance` | Authoritative merchant wallet balance (`INR`/`USD`) from ledger |
+| `create_refund` | `PaymentClient.create_refund` + `RefundConfirmationService` | Two-step confirmed full or partial refund execution |
+
+- **Temporary Authentication (`app/auth/auth_context.py`):** `DevAuthContextProvider` supplies a fixed development test merchant (`11111111-1111-4111-8111-111111111111`) matching `tools/mock_*.json` and refuses to run when `APP_ENV=production`. Tool schemas never accept `merchant_id` so JWT verification can replace `AuthContextProvider` later without changing tool signatures.
+- **Two-Step Refund Confirmation (`app/mcp/confirmation.py`):** Calling `create_refund` without `confirmation_token` validates eligibility and returns `CONFIRMATION_REQUIRED` with a short-lived, single-use token bound to `(merchant_id, payment_id, amount, idempotency_key)`. Re-invoking `create_refund` with `confirmation_token` executes the refund and marks the token consumed. *(The local `InMemoryRefundConfirmationService` is single-process only; replace with a shared store for multi-worker deployments.)*
+
+### Running the MCP Server Standalone
+
+From `paylite/ai-assistant` with `venv` activated:
+
+```powershell
+# Stdio transport (for MCP CLI clients / desktop hosts)
+python -m app.mcp.server --transport stdio
+
+# Streamable HTTP transport standalone
+python -m app.mcp.server --transport streamable-http
+```
+
+### Running MCP Tests
+
+```powershell
+pytest tests/mcp -v
+```
+
 ## Running the Application
 
-Start the FastAPI server from `paylite/ai-assistant` with the virtual environment activated:
+Start the FastAPI server (exposes `/health`, `POST /api/v1/rag/query`, and mounted Streamable HTTP MCP at `/mcp`) from `paylite/ai-assistant` with the virtual environment activated:
 
 ```powershell
 uvicorn app.main:app --host 127.0.0.1 --port 8000

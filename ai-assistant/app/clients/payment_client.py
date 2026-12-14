@@ -75,6 +75,16 @@ class PaymentClient(ABC):
         """Return paginated payments owned by `merchant_id`, sorted newest first."""
 
     @abstractmethod
+    def get_remaining_refundable_amount(
+        self,
+        payment_id: UUID | str,
+        merchant_id: MerchantIdentity,
+        *,
+        correlation_id: str | None = None,
+    ) -> Decimal:
+        """Return the remaining refundable amount for a payment owned by `merchant_id`."""
+
+    @abstractmethod
     def create_refund(
         self,
         payment_id: UUID | str,
@@ -198,6 +208,55 @@ class MockPaymentClient(PaymentClient):
             total_items=total_items,
             total_pages=total_pages,
         )
+
+    def get_remaining_refundable_amount(
+        self,
+        payment_id: UUID | str,
+        merchant_id: MerchantIdentity,
+        *,
+        correlation_id: str | None = None,
+    ) -> Decimal:
+        corr_id = resolve_correlation_id(correlation_id)
+        target_payment_id = resolve_uuid(payment_id, "payment_id", correlation_id=corr_id)
+        requesting_merchant_id = resolve_merchant_id(merchant_id, correlation_id=corr_id)
+
+        lock = get_file_lock(self.data_file)
+        with lock:
+            dataset = read_json_file(self.data_file, correlation_id=corr_id)
+
+        raw_payments = dataset.get("payments", [])
+        raw_refunds = dataset.get("refunds", [])
+        raw_payment = self._find_payment_dict(raw_payments, target_payment_id)
+        if raw_payment is None:
+            raise PaymentNotFoundError(
+                f"Payment '{target_payment_id}' was not found.",
+                correlation_id=corr_id,
+            )
+
+        payment = PaymentRecord.model_validate(raw_payment)
+        if payment.merchant_id != requesting_merchant_id:
+            raise MerchantAccessDeniedError(correlation_id=corr_id)
+
+        if payment.status in _NON_REFUNDABLE_STATES:
+            raise InvalidPaymentStateError(
+                f"Cannot refund payment '{target_payment_id}' with status '{payment.status.value}'.",
+                correlation_id=corr_id,
+            )
+
+        if payment.status == PaymentStatus.REFUNDED:
+            return Decimal("0.00")
+
+        already_refunded = sum(
+            (
+                quantize_money(r["amount"])
+                for r in raw_refunds
+                if UUID(str(r["payment_id"])) == target_payment_id
+                and str(r.get("status")) in {RefundStatus.PENDING.value, RefundStatus.PROCESSED.value}
+            ),
+            Decimal("0.00"),
+        )
+        remaining = payment.amount - already_refunded
+        return max(Decimal("0.00"), quantize_money(remaining))
 
     def create_refund(
         self,
@@ -414,6 +473,18 @@ class RestPaymentClient(PaymentClient):
         created_to: datetime | None = None,
         correlation_id: str | None = None,
     ) -> PaginatedPayments:
+        raise BackendNotImplementedError(
+            "RestPaymentClient is not yet enabled; Module 2 read/refund REST contracts are pending integration.",
+            correlation_id=correlation_id,
+        )
+
+    def get_remaining_refundable_amount(
+        self,
+        payment_id: UUID | str,
+        merchant_id: MerchantIdentity,
+        *,
+        correlation_id: str | None = None,
+    ) -> Decimal:
         raise BackendNotImplementedError(
             "RestPaymentClient is not yet enabled; Module 2 read/refund REST contracts are pending integration.",
             correlation_id=correlation_id,
