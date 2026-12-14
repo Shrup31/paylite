@@ -15,8 +15,7 @@ Generation (RAG) and tool calling over PayLite domain services.
 - `app/llm/` — Modular Ollama HTTP client (`llm_client.py`) and RAG prompt templates (`prompt_templates.py`).
 - `app/mcp/` — Model Context Protocol (MCP) server and tool definitions (`search_policies`, `get_payment_status`,
   `list_recent_payments`, `get_balance`, `create_refund`).
-- `app/clients/` — Asynchronous HTTP clients communicating with PayLite backend modules (`payments`, `ledger`,
-  `invoices`).
+- `app/clients/` — Backend client interfaces and mock/REST adapters (`payment_client.py`, `ledger_client.py`, `invoice_client.py`, `factory.py`, `base.py`, `exceptions.py`).
 - `app/services/` — Business orchestration services (`chat_service`, `refund_service`, `decline_explainer`).
 - `app/schemas/` — Pydantic request/response and domain data schemas.
 - `app/config/` — Typed application configuration and environment settings.
@@ -183,18 +182,52 @@ Key environment variables:
 - `RERANKER_MODEL`, `RERANKER_LOCAL_FILES_ONLY` — Cross-Encoder model (`cross-encoder/ms-marco-MiniLM-L-6-v2`) and local-cache loading flag.
 - `MAX_CONTEXT_CHUNKS`, `MAX_CONTEXT_CHARACTERS` — Context window chunk and character limits.
 - `JWT_PUBLIC_KEY_PATH`, `JWT_ALGORITHM` — JWT verification configuration.
-- `PAYMENTS_API_URL`, `LEDGER_API_URL`, `INVOICES_API_URL` — PayLite backend module URLs.
-- `INTERNAL_API_TOKEN` — Internal service-to-service token.
-- `USE_MOCK_BACKEND`, `MOCK_BACKEND_PATH` — Mock backend toggle and path.
+- `PAYMENT_BACKEND`, `LEDGER_BACKEND`, `INVOICE_BACKEND` — Adapter mode (`mock` or `rest`, defaulting to `mock`).
+- `MOCK_DATA_DIR`, `USE_MOCK_BACKEND`, `MOCK_BACKEND_PATH` — Root mock data directory (`../tools`, resolved relative to `ai-assistant/`).
+- `PAYMENTS_API_URL`, `LEDGER_API_URL`, `INVOICES_API_URL` — PayLite backend module URLs for future REST mode.
 - `CHAT_HISTORY_PATH` — Local chat history database path.
 
 > **Note:** Never commit `.env` or real secrets/API keys/JWT keys to version control. `.env` is excluded via
 > `.gitignore`.
 
-## Shared Mock Backend Note
+## Mock Backend & Client Adapters
 
-The shared mock backend lives in the repository root `tools/` directory (`paylite/tools/`), referenced by
-`MOCK_BACKEND_PATH=../tools`. Do not create a duplicate mock backend inside `ai-assistant/`.
+Because Modules 2 (Payments), 3 (Wallet and Ledger), and 4 (Invoices) are developed independently, the AI Assistant uses the **Adapter pattern** (`app/clients/`) backed by JSON datasets in the root `paylite/tools/` directory (`MOCK_DATA_DIR=../tools`) so it can operate and be tested without running Java services.
+
+### Client Responsibilities
+
+- **`PaymentClient` (`app/clients/payment_client.py`):** Simulates Module 2 (`tools/mock_payments.json`) with `get_payment_status`, `list_recent_payments`, and thread-safe, idempotent `create_refund` (supporting partial/full refunds without exceeding the captured amount).
+- **`LedgerClient` (`app/clients/ledger_client.py`):** Read-only simulation of Module 3 (`tools/mock_ledger.json`) with `get_balance` (INR/USD) and `list_recent_transactions` (`CAPTURE`, `REFUND`, `PAYOUT`). Never modifies balances or writes ledger entries.
+- **`InvoiceClient` (`app/clients/invoice_client.py`):** Read-only simulation of Module 4 (`tools/mock_invoices.json`) with `get_invoice` and `list_invoices` (status filtering and pagination).
+
+### Merchant Isolation & Identifiers
+
+- Every client method accepts an authenticated `merchant_id` UUID or `MerchantContext` (derived from verified Module 1 JWT claims: `userId`, `merchantId`, `role`, `permissions`).
+- Requests for a resource owned by another merchant raise `MerchantAccessDeniedError` (`MERCHANT_ACCESS_DENIED`, HTTP `403`); missing IDs raise `PAYMENT_NOT_FOUND`, `LEDGER_ACCOUNT_NOT_FOUND`, or `INVOICE_NOT_FOUND` (`404`).
+- Monetary calculations use `Decimal` (`ROUND_HALF_UP` to 2 decimal places), never `float`. All mock records use lowercase UUIDs and UTC ISO-8601 timestamps.
+
+### Adding Mock Records
+
+See [`../tools/README.md`](../tools/README.md) for the exact JSON schemas and consistent test merchant UUIDs:
+- **Payments:** Add entries to `payments` (and optional `refunds`) in `paylite/tools/mock_payments.json` with decimal string amounts.
+- **Ledger:** Add entries to `accounts` and `transactions` in `paylite/tools/mock_ledger.json`, matching `reference_id` to `payment_id` for `CAPTURE`/`REFUND` records.
+- **Invoices:** Add entries to `invoices` in `paylite/tools/mock_invoices.json`, linking `payment_id` for `PAID` invoices.
+
+### Switching from Mock to Real Java REST APIs
+
+Client selection is centralized in `app/clients/factory.py` (`get_payment_client`, `get_ledger_client`, `get_invoice_client`). Once the Java modules are running and `RestPaymentClient` / `RestLedgerClient` / `RestInvoiceClient` are wired in the integration phase, switch modes via `.env` without changing callers:
+
+```env
+PAYMENT_BACKEND=rest
+LEDGER_BACKEND=rest
+INVOICE_BACKEND=rest
+```
+
+### Running Client Tests
+
+```powershell
+pytest tests/clients -v
+```
 
 ## RAG Document Indexing Workflow
 

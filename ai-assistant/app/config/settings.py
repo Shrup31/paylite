@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -59,6 +59,17 @@ class Settings(BaseSettings):
     ollama_model: str = Field(default="qwen3:4b")
     ollama_timeout: float = Field(default=120.0, gt=0.0)
 
+    # Backend client selection & module URLs
+    payment_backend: Literal["mock", "rest"] = Field(default="mock")
+    ledger_backend: Literal["mock", "rest"] = Field(default="mock")
+    invoice_backend: Literal["mock", "rest"] = Field(default="mock")
+    mock_data_dir: Path = Field(default=Path("../tools"))
+    use_mock_backend: bool = Field(default=True)
+    mock_backend_path: Path = Field(default=Path("../tools"))
+    payments_api_url: str = Field(default="http://localhost:8082")
+    ledger_api_url: str = Field(default="http://localhost:8083")
+    invoices_api_url: str = Field(default="http://localhost:8084")
+
     @field_validator(
         "min_similarity_score",
         "min_rerank_score",
@@ -103,6 +114,12 @@ class Settings(BaseSettings):
     def resolved_policy_document_dir(self) -> Path:
         """Absolute path to policy documents directory."""
         return self.resolve_path(self.policy_document_dir)
+
+    @property
+    def resolved_mock_data_dir(self) -> Path:
+        """Absolute path to root mock JSON data directory."""
+        configured = self.mock_data_dir or self.mock_backend_path
+        return self.resolve_path(configured)
 
 
 @lru_cache(maxsize=1)
