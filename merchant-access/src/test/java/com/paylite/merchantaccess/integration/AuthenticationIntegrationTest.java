@@ -227,8 +227,9 @@ class AuthenticationIntegrationTest {
     void fifthFailureLocksLoginAndRefreshUntilTheExactDeadline() throws Exception {
         User user = fixture(RoleType.MERCHANT_ADMIN, MerchantStatus.ACTIVE, true);
         TokenPair initial = pair(login(user.getEmail(), PASSWORD, correlation()));
+        String threshold = correlation();
         for (int attempt = 1; attempt <= 5; attempt++) {
-            problem(login(user.getEmail(), WRONG, correlation()), 401, "INVALID_CREDENTIALS");
+            problem(login(user.getEmail(), WRONG, attempt == 5 ? threshold : correlation()), 401, "INVALID_CREDENTIALS");
             var saved = users.findById(user.getId()).orElseThrow();
             assertThat(saved.getFailedLoginCount()).isEqualTo(attempt);
             assertThat(saved.getLockedUntil()).isEqualTo(attempt == 5 ? START.plusSeconds(900) : null);
@@ -238,12 +239,35 @@ class AuthenticationIntegrationTest {
         problem(login(user.getEmail(), PASSWORD, locked), 401, "INVALID_CREDENTIALS");
         problem(exchange("refresh", initial.refreshToken(), correlation()), 401, "INVALID_REFRESH_TOKEN");
         assertThat(auditRow(locked).get("details")).isEqualTo("LOCKED");
+        assertThat(jdbc.queryForList("""
+                SELECT * FROM merchant_access.audit_events WHERE actor_user_id = ? AND event_type = 'ACCOUNT_LOCKED'
+                """, user.getId())).singleElement().satisfies(row -> assertThat(row)
+                .containsEntry("correlation_id", threshold).containsEntry("outcome", "SUCCESS")
+                .containsEntry("merchant_id", user.getMerchant().getId()).containsEntry("target_type", "USER")
+                .containsEntry("target_id", user.getId()).containsEntry("details", "FAILURE_THRESHOLD"));
         assertThat(users.findById(user.getId()).orElseThrow().getLockedUntil()).isEqualTo(START.plusSeconds(900));
         clock.set(START.plusSeconds(900));
         pair(login(user.getEmail(), PASSWORD, correlation()));
         assertThat(failedAttempts(user)).isZero();
         assertThat(users.findById(user.getId()).orElseThrow().getLockedUntil()).isNull();
         pair(exchange("refresh", initial.refreshToken(), correlation()));
+    }
+
+    @Test
+    void lockAuditFailureRollsBackThresholdAndFailedLoginAudit() throws Exception {
+        User user = fixture(RoleType.MERCHANT_STAFF, MerchantStatus.ACTIVE, true);
+        for (int attempt = 1; attempt <= 4; attempt++) {
+            problem(login(user.getEmail(), WRONG, correlation()), 401, "INVALID_CREDENTIALS");
+        }
+        doThrow(new IllegalStateException("synthetic lock audit failure"))
+                .when(audit).record(eq(AuditEventType.ACCOUNT_LOCKED), any(), any(), any(), any(), any(), any());
+        String id = correlation();
+        problem(login(user.getEmail(), WRONG, id), 500, "INTERNAL_SERVER_ERROR");
+        var saved = users.findById(user.getId()).orElseThrow();
+        assertThat(saved.getFailedLoginCount()).isEqualTo(4);
+        assertThat(saved.getLockedUntil()).isNull();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM merchant_access.audit_events WHERE correlation_id = ?",
+                Integer.class, id)).isZero();
     }
 
     @Test
@@ -525,14 +549,20 @@ class AuthenticationIntegrationTest {
         exchange("logout", renewed.refreshToken(), logoutId).andExpect(status().isNoContent());
         problem(login(unknownEmail, PASSWORD, unknownId), 401, "INVALID_CREDENTIALS");
         bearer(renewed.accessToken()).andExpect(status().isNoContent());
+        String invalidBearer = renewed.accessToken() + "invalid";
+        problem(bearer(invalidBearer), 401, "INVALID_TOKEN");
+        String rejectedPassword = UUID.randomUUID().toString();
+        String deniedId = correlation();
+        problem(login(user.getEmail(), rejectedPassword, deniedId), 401, "INVALID_CREDENTIALS");
         var context = (LoggerContext) LoggerFactory.getILoggerFactory();
         var emailAppender = (FileAppender<?>) context.getLogger("paylite.email").getAppender("EMAIL_FILE");
         String emailLog = Files.readString(Path.of(emailAppender.getFile()));
         String console = output.getAll();
         assertTrue(console.contains(logoutId), "The captured console must include the exercised request");
-        String auditDetails = List.of(firstId, refreshId, logoutId, unknownId)
+        String auditDetails = List.of(firstId, refreshId, logoutId, unknownId, deniedId)
                 .stream().map(id -> auditRow(id).toString()).reduce("", String::concat);
-        for (String secret : List.of(PASSWORD, fixtureHash, unknownEmail, issued.accessToken(), renewed.accessToken(),
+        for (String secret : List.of(PASSWORD, rejectedPassword, fixtureHash, unknownEmail, invalidBearer,
+                issued.accessToken(), renewed.accessToken(),
                 issued.refreshToken(), renewed.refreshToken())) {
             assertFalse(console.contains(secret), "Sensitive value in console output");
             assertFalse(emailLog.contains(secret), "Sensitive value in email file");

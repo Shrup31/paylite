@@ -168,13 +168,40 @@ $env:PAYLITE_EMAIL_LOG_DIRECTORY = Join-Path ([IO.Path]::GetTempPath()) ('paylit
 
 ## Offline JWT fixtures
 
-Use this command from the module with Java 21 and Maven. It runs a test-class entry point without Spring application startup or a database. [Spring Boot Maven Plugin documentation](https://docs.spring.io/spring-boot/3.5/maven-plugin/run.html)
+From `merchant-access/`, run the test helper with Maven and a JDK capable of compiling Java 21. It needs no running service or database.
 
 ```powershell
 mvn spring-boot:test-run "-Dspring-boot.run.main-class=com.paylite.merchantaccess.support.OfflineTestTokens"
 ```
 
-The helper prints the disposable output directory and saves `public.pem` plus `platform-admin.jwt`, `merchant-admin.jwt`, `merchant-staff.jwt`, `expired.jwt`, `wrong-key.jwt` and `insufficient-permissions.jwt`. Configure the exported public PEM in an isolated consumer test and read the JWT from file. Grants are synthetic subsets of the seed catalog. The positive tokens expire after five minutes. Keep the directory out of Git, API logs and reports. The signing keys exist only in memory.
+The helper prints a fresh directory under `${java.io.tmpdir}/paylite-offline-jwt-<random>/`. If your shell discards temporary files on exit, append `"-Dspring-boot.run.jvmArguments=-Djava.io.tmpdir=target"` to the command. This puts the set under Git-ignored `merchant-access/target/` until the next Maven clean.
+
+Each run creates new synthetic identities and RSA keys. Configure that directory's **`public.pem`** (SPKI, 2048-bit RSA) as the trusted key in an isolated consumer test. Read a JWT from the same directory into the Bearer header without logging it. The private keys stay in memory. Never distribute one because it would let the holder sign arbitrary identities and grants. Keep fixtures out of Git and logs.
+
+| File | Expected use |
+| --- | --- |
+| `platform-admin.jwt` | Platform scope, explicit null `merchantId`, 7 grants. No payment grants. |
+| `merchant-admin.jwt` | Merchant A administrator, 12 grants. Use for authorized operations on A. |
+| `merchant-staff.jwt` | Merchant A staff, 7 grants. Can read payments. Must be denied refunds. |
+| `merchant-b-admin.jwt` | Merchant B administrator, 12 grants. Must have no access to A's rows or totals. |
+| `expired.jwt` | Correct signature, expired staff token. Expect 401. |
+| `wrong-key.jwt` | Different signing key. Expect 401 with the exported PEM. |
+| `insufficient-permissions.jwt` | A's administrator with an empty grant array. Expect 403 on actions requiring `USER_MANAGE` or `PAYMENT_CREATE`. |
+
+1. Pin RS256 and verify the signature with the configured public key before trusting claims. Require `iss` equal to `paylite-merchant-access` and an `aud` string array containing `paylite-api`. The issuer emits `["paylite-api"]`.
+2. Check integer UTC epoch seconds with zero skew, `iat <= now < exp`, and `nbf <= now` if present. Synchronize clocks. After five minutes, regenerate the whole set and reload the matching PEM. An expired positive token fails authentication before authorization can be tested. The deliberately expired fixture always fails.
+3. Validate canonical lowercase UUIDs and the role-specific scope in the [draft JWT profile](JWT_CONTRACT_DRAFT.md). Require the allowed role and exact case-sensitive grant from the distinct `permissions` array. Scope data, counts and writes to the verified merchant and check resource ownership. A null platform scope grants no implicit tenant access. Use synthetic resources owned by the current run's merchants. The helper creates no database accounts.
+
+### Module 2 payment grants
+
+| Permission | Roles in the current Liquibase seed |
+| --- | --- |
+| `PAYMENT_CREATE` | `MERCHANT_ADMIN`, `MERCHANT_STAFF` |
+| `PAYMENT_READ` | `MERCHANT_ADMIN`, `MERCHANT_STAFF` |
+| `PAYMENT_CANCEL` | `MERCHANT_ADMIN` |
+| `REFUND_CREATE` | `MERCHANT_ADMIN` |
+
+`PLATFORM_ADMIN` has no payment permissions. The fixture integration test compares all four positive tokens with the seeded roles. This mapping is compatible with Module 2's current requirements. The shared profile remains a draft pending team approval, other owners' permission confirmations and actual consumer verification.
 
 ## Logging and tests
 

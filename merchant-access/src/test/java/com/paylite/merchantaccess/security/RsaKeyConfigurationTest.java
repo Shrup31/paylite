@@ -95,16 +95,25 @@ class RsaKeyConfigurationTest {
         assertThat(platform.getJWTClaimsSet().getStringClaim("role")).isEqualTo("PLATFORM_ADMIN");
         var admin = parseVerified("merchant-admin", verifier);
         var staff = parseVerified("merchant-staff", verifier);
+        var other = parseVerified("merchant-b-admin", verifier).getJWTClaimsSet();
+        assertThat(other.getStringClaim("role")).isEqualTo("MERCHANT_ADMIN");
+        assertThat(other.getStringClaim("merchantId")).isNotNull()
+                .isNotEqualTo(admin.getJWTClaimsSet().getStringClaim("merchantId"));
+        assertThat(other.getStringClaim("userId")).isNotEqualTo(admin.getJWTClaimsSet().getStringClaim("userId"));
         assertThat(admin.getJWTClaimsSet().getStringClaim("role")).isEqualTo("MERCHANT_ADMIN");
         assertThat(staff.getJWTClaimsSet().getStringClaim("role")).isEqualTo("MERCHANT_STAFF");
         assertThat(admin.getJWTClaimsSet().getStringClaim("merchantId"))
                 .isEqualTo(staff.getJWTClaimsSet().getStringClaim("merchantId"));
-        assertThat(parseVerified("expired", verifier).getJWTClaimsSet().getExpirationTime().toInstant()).isBefore(now);
+        var expired = parseVerified("expired", verifier).getJWTClaimsSet();
+        assertThat(expired.getExpirationTime().toInstant()).isBefore(now)
+                .isEqualTo(expired.getIssueTime().toInstant().plusSeconds(300));
         assertTrue(parseVerified("insufficient-permissions", verifier).getJWTClaimsSet()
                 .getStringListClaim("permissions").isEmpty());
         assertFalse(parse("wrong-key").verify(verifier), "Wrong-key fixture accepted");
         try (var outputs = Files.list(directory)) {
-            assertThat(outputs.count()).isEqualTo(7);
+            assertThat(outputs.map(path -> path.getFileName().toString())).containsExactlyInAnyOrder(
+                    "platform-admin.jwt", "merchant-admin.jwt", "merchant-staff.jwt", "merchant-b-admin.jwt",
+                    "expired.jwt", "wrong-key.jwt", "insufficient-permissions.jwt", "public.pem");
         }
     }
 

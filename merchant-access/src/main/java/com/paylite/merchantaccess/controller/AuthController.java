@@ -1,5 +1,6 @@
 package com.paylite.merchantaccess.controller;
 
+import com.paylite.merchantaccess.config.ApiProblem;
 import com.paylite.merchantaccess.dto.request.LoginRequest;
 import com.paylite.merchantaccess.dto.request.RefreshTokenRequest;
 import com.paylite.merchantaccess.dto.response.TokenPair;
@@ -22,8 +23,15 @@ import org.springframework.web.bind.annotation.RestController;
 
 @RestController
 @RequestMapping(path = "/api/v1/auth", consumes = MediaType.APPLICATION_JSON_VALUE)
-@ApiResponse(responseCode = "400", description = "Malformed request or invalid fields",
-        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+@ApiResponse(responseCode = "400", description = "VALIDATION_ERROR for malformed requests or invalid fields",
+        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                schema = @Schema(implementation = ApiProblem.class)))
+@ApiResponse(responseCode = "415", description = "HTTP_415 for an unsupported content type",
+        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                schema = @Schema(implementation = ApiProblem.class)))
+@ApiResponse(responseCode = "500", description = "INTERNAL_SERVER_ERROR on persistence or audit failure",
+        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                schema = @Schema(implementation = ApiProblem.class)))
 public class AuthController {
 
     private final AuthenticationService authentication;
@@ -36,8 +44,9 @@ public class AuthController {
     @ApiResponse(responseCode = "200", description = "Issued token pair",
             content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
                     schema = @Schema(implementation = TokenPair.class)))
-    @ApiResponse(responseCode = "401", description = "Invalid credentials",
-            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+    @ApiResponse(responseCode = "401", description = "INVALID_CREDENTIALS",
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    schema = @Schema(implementation = ApiProblem.class)))
     @PostMapping("/login")
     public ResponseEntity<TokenPair> login(@Valid @RequestBody LoginRequest request) {
         TokenPair pair = authentication.login(request)
@@ -50,8 +59,9 @@ public class AuthController {
     @ApiResponse(responseCode = "200", description = "Rotated token pair",
             content = @Content(mediaType = MediaType.APPLICATION_JSON_VALUE,
                     schema = @Schema(implementation = TokenPair.class)))
-    @ApiResponse(responseCode = "401", description = "Invalid refresh token",
-            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+    @ApiResponse(responseCode = "401", description = "INVALID_REFRESH_TOKEN",
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    schema = @Schema(implementation = ApiProblem.class)))
     @PostMapping("/refresh")
     public ResponseEntity<TokenPair> refresh(@Valid @RequestBody RefreshTokenRequest request) {
         TokenPair pair = authentication.refresh(request.refreshToken())

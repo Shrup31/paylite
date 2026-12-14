@@ -1,5 +1,6 @@
 package com.paylite.merchantaccess.controller;
 
+import com.paylite.merchantaccess.config.ApiProblem;
 import com.paylite.merchantaccess.dto.request.CreateUserRequest;
 import com.paylite.merchantaccess.dto.request.UpdateUserRequest;
 import com.paylite.merchantaccess.dto.request.UserPageRequest;
@@ -37,11 +38,14 @@ import java.util.UUID;
 @RequestMapping(path = "/api/v1/users", produces = MediaType.APPLICATION_JSON_VALUE)
 @SecurityRequirement(name = "bearerAuth")
 @ApiResponse(responseCode = "400", description = "VALIDATION_ERROR",
-        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                schema = @Schema(implementation = ApiProblem.class)))
 @ApiResponse(responseCode = "401", description = "INVALID_TOKEN",
-        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                schema = @Schema(implementation = ApiProblem.class)))
 @ApiResponse(responseCode = "500", description = "INTERNAL_SERVER_ERROR",
-        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+        content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                schema = @Schema(implementation = ApiProblem.class)))
 public class UserManagementController {
 
     private final UserManagementService service;
@@ -50,14 +54,18 @@ public class UserManagementController {
         this.service = service;
     }
 
-    @Operation(summary = "Create a user in the authenticated merchant")
+    @Operation(summary = "Create a user in the authenticated merchant",
+            description = "Requires MERCHANT_ADMIN and USER_MANAGE.")
     @ApiResponse(responseCode = "201", description = "User created", useReturnTypeSchema = true)
     @ApiResponse(responseCode = "403", description = "ACCESS_DENIED or ROLE_ASSIGNMENT_FORBIDDEN",
-            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    schema = @Schema(implementation = ApiProblem.class)))
     @ApiResponse(responseCode = "409", description = "USER_EMAIL_EXISTS",
-            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
-    @ApiResponse(responseCode = "415", description = "Unsupported content type",
-            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    schema = @Schema(implementation = ApiProblem.class)))
+    @ApiResponse(responseCode = "415", description = "HTTP_415 for an unsupported content type",
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    schema = @Schema(implementation = ApiProblem.class)))
     @PostMapping(consumes = MediaType.APPLICATION_JSON_VALUE)
     @ResponseStatus(HttpStatus.CREATED)
     public UserView create(@Valid @RequestBody CreateUserRequest request,
@@ -76,23 +84,29 @@ public class UserManagementController {
     })
     @ApiResponse(responseCode = "200", description = "Tenant-scoped page", useReturnTypeSchema = true)
     @ApiResponse(responseCode = "403", description = "ACCESS_DENIED. Requires current MERCHANT_ADMIN and USER_MANAGE.",
-            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    schema = @Schema(implementation = ApiProblem.class)))
     @GetMapping
     public UserPage list(@Parameter(hidden = true) @RequestParam MultiValueMap<String, String> parameters,
                          @Parameter(hidden = true) @AuthenticationPrincipal Jwt principal) {
         return service.list(principal, UserPageRequest.from(parameters));
     }
 
-    @Operation(summary = "Update a user in the authenticated merchant")
+    @Operation(summary = "Update a user in the authenticated merchant",
+            description = "Requires MERCHANT_ADMIN and USER_MANAGE.")
     @ApiResponse(responseCode = "200", description = "Updated user", useReturnTypeSchema = true)
     @ApiResponse(responseCode = "403", description = "ACCESS_DENIED or ROLE_ASSIGNMENT_FORBIDDEN",
-            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    schema = @Schema(implementation = ApiProblem.class)))
     @ApiResponse(responseCode = "404", description = "USER_NOT_FOUND",
-            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    schema = @Schema(implementation = ApiProblem.class)))
     @ApiResponse(responseCode = "409", description = "USER_EMAIL_EXISTS, SELF_ADMIN_CHANGE or LAST_ADMIN_REQUIRED",
-            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
-    @ApiResponse(responseCode = "415", description = "Unsupported content type",
-            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    schema = @Schema(implementation = ApiProblem.class)))
+    @ApiResponse(responseCode = "415", description = "HTTP_415 for an unsupported content type",
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    schema = @Schema(implementation = ApiProblem.class)))
     @PatchMapping(path = "/{userId}", consumes = MediaType.APPLICATION_JSON_VALUE)
     public UserView update(@Parameter(schema = @Schema(type = "string", format = "uuid")) @PathVariable String userId,
                            @Valid @RequestBody UpdateUserRequest request,
@@ -103,11 +117,14 @@ public class UserManagementController {
     @Operation(summary = "Disable a user and revoke their refresh sessions")
     @ApiResponse(responseCode = "204", description = "User disabled or already disabled", content = @Content)
     @ApiResponse(responseCode = "403", description = "ACCESS_DENIED. Requires current MERCHANT_ADMIN and USER_MANAGE.",
-            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    schema = @Schema(implementation = ApiProblem.class)))
     @ApiResponse(responseCode = "404", description = "USER_NOT_FOUND",
-            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    schema = @Schema(implementation = ApiProblem.class)))
     @ApiResponse(responseCode = "409", description = "SELF_ADMIN_CHANGE or LAST_ADMIN_REQUIRED",
-            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE))
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    schema = @Schema(implementation = ApiProblem.class)))
     @PostMapping("/{userId}/disable")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void disable(@Parameter(schema = @Schema(type = "string", format = "uuid")) @PathVariable String userId,
