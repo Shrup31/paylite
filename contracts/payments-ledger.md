@@ -1,6 +1,6 @@
 # Payments to Ledger Contract
 
-Status: Implemented adapter; live integration pending.
+Status: Implemented adapter; selected live integration scenarios verified.
 
 ## Operations
 
@@ -69,4 +69,13 @@ Confirm service-token permissions, real endpoint compatibility,
 merchant account availability, non-refundable fee handling and
 retry behavior with the Ledger owner.
 
-No live integration success is claimed by this document.
+## Verified Live Scenarios - 14 December 2026
+
+- Successful CARD payment capture through real Ledger.
+- Successful partial refund through real Ledger.
+- Refund failure followed by recovery using the original key.
+- Successful completion of the remaining refund.
+- Completed refund replay without creating another refund operation.
+
+These results establish compatibility for the tested scenarios.
+Comprehensive downstream failure testing remains pending.

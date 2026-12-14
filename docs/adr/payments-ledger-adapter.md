@@ -1,6 +1,6 @@
 # ADR: Ledger Integration Adapter
 
-Status: Implemented; live verification pending
+Status: Implemented; selected live scenarios verified
 
 ## Context
 
@@ -32,5 +32,16 @@ business logic.
 
 A failed capture call leaves the payment AUTHORIZED for retry.
 
-Live authentication and transaction posting require verification
+Comprehensive live authentication and transaction posting require verification
 with the Ledger owner.
+
+## Verification - 14 December 2026
+
+Real Ledger capture, partial refund and refund recovery were
+successfully exercised.
+
+A failed refund operation was retried using its original
+idempotency key and completed successfully.
+
+These results verify the adapter for the tested scenarios.
+They do not establish exhaustive Ledger failure coverage.
