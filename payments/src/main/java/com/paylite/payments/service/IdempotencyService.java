@@ -54,9 +54,9 @@ public class IdempotencyService {
                         operation
                 );
 
-        existingRecord.ifPresent(record -> {
+        existingRecord.ifPresent(idempotencyRecord -> {
             if (!Objects.equals(
-                    record.getRequestFingerprint(),
+                    idempotencyRecord.getRequestFingerprint(),
                     requestFingerprint
             )) {
                 throw new PaymentException(
@@ -85,8 +85,8 @@ public class IdempotencyService {
                 requestFingerprint
         )
                 .filter(IdempotencyKey::isCompleted)
-                .map(record -> objectMapper.readValue(
-                        record.getResponseBody(),
+                .map(idempotencyRecord -> objectMapper.readValue(
+                        idempotencyRecord.getResponseBody(),
                         responseType
                 ));
     }
@@ -112,7 +112,7 @@ public class IdempotencyService {
             return existingRecord.get();
         }
 
-        IdempotencyKey record = new IdempotencyKey(
+        IdempotencyKey idempotencyRecord = new IdempotencyKey(
                 key,
                 operation,
                 payment,
@@ -120,7 +120,7 @@ public class IdempotencyService {
                 Instant.now(clock)
         );
 
-        return persistNewRecord(record);
+        return persistNewRecord(idempotencyRecord);
     }
 
     // Retrieves pending operations associated with a payment.
@@ -137,16 +137,16 @@ public class IdempotencyService {
 
     // Completes a reserved operation with its final response.
     public void completeOperation(
-            IdempotencyKey record,
+            IdempotencyKey idempotencyRecord,
             Object response,
             int httpStatus
     ) {
         String responseBody =
                 objectMapper.writeValueAsString(response);
 
-        record.complete(responseBody, httpStatus);
+        idempotencyRecord.complete(responseBody, httpStatus);
 
-        repository.saveAndFlush(record);
+        repository.saveAndFlush(idempotencyRecord);
     }
 
     // Stores a completed response for existing payment workflows.
@@ -163,7 +163,7 @@ public class IdempotencyService {
         String responseBody =
                 objectMapper.writeValueAsString(response);
 
-        IdempotencyKey record = new IdempotencyKey(
+        IdempotencyKey idempotencyRecord = new IdempotencyKey(
                 key,
                 operation,
                 payment,
@@ -173,13 +173,13 @@ public class IdempotencyService {
                 Instant.now(clock)
         );
 
-        persistNewRecord(record);
+        persistNewRecord(idempotencyRecord);
     }
 
     // Maps only the merchant-scoped idempotency constraint violation.
-    private IdempotencyKey persistNewRecord(IdempotencyKey record) {
+    private IdempotencyKey persistNewRecord(IdempotencyKey idempotencyRecord) {
         try {
-            return repository.saveAndFlush(record);
+            return repository.saveAndFlush(idempotencyRecord);
         } catch (DataIntegrityViolationException exception) {
             for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
                 if (cause instanceof org.hibernate.exception.ConstraintViolationException violation) {

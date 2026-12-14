@@ -7,7 +7,7 @@ public class CardPaymentRequest {
     @NotBlank(message = "Card number is required")
     // Restricts the card number to 13–19 numeric digits.
     @Pattern(
-            regexp = "[0-9]{13,19}",
+            regexp = "\\d{13,19}",
             message = "Invalid card number format"
     )
     private String number;
@@ -23,7 +23,7 @@ public class CardPaymentRequest {
     // Ensures the CVV is neither null nor blank.
     @NotBlank(message = "CVV is required")
     @Pattern(
-            regexp = "[0-9]{3,4}",
+            regexp = "\\d{3,4}",
             message = "Invalid CVV format"
     )
     private String cvv;

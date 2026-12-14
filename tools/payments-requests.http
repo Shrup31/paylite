@@ -1,0 +1,125 @@
+@baseUrl = http://localhost:8080
+
+# Supply merchantJwt and internalToken using private HTTP environment variables.
+# Never commit actual credentials.
+# Change idempotency keys when starting a new test scenario.
+
+### Initiate CARD payment
+POST {{baseUrl}}/api/payments
+Authorization: Bearer {{merchantJwt}}
+Content-Type: application/json
+Idempotency-Key: http-init-001
+
+{
+  "amount": 1000.00,
+  "currency": "INR",
+  "method": "CARD",
+  "merchantReference": "HTTP-001"
+}
+
+> {%
+    client.global.set("paymentId", response.body.paymentId);
+%}
+
+### Confirm payment
+POST {{baseUrl}}/api/payments/{{paymentId}}/confirm
+Authorization: Bearer {{merchantJwt}}
+Content-Type: application/json
+Idempotency-Key: http-confirm-001
+
+{
+  "card": {
+    "number": "4111111111111111",
+    "expiryMonth": 12,
+    "expiryYear": 2030,
+    "cvv": "123"
+  }
+}
+
+### Get payment details
+GET {{baseUrl}}/api/payments/{{paymentId}}
+Authorization: Bearer {{merchantJwt}}
+
+### List captured payments
+GET {{baseUrl}}/api/payments?status=CAPTURED&page=0&size=20&sortBy=createdAt&sortDirection=desc
+Authorization: Bearer {{merchantJwt}}
+
+### Partial refund
+POST {{baseUrl}}/api/payments/{{paymentId}}/refund
+Authorization: Bearer {{merchantJwt}}
+Content-Type: application/json
+Idempotency-Key: http-refund-001
+
+{
+  "amount": 400.00
+}
+
+### Excessive refund - expected 409
+POST {{baseUrl}}/api/payments/{{paymentId}}/refund
+Authorization: Bearer {{merchantJwt}}
+Content-Type: application/json
+Idempotency-Key: http-refund-excess-001
+
+{
+  "amount": 700.00
+}
+
+### Refund remaining amount
+POST {{baseUrl}}/api/payments/{{paymentId}}/refund
+Authorization: Bearer {{merchantJwt}}
+Content-Type: application/json
+Idempotency-Key: http-refund-002
+
+{
+  "amount": 600.00
+}
+
+### Replay refund
+POST {{baseUrl}}/api/payments/{{paymentId}}/refund
+Authorization: Bearer {{merchantJwt}}
+Content-Type: application/json
+Idempotency-Key: http-refund-002
+
+{
+  "amount": 600.00
+}
+
+### Create payment for cancellation
+POST {{baseUrl}}/api/payments
+Authorization: Bearer {{merchantJwt}}
+Content-Type: application/json
+Idempotency-Key: http-cancel-init-001
+
+{
+  "amount": 500.00,
+  "currency": "INR",
+  "method": "UPI",
+  "merchantReference": "HTTP-CANCEL-001"
+}
+
+> {%
+    client.global.set("cancelPaymentId", response.body.paymentId);
+%}
+
+### Cancel payment
+POST {{baseUrl}}/api/payments/{{cancelPaymentId}}/cancel
+Authorization: Bearer {{merchantJwt}}
+
+### Invoice payment
+POST {{baseUrl}}/api/internal/payments/invoice/confirm
+X-Internal-Token: {{internalToken}}
+Content-Type: application/json
+Idempotency-Key: 11111111-1111-4111-8111-111111111111
+
+{
+  "invoiceId": "11111111-1111-4111-8111-111111111111",
+  "merchantId": "550e8400-e29b-41d4-a716-446655440000",
+  "invoiceNumber": "INV-HTTP-001",
+  "amount": 1000.00,
+  "currency": "INR",
+  "method": "CARD",
+  "cardNumber": "4111111111111111",
+  "expiryMonth": "12",
+  "expiryYear": "2030",
+  "cvv": "123"
+}

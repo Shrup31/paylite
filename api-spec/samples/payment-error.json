@@ -1,0 +1,8 @@
+{
+  "type": "about:blank",
+  "title": "Conflict",
+  "status": 409,
+  "detail": "Illustrative invalid payment state error",
+  "code": "INVALID_PAYMENT_STATUS",
+  "correlationId": "example-correlation-id"
+}

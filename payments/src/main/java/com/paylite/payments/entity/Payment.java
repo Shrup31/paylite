@@ -1,6 +1,7 @@
 package com.paylite.payments.entity;
 
 import jakarta.persistence.*;
+
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
@@ -13,8 +14,7 @@ public class Payment {
     @GeneratedValue(strategy = GenerationType.UUID)
     private UUID id;
 
-    // Store the merchant identifier from Module 1 without a cross-module foreign key.
-    //Cannot be updated after creation.
+    // Stores immutable merchant ownership.
     @Column(name = "merchant_id", nullable = false, updatable = false)
     private UUID merchantId;
 
@@ -39,6 +39,23 @@ public class Payment {
 
     @Column(nullable = false)
     private Instant createdAt;
+
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
+    // Initializes the update timestamp when a payment is created.
+    @PrePersist
+    private void initializeUpdatedAt() {
+        if (updatedAt == null) {
+            updatedAt = createdAt;
+        }
+    }
+
+    // Maintains the timestamp whenever the payment changes.
+    @PreUpdate
+    private void refreshUpdatedAt() {
+        updatedAt = Instant.now();
+    }
 
     public UUID getId() {
         return id;
@@ -110,5 +127,13 @@ public class Payment {
 
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public void setUpdatedAt(Instant updatedAt) {
+        this.updatedAt = updatedAt;
     }
 }

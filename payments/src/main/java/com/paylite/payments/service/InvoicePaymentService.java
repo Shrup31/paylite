@@ -214,7 +214,7 @@ public class InvoicePaymentService {
                     body,
                     ConfirmPaymentRequest.class
             );
-        } catch (RuntimeException exception) {
+        } catch (RuntimeException _) {
             throw invalidCredentials();
         }
 

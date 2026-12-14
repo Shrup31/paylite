@@ -5,6 +5,9 @@ import com.paylite.payments.exception.PaymentException;
 import com.paylite.payments.service.InvoicePaymentService;
 
 import jakarta.validation.Valid;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.Parameter;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -16,6 +19,7 @@ import java.security.MessageDigest;
 import java.util.UUID;
 
 @RestController
+@SecurityRequirement(name = "internalToken")
 @RequestMapping("/api/internal/payments/invoice")
 public class InternalPaymentController {
 
@@ -32,8 +36,9 @@ public class InternalPaymentController {
     }
 
     @PostMapping("/initiate")
+    @ApiResponse(responseCode = "201", description = "Payment created")
     public ResponseEntity<CreatePaymentResponse> initiate(
-            @RequestHeader(value = "X-Internal-Token",
+            @Parameter(hidden = true) @RequestHeader(value = "X-Internal-Token",
                     required = false) String token,
             @RequestHeader("Idempotency-Key") String key,
             @Valid @RequestBody InvoiceInitiateRequest request
@@ -46,7 +51,7 @@ public class InternalPaymentController {
 
     @PostMapping("/{paymentId}/confirm")
     public ResponseEntity<InvoicePaymentResponse> confirm(
-            @RequestHeader(value = "X-Internal-Token",
+            @Parameter(hidden = true) @RequestHeader(value = "X-Internal-Token",
                     required = false) String token,
             @RequestHeader("Idempotency-Key") String key,
             @PathVariable UUID paymentId,
@@ -63,7 +68,7 @@ public class InternalPaymentController {
 
     @PostMapping("/confirm")
     public ResponseEntity<InvoicePaymentResponse> pay(
-            @RequestHeader(value = "X-Internal-Token",
+            @Parameter(hidden = true) @RequestHeader(value = "X-Internal-Token",
                     required = false) String token,
             @RequestHeader("Idempotency-Key") String key,
             @Valid @RequestBody InvoicePaymentRequest request

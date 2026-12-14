@@ -173,6 +173,7 @@ public class RefundExecutionService {
         );
 
         refundRepository.save(refund);
+        payment.setUpdatedAt(createdAt);
         paymentRepository.save(payment);
 
         RefundResponse response = new RefundResponse(

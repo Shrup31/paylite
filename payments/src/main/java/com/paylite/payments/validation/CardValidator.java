@@ -17,7 +17,7 @@ public class CardValidator {
 
     //Card number validation using Luhn Algo
     public boolean isValidCardNumber(String number){
-        if(number==null|| !number.matches("[0-9]{13,19}")){
+        if(number==null|| !number.matches("\\d{13,19}")){
             return false;
         }
         int sum=0;

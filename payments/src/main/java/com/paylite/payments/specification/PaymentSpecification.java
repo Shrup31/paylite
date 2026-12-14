@@ -10,6 +10,9 @@ import java.util.UUID;
 
 public class PaymentSpecification {
 
+    private PaymentSpecification() {
+    }
+
     // Restrict results to the authenticated merchant.
     public static Specification<Payment> belongsToMerchant(
             UUID merchantId
