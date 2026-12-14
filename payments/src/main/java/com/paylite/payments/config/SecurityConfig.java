@@ -27,24 +27,25 @@ public class SecurityConfig {
     ) throws Exception {
 
         http
-                // Disable CSRF protection for bearer-token APIs.
                 .csrf(AbstractHttpConfigurer::disable)
 
-                // Configure stateless authentication.
                 .sessionManagement(session -> session
                         .sessionCreationPolicy(
                                 SessionCreationPolicy.STATELESS))
 
                 .authorizeHttpRequests(auth -> auth
 
-                        // Restrict payment operations to assigned permissions.
+                        // Internal endpoints validate their shared token.
                         .requestMatchers(
                                 HttpMethod.POST,
-                                "/api/payments"
-                        ).hasAuthority("PAYMENT_CREATE")
+                                "/api/internal/payments/invoice/initiate",
+                                "/api/internal/payments/invoice/confirm",
+                                "/api/internal/payments/invoice/*/confirm"
+                        ).permitAll()
 
                         .requestMatchers(
                                 HttpMethod.POST,
+                                "/api/payments",
                                 "/api/payments/*/confirm"
                         ).hasAuthority("PAYMENT_CREATE")
 
@@ -53,7 +54,6 @@ public class SecurityConfig {
                                 "/api/payments/*/cancel"
                         ).hasAuthority("PAYMENT_CANCEL")
 
-                        // Restrict refunds to authorized users.
                         .requestMatchers(
                                 HttpMethod.POST,
                                 "/api/payments/*/refund"
@@ -65,7 +65,6 @@ public class SecurityConfig {
                                 "/api/payments/*"
                         ).hasAuthority("PAYMENT_READ")
 
-                        // Deny endpoints without an explicit security rule.
                         .anyRequest().denyAll()
                 )
 
