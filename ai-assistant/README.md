@@ -9,7 +9,8 @@ Generation (RAG) and tool calling over PayLite domain services.
 
 ## Module Responsibilities
 
-- `app/api/` — HTTP API endpoints (`rag.py` for RAG policy queries; `chat.py` reserved for future chat endpoints).
+- `app/api/` — HTTP API endpoints (`chat.py` for conversational AI chat & history; `rag.py` for direct RAG policy queries).
+- `app/agent/` — AI Agent orchestration (`agent.py`), MCP tool validation (`tool_selector.py`), conversation history & pending refund state (`conversation_manager.py`), and agent prompts (`prompt_templates.py`).
 - `app/auth/` — Development-only `AuthContextProvider` (`auth_context.py`); `jwt_handler.py` reserved for Module 1 JWT verification.
 - `app/rag/` — Document indexing (`document_loader.py`, `preprocessor.py`, `text_splitter.py`, `embeddings.py`, `vector_store.py`, `indexer.py`, `models.py`) and RAG query pipeline (`query_processor.py`, `retriever.py`, `reranker.py`, `context_builder.py`, `citation_handler.py`, `query_service.py`, `schemas/`).
 - `app/llm/` — Modular Ollama HTTP client (`llm_client.py`) and RAG prompt templates (`prompt_templates.py`).
@@ -37,7 +38,7 @@ Generation (RAG) and tool calling over PayLite domain services.
 - **HTTP Client:** HTTPX
 - **Authentication:** PyJWT (`PyJWT[crypto]`) (reserved for upcoming JWT integration)
 - **Testing:** `pytest`, `pytest-asyncio`
-- *(Agent orchestration, chat API, and Module 1 JWT verification will be added in subsequent feature branches.)*
+- *(Module 1 RS256 JWT verification is postponed and will replace `DevAuthContextProvider` in the next phase.)*
 
 ## Directory Structure Overview
 
@@ -46,6 +47,12 @@ ai-assistant/
 ├── app/
 │   ├── __init__.py
 │   ├── main.py
+│   ├── agent/
+│   │   ├── __init__.py
+│   │   ├── agent.py
+│   │   ├── conversation_manager.py
+│   │   ├── prompt_templates.py
+│   │   └── tool_selector.py
 │   ├── api/
 │   │   ├── __init__.py
 │   │   ├── chat.py
@@ -94,6 +101,7 @@ ai-assistant/
 │   │   └── agent.py
 │   ├── mcp/
 │   │   ├── __init__.py
+│   │   ├── client.py
 │   │   ├── confirmation.py
 │   │   ├── dependencies.py
 │   │   ├── errors.py
@@ -153,11 +161,16 @@ ai-assistant/
 │   │   ├── test_rag_query_integration.py
 │   │   ├── test_reranker.py
 │   │   └── test_retriever.py
-│   ├── test_rag.py
-│   ├── test_tools.py
+│   ├── test_agent.py
 │   ├── test_auth.py
+│   ├── test_chat.py
+│   ├── test_conversation_manager.py
+│   ├── test_mcp_client.py
+│   ├── test_rag.py
+│   ├── test_refund_confirmation.py
 │   ├── test_security.py
-│   └── test_chat.py
+│   ├── test_tool_selection.py
+│   └── test_tools.py
 ├── evaluation/
 │   ├── questions.json
 │   ├── tool_scenarios.json
@@ -222,7 +235,8 @@ Key environment variables:
 - `PAYMENT_BACKEND`, `LEDGER_BACKEND`, `INVOICE_BACKEND` — Adapter mode (`mock` or `rest`, defaulting to `mock`).
 - `MOCK_DATA_DIR`, `USE_MOCK_BACKEND`, `MOCK_BACKEND_PATH` — Root mock data directory (`../tools`, resolved relative to `ai-assistant/`).
 - `PAYMENTS_API_URL`, `LEDGER_API_URL`, `INVOICES_API_URL` — PayLite backend module URLs for future REST mode.
-- `CHAT_HISTORY_PATH` — Local chat history database path.
+- `CHAT_HISTORY_PATH`, `CHAT_HISTORY_LIMIT`, `AGENT_MAX_TOOL_CALLS` — Conversation history limits and agent max tool-call loop guard.
+- `MCP_TRANSPORT`, `MCP_SERVER_COMMAND`, `MCP_SERVER_URL`, `MCP_TIMEOUT` — MCP client transport (`in_memory`, `stdio`, or `streamable-http`) and connection settings.
 
 > **Note:** Never commit `.env` or real secrets/API keys/JWT keys to version control. `.env` is excluded via
 > `.gitignore`.
@@ -391,12 +405,69 @@ python -m app.mcp.server --transport streamable-http
 pytest tests/mcp -v
 ```
 
+## AI Agent & Chat API
+
+The AI Agent connects `OllamaClient` (`qwen3:4b`) with the PayLite MCP Server via `PayLiteMCPClient` (`app/mcp/client.py`):
+
+```text
+User ─▶ FastAPI Chat API (/api/v1/chat) ─▶ ChatService ─▶ PayLiteAgent
+                                                              │
+                                           ┌──────────────────┴──────────────────┐
+                                           ▼                                     ▼
+                                     OllamaClient (JSON)                 PayLiteMCPClient
+                                 (tool_call / final_response)       (in_memory | stdio | streamable-http)
+                                                                                 │
+                                                                                 ▼
+                                                                     Existing PayLite MCP Server
+                                                                 (RAG + Payment/Ledger Mock Clients)
+```
+
+- **MCP Client & Dynamic Discovery (`app/mcp/client.py`):** Supports `in_memory` (default inside FastAPI), `stdio` (subprocess `python -m app.mcp.server --transport stdio`), and `streamable-http` (`http://127.0.0.1:8000/mcp/`). Discovers all five registered MCP tools dynamically and blocks any LLM-supplied identity keys (`merchant_id`, `user_id`, `role`, `permissions`).
+- **Agent Execution Loop (`app/agent/agent.py`, `app/agent/tool_selector.py`):** Validates every LLM `AgentDecision` against the discovered MCP tool schemas, supports multi-step tool calls up to `AGENT_MAX_TOOL_CALLS` (`5`), stops duplicate identical tool calls, preserves `search_policies` citations, and never calls tools for ordinary greetings.
+- **Conversation History (`app/agent/conversation_manager.py`):** `InMemoryConversationManager` tracks bounded conversation turns (`CHAT_HISTORY_LIMIT=20`), isolates conversations per `merchant_id` from `AuthContext`, and stores `PendingRefundState` in trusted server-side memory.
+- **Two-Step Refund Confirmation:** When `create_refund` returns `CONFIRMATION_REQUIRED`, the agent stores the confirmation token server-side and asks the merchant for explicit confirmation. Only upon explicit affirmation does the agent supply the trusted token to `create_refund`; LLM-invented tokens, `confirmed=true` flags, or mismatched payment IDs/amounts are rejected.
+- **Development AuthContext Note (JWT Postponed):** All chat and MCP endpoints currently use the development-only `DevAuthContextProvider` (`app/auth/auth_context.py`). Do **not** expose this unauthenticated API to production or untrusted networks; RS256 Module 1 JWT verification will replace `AuthContextProvider` in the next phase without modifying tool schemas or agent logic.
+- **Known Limitations:** `InMemoryConversationManager` and `InMemoryRefundConfirmationService` are process-local in-memory stores (not shared across multiple server workers or restarts). Also, if running `MCP_TRANSPORT=stdio` with ephemeral per-call connections, confirmation tokens created in one subprocess would not persist across separate subprocesses—use `in_memory` (default), `streamable-http`, or a persistent `PayLiteMCPClient` session for multi-turn refund confirmations.
+
+### Chat API Endpoints
+
+- `POST /api/v1/chat`:
+  ```json
+  {
+    "message": "What is my current balance?",
+    "conversation_id": null
+  }
+  ```
+  Example response:
+  ```json
+  {
+    "success": true,
+    "conversation_id": "2c8a3b42-9c5d-4f6a-9a13-8f3e4f9b7c12",
+    "message": "Your available INR balance is 2128.00.",
+    "tool_calls": [
+      {
+        "tool_name": "get_balance",
+        "status": "success"
+      }
+    ],
+    "citations": [],
+    "pending_refund": null
+  }
+  ```
+- `GET /api/v1/chat/history/{conversation_id}` — Returns merchant-owned conversation messages (`403` if owned by another merchant).
+
 ## Running the Application
 
-Start the FastAPI server (exposes `/health`, `POST /api/v1/rag/query`, and mounted Streamable HTTP MCP at `/mcp`) from `paylite/ai-assistant` with the virtual environment activated:
+Start the FastAPI server (exposes `/health`, `POST /api/v1/chat`, `GET /api/v1/chat/history/{conversation_id}`, `POST /api/v1/rag/query`, and mounted Streamable HTTP MCP at `/mcp`) from `paylite/ai-assistant` with `venv` activated:
 
 ```powershell
 uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+Query the Chat endpoint:
+
+```powershell
+Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/chat" -Method Post -ContentType "application/json" -Body '{"message": "What is my current balance?"}'
 ```
 
 Query the RAG endpoint:
