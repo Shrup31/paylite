@@ -1,22 +1,43 @@
 """Shared utilities, merchant context, locking, and JSON store helpers for clients."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 import json
 import math
 import os
 from pathlib import Path
+import re
 import threading
 from typing import Any, TypeVar
 from uuid import UUID, uuid4
 
+import httpx
 from pydantic import BaseModel, Field
 
-from app.clients.exceptions import InvalidClientRequestError, MockDataError
+from app.clients.exceptions import (
+    DownstreamBadResponseError,
+    DownstreamServiceUnavailableError,
+    DownstreamTimeoutError,
+    IdempotencyConflictError,
+    InsufficientRefundableAmountError,
+    InvalidClientRequestError,
+    InvalidPaymentStateError,
+    MerchantAccessDeniedError,
+    MockDataError,
+    PayLiteClientError,
+)
 
 T = TypeVar("T")
 
 _FILE_LOCKS_GUARD = threading.Lock()
 _FILE_LOCKS: dict[Path, threading.RLock] = {}
+_CORRELATION_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_REQUEST_CORRELATION_ID: ContextVar[str | None] = ContextVar(
+    "paylite_request_correlation_id",
+    default=None,
+)
 
 
 class MerchantContext(BaseModel):
@@ -26,6 +47,7 @@ class MerchantContext(BaseModel):
     merchant_id: UUID | None = Field(default=None, alias="merchantId")
     role: str
     permissions: list[str] = Field(default_factory=list)
+    access_token: str | None = Field(default=None, exclude=True, repr=False)
 
     model_config = {"populate_by_name": True}
 
@@ -44,11 +66,194 @@ def get_file_lock(file_path: Path) -> threading.RLock:
         return lock
 
 
-def resolve_correlation_id(correlation_id: str | None) -> str:
-    """Preserve caller correlation ID or generate a fresh UUID4 string."""
-    if correlation_id and correlation_id.strip():
-        return correlation_id.strip()
+def normalize_correlation_id(correlation_id: str | None) -> str:
+    """Preserve a safe correlation ID matching PayLite's filter rules or generate a UUID4."""
+    if isinstance(correlation_id, str):
+        candidate = correlation_id.strip()
+        if candidate and _CORRELATION_ID_RE.match(candidate):
+            return candidate
     return str(uuid4())
+
+
+def get_request_correlation_id() -> str | None:
+    """Return the active request-scoped correlation ID, if bound."""
+    return _REQUEST_CORRELATION_ID.get()
+
+
+@contextmanager
+def correlation_id_scope(correlation_id: str | None = None) -> Iterator[str]:
+    """Bind a validated or generated correlation ID to the active request scope."""
+    resolved = normalize_correlation_id(correlation_id)
+    token = _REQUEST_CORRELATION_ID.set(resolved)
+    try:
+        yield resolved
+    finally:
+        _REQUEST_CORRELATION_ID.reset(token)
+
+
+def resolve_correlation_id(correlation_id: str | None) -> str:
+    """Resolve correlation ID from explicit argument, active request scope, or new UUID4."""
+    if isinstance(correlation_id, str) and correlation_id.strip():
+        return normalize_correlation_id(correlation_id)
+    scoped = _REQUEST_CORRELATION_ID.get()
+    if scoped:
+        return scoped
+    return str(uuid4())
+
+
+def get_downstream_access_token(merchant: "MerchantIdentity | None" = None) -> str | None:
+    """Resolve the original request-scoped Bearer token without global storage or logging."""
+    if isinstance(merchant, MerchantContext) and merchant.access_token:
+        return merchant.access_token
+    from app.auth.auth_context import get_request_access_token
+
+    return get_request_access_token()
+
+
+def build_downstream_auth_headers(
+    merchant: "MerchantIdentity | None" = None,
+    *,
+    correlation_id: str | None = None,
+) -> dict[str, str]:
+    """Build downstream HTTP headers forwarding the original request-scoped access JWT."""
+    corr_id = resolve_correlation_id(correlation_id)
+    token = get_downstream_access_token(merchant)
+    if not token:
+        raise PayLiteClientError(
+            "Request-scoped access token is required for downstream REST calls.",
+            code="AUTHENTICATION_REQUIRED",
+            status_code=401,
+            title="Authentication Required",
+            correlation_id=corr_id,
+        )
+    return {
+        "Authorization": f"Bearer {token}",
+        "X-Correlation-Id": corr_id,
+        "Accept": "application/json",
+    }
+
+
+def _extract_problem_fields(response: httpx.Response) -> tuple[str, str]:
+    """Extract `(code, detail)` safely from a downstream RFC 7807 JSON response."""
+    try:
+        payload = response.json()
+    except ValueError:
+        return "", ""
+    if not isinstance(payload, dict):
+        return "", ""
+    code = str(payload.get("code") or payload.get("error_code") or "").strip()
+    detail = str(payload.get("detail") or payload.get("message") or payload.get("title") or "").strip()
+    return code, detail
+
+
+def request_downstream_json(
+    *,
+    http_client: httpx.Client | None,
+    base_url: str,
+    timeout: float,
+    method: str,
+    path: str,
+    headers: dict[str, str],
+    params: dict[str, Any] | None = None,
+    content: str | bytes | None = None,
+    correlation_id: str,
+    not_found_error_factory: Any = None,
+) -> dict[str, Any]:
+    """Execute a synchronous downstream REST JSON request with PayLite error normalization."""
+    url = f"{base_url.rstrip('/')}{path}"
+    try:
+        if http_client is not None:
+            response = http_client.request(
+                method,
+                url,
+                headers=headers,
+                params=params,
+                content=content,
+                timeout=timeout,
+            )
+        else:
+            with httpx.Client(timeout=timeout) as client:
+                response = client.request(
+                    method,
+                    url,
+                    headers=headers,
+                    params=params,
+                    content=content,
+                )
+    except httpx.TimeoutException as exc:
+        raise DownstreamTimeoutError(correlation_id=correlation_id) from exc
+    except httpx.RequestError as exc:
+        raise DownstreamServiceUnavailableError(correlation_id=correlation_id) from exc
+
+    if 200 <= response.status_code < 300:
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise DownstreamBadResponseError(correlation_id=correlation_id) from exc
+        if not isinstance(data, dict):
+            raise DownstreamBadResponseError(correlation_id=correlation_id)
+        return data
+
+    code, detail = _extract_problem_fields(response)
+    status_code = response.status_code
+
+    if status_code >= 500:
+        raise DownstreamServiceUnavailableError(correlation_id=correlation_id)
+    if status_code == 401:
+        raise PayLiteClientError(
+            detail or "Downstream authentication failed.",
+            code=code or "INVALID_TOKEN",
+            status_code=401,
+            title="Unauthorized",
+            correlation_id=correlation_id,
+        )
+    if status_code == 403:
+        raise MerchantAccessDeniedError(
+            detail or "Access denied by downstream PayLite service.",
+            correlation_id=correlation_id,
+        )
+    if status_code == 404:
+        if not_found_error_factory is not None:
+            raise not_found_error_factory(detail, correlation_id)
+        raise PayLiteClientError(
+            detail or "Requested resource was not found.",
+            code=code or "NOT_FOUND",
+            status_code=404,
+            title="Not Found",
+            correlation_id=correlation_id,
+        )
+    if status_code == 409:
+        upper_code = code.upper()
+        if "IDEMPOTENCY" in upper_code:
+            raise IdempotencyConflictError(
+                detail or "Idempotency key conflict.",
+                correlation_id=correlation_id,
+            )
+        if "INSUFFICIENT" in upper_code or "REFUND_LIMIT" in upper_code or "AMOUNT" in upper_code:
+            raise InsufficientRefundableAmountError(
+                detail or "Requested refund exceeds remaining refundable amount.",
+                correlation_id=correlation_id,
+            )
+        raise InvalidPaymentStateError(
+            detail or "Operation conflicts with current resource state.",
+            correlation_id=correlation_id,
+        )
+    if status_code == 422:
+        if "INSUFFICIENT" in code.upper() or "BALANCE" in code.upper():
+            raise InsufficientRefundableAmountError(
+                detail or "Unprocessable monetary operation.",
+                correlation_id=correlation_id,
+            )
+        raise InvalidClientRequestError(
+            detail or "Unprocessable downstream request.",
+            correlation_id=correlation_id,
+        )
+    if status_code == 400:
+        raise InvalidClientRequestError(
+            detail or "Invalid downstream request parameters.",
+            correlation_id=correlation_id,
+        )
+    raise DownstreamBadResponseError(correlation_id=correlation_id)
 
 
 def resolve_uuid(value: UUID | str, field_name: str, correlation_id: str | None = None) -> UUID:
@@ -76,8 +281,8 @@ def resolve_merchant_id(
     """Extract and validate a merchant UUID from a raw ID or `MerchantContext`."""
     if isinstance(merchant, MerchantContext):
         if merchant.merchant_id is None:
-            raise InvalidClientRequestError(
-                "Authenticated context does not contain a merchantId claim.",
+            raise MerchantAccessDeniedError(
+                "Authenticated context does not have an authorized merchant scope.",
                 correlation_id=correlation_id,
             )
         return merchant.merchant_id

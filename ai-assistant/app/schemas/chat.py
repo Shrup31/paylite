@@ -75,6 +75,6 @@ class ChatHistoryResponse(BaseModel):
 
     success: bool = True
     conversation_id: UUID
-    merchant_id: UUID
+    merchant_id: UUID | None = None
     messages: list[ChatHistoryMessage] = Field(default_factory=list)
     has_pending_refund: bool = False

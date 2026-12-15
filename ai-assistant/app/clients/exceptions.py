@@ -169,3 +169,57 @@ class BackendNotImplementedError(PayLiteClientError):
             title="Backend Not Implemented",
             correlation_id=correlation_id,
         )
+
+
+class DownstreamServiceUnavailableError(PayLiteClientError):
+    """Raised when a downstream PayLite service is unreachable or returns 5xx."""
+
+    def __init__(
+        self,
+        detail: str = "Downstream PayLite service is currently unavailable.",
+        *,
+        correlation_id: str | None = None,
+    ) -> None:
+        super().__init__(
+            detail,
+            code="DOWNSTREAM_UNAVAILABLE",
+            status_code=503,
+            title="Service Unavailable",
+            correlation_id=correlation_id,
+        )
+
+
+class DownstreamTimeoutError(PayLiteClientError):
+    """Raised when a downstream PayLite service request times out."""
+
+    def __init__(
+        self,
+        detail: str = "Downstream PayLite service request timed out.",
+        *,
+        correlation_id: str | None = None,
+    ) -> None:
+        super().__init__(
+            detail,
+            code="DOWNSTREAM_TIMEOUT",
+            status_code=504,
+            title="Gateway Timeout",
+            correlation_id=correlation_id,
+        )
+
+
+class DownstreamBadResponseError(PayLiteClientError):
+    """Raised when a downstream PayLite service returns an unexpected or malformed payload."""
+
+    def __init__(
+        self,
+        detail: str = "Downstream PayLite service returned an invalid response.",
+        *,
+        correlation_id: str | None = None,
+    ) -> None:
+        super().__init__(
+            detail,
+            code="DOWNSTREAM_INVALID_RESPONSE",
+            status_code=502,
+            title="Bad Gateway",
+            correlation_id=correlation_id,
+        )

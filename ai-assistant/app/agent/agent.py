@@ -20,6 +20,8 @@ from app.agent.conversation_manager import (
 from app.agent.prompt_templates import build_agent_messages
 from app.agent.tool_selector import AgentDecision, ToolSelector, ToolValidationError
 from app.auth.auth_context import AuthContext
+from app.auth.authorization import authorize_tool_execution
+from app.clients.exceptions import PayLiteClientError
 from app.llm.llm_client import OllamaClient
 from app.mcp.client import (
     DiscoveredTool,
@@ -30,6 +32,18 @@ from app.schemas.chat import ChatCitation, PendingRefundSummary, ToolCallSummary
 from app.schemas.payment import quantize_money
 
 logger = logging.getLogger(__name__)
+
+_TERMINAL_FAILURE_CODES = frozenset(
+    {
+        "AUTHENTICATION_REQUIRED",
+        "PERMISSION_DENIED",
+        "MERCHANT_SCOPE_REQUIRED",
+        "MERCHANT_ACCESS_DENIED",
+        "DOWNSTREAM_TIMEOUT",
+        "DOWNSTREAM_UNAVAILABLE",
+        "DOWNSTREAM_INVALID_RESPONSE",
+    }
+)
 
 _CONFIRM_RE = re.compile(
     r"\b(yes|confirm|confirmed|proceed|approve|approved|go ahead|execute)\b",
@@ -241,13 +255,34 @@ class PayLiteAgent:
                 and tool_result.success
                 and tool_result.data.get("status") == "CONFIRMATION_REQUIRED"
             ):
-                pending = self._build_pending_refund(tool_result.data, auth.merchant_id)
+                pending = self._build_pending_refund(
+                    tool_result.data,
+                    auth.require_merchant_id(),
+                )
                 self.conversation_manager.set_pending_refund(
                     conversation.conversation_id,
                     auth,
                     pending,
                 )
                 active_pending_summary = self._to_pending_summary(pending)
+
+            if not tool_result.success and tool_result.error_code in _TERMINAL_FAILURE_CODES:
+                denied_msg = tool_result.message or "Operation could not be completed."
+                self._record_turn(
+                    conversation.conversation_id,
+                    auth,
+                    user_message,
+                    denied_msg,
+                    tool_calls_summary,
+                )
+                return AgentResult(
+                    success=False,
+                    message=denied_msg,
+                    tool_calls=tool_calls_summary,
+                    citations=collected_citations,
+                    pending_refund=active_pending_summary,
+                    error_code=tool_result.error_code,
+                )
 
             if not tool_result.success:
                 # Stop tool loop on failure rather than continuing with fabricated assumptions.
@@ -298,6 +333,17 @@ class PayLiteAgent:
         discovered_map: dict[str, DiscoveredTool],
     ) -> AgentResult:
         """Execute a confirmed refund using ONLY the trusted server-side pending state."""
+        try:
+            authorize_tool_execution(auth, "create_refund")
+        except PayLiteClientError as exc:
+            self._record_turn(conversation.conversation_id, auth, user_message, exc.detail, [])
+            return AgentResult(
+                success=False,
+                message=exc.detail,
+                error_code=exc.code,
+                pending_refund=self._to_pending_summary(pending),
+            )
+
         if "create_refund" not in discovered_map:
             err_msg = "Refund tool is currently unavailable on the MCP server."
             self._record_turn(conversation.conversation_id, auth, user_message, err_msg, [])

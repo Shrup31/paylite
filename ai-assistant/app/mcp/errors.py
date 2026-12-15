@@ -55,7 +55,13 @@ class InvalidToolInputError(MCPToolError):
 
 
 def sanitize_client_error(exc: PayLiteClientError) -> tuple[str, str]:
-    """Extract safe `(error_code, message)` from a `PayLiteClientError` without leaking paths."""
+    """Extract safe `(error_code, message)` from a `PayLiteClientError` without leaking paths or URLs."""
     if exc.code == "MOCK_DATA_ERROR":
         return exc.code, "Backend data service is temporarily unavailable."
+    if exc.code == "DOWNSTREAM_UNAVAILABLE":
+        return exc.code, "Downstream PayLite service is temporarily unavailable."
+    if exc.code == "DOWNSTREAM_TIMEOUT":
+        return exc.code, "Downstream PayLite service request timed out. Please try again."
+    if exc.code == "DOWNSTREAM_INVALID_RESPONSE":
+        return exc.code, "Downstream PayLite service returned an unexpected response."
     return exc.code, exc.detail

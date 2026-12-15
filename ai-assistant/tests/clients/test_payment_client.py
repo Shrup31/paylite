@@ -7,11 +7,14 @@ from pathlib import Path
 import shutil
 from uuid import UUID
 
+import httpx
 import pytest
 
 from app.clients.base import MerchantContext
 from app.clients.exceptions import (
-    BackendNotImplementedError,
+    DownstreamBadResponseError,
+    DownstreamServiceUnavailableError,
+    DownstreamTimeoutError,
     IdempotencyConflictError,
     InsufficientRefundableAmountError,
     InvalidPaymentStateError,
@@ -233,8 +236,135 @@ def test_get_remaining_refundable_amount_and_rest_placeholder(payment_client: Mo
     with pytest.raises(InvalidPaymentStateError):
         payment_client.get_remaining_refundable_amount(P1_FAILED_INR, MERCHANT_1)
 
-    rest = RestPaymentClient("http://localhost:8082")
-    with pytest.raises(BackendNotImplementedError):
-        rest.get_payment_status(P1_CAPTURED_INR, MERCHANT_1)
-    with pytest.raises(BackendNotImplementedError):
-        rest.get_remaining_refundable_amount(P1_CAPTURED_INR, MERCHANT_1)
+
+def test_rest_payment_client_module2_endpoints_headers_and_errors() -> None:
+    seen: list[tuple[str, str, dict[str, str], str]] = []
+    ctx = MerchantContext(
+        userId=UUID("99999999-9999-4999-8999-999999999901"),
+        merchantId=MERCHANT_1,
+        role="MERCHANT_ADMIN",
+        permissions=["PAYMENT_READ", "REFUND_CREATE"],
+        access_token="jwt-token-m2",
+    )
+    refund_id = "e1000000-0000-4000-8000-000000000099"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, str(request.url), dict(request.headers), request.content.decode("utf-8")))
+        if request.url.path == f"/api/payments/{P1_CAPTURED_INR}":
+            return httpx.Response(
+                200,
+                json={
+                    "paymentId": str(P1_CAPTURED_INR),
+                    "merchantReference": "ORD-1001",
+                    "amount": 1500.00,
+                    "currency": "INR",
+                    "method": "CARD",
+                    "status": "CAPTURED",
+                    "fee": 22.50,
+                    "createdAt": "2026-12-09T09:00:00Z",
+                    "merchantId": str(MERCHANT_1),
+                    "failureReason": None,
+                    "cardLastFour": "4242",
+                    "updatedAt": "2026-12-09T09:01:15Z",
+                },
+            )
+        if request.url.path == "/api/payments":
+            return httpx.Response(
+                200,
+                json={
+                    "content": [
+                        {
+                            "paymentId": str(P1_CAPTURED_INR),
+                            "merchantReference": "ORD-1001",
+                            "amount": 1500.00,
+                            "currency": "INR",
+                            "method": "CARD",
+                            "status": "CAPTURED",
+                            "fee": 22.50,
+                            "createdAt": "2026-12-09T09:00:00Z",
+                            "merchantId": str(MERCHANT_1),
+                            "failureReason": None,
+                            "cardLastFour": "4242",
+                            "updatedAt": "2026-12-09T09:01:15Z",
+                        }
+                    ],
+                    "page": 0,
+                    "size": 5,
+                    "totalElements": 1,
+                    "totalPages": 1,
+                    "first": True,
+                    "last": True,
+                },
+            )
+        if request.url.path == f"/api/payments/{P1_CAPTURED_INR}/refund":
+            if request.headers.get("idempotency-key") == "conflict-key":
+                return httpx.Response(
+                    409,
+                    json={"code": "IDEMPOTENCY_CONFLICT", "detail": "Idempotency key reused"},
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "refundId": refund_id,
+                    "paymentId": str(P1_CAPTURED_INR),
+                    "amount": 400.00,
+                    "currency": "INR",
+                    "fee": 0.00,
+                    "netAmount": 400.00,
+                    "totalRefundedAmount": 400.00,
+                    "remainingRefundableAmount": 1100.00,
+                    "paymentStatus": "PARTIALLY_REFUNDED",
+                    "createdAt": "2026-12-15T09:00:00Z",
+                },
+            )
+        return httpx.Response(404, json={"code": "PAYMENT_NOT_FOUND", "detail": "Payment not found."})
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as mock_http:
+        rest = RestPaymentClient("http://localhost:8082", timeout=5.0, http_client=mock_http)
+
+        pay = rest.get_payment_status(P1_CAPTURED_INR, ctx, correlation_id="corr-p-1")
+        assert pay.payment_id == P1_CAPTURED_INR
+        assert pay.payment_method == "CARD"
+        assert pay.platform_fee == Decimal("22.50")
+
+        page = rest.list_recent_payments(ctx, limit=5, page=1, status="CAPTURED", correlation_id="corr-p-2")
+        assert page.page == 1
+        assert page.total_items == 1
+        assert "page=0" in seen[1][1]
+        assert "size=5" in seen[1][1]
+        assert "status=CAPTURED" in seen[1][1]
+
+        assert rest.get_remaining_refundable_amount(P1_CAPTURED_INR, ctx, correlation_id="corr-p-3") == Decimal("1500.00")
+
+        ref = rest.create_refund(P1_CAPTURED_INR, ctx, Decimal("400.00"), "idem-rest-1", correlation_id="corr-p-4")
+        assert str(ref.refund_id) == refund_id
+        assert ref.amount == Decimal("400.00")
+        assert seen[3][2]["authorization"] == "Bearer jwt-token-m2"
+        assert seen[3][2]["x-correlation-id"] == "corr-p-4"
+        assert seen[3][2]["idempotency-key"] == "idem-rest-1"
+        assert json.loads(seen[3][3]) == {"amount": 400.0}
+
+        with pytest.raises(IdempotencyConflictError):
+            rest.create_refund(P1_CAPTURED_INR, ctx, Decimal("400.00"), "conflict-key", correlation_id="corr-p-5")
+
+    # Timeout, 503, and invalid JSON handling
+    def timeout_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("slow", request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(timeout_handler)) as t_http:
+        with pytest.raises(DownstreamTimeoutError):
+            RestPaymentClient("http://localhost:8082", http_client=t_http).get_payment_status(P1_CAPTURED_INR, ctx)
+
+    def bad_json_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"not-json")
+
+    with httpx.Client(transport=httpx.MockTransport(bad_json_handler)) as b_http:
+        with pytest.raises(DownstreamBadResponseError):
+            RestPaymentClient("http://localhost:8082", http_client=b_http).get_payment_status(P1_CAPTURED_INR, ctx)
+
+    def down_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(503, json={"detail": "down"})
+
+    with httpx.Client(transport=httpx.MockTransport(down_handler)) as d_http:
+        with pytest.raises(DownstreamServiceUnavailableError):
+            RestPaymentClient("http://localhost:8082", http_client=d_http).get_payment_status(P1_CAPTURED_INR, ctx)

@@ -69,6 +69,12 @@ class Settings(BaseSettings):
     chat_history_limit: int = Field(default=20, ge=1)
     agent_max_tool_calls: int = Field(default=5, ge=1)
 
+    # JWT Authentication (Module 1 Merchant Access integration)
+    jwt_public_key_path: Path | None = Field(default=None)
+    jwt_algorithm: Literal["RS256"] = Field(default="RS256")
+    jwt_issuer: str = Field(default="paylite-merchant-access")
+    jwt_audience: str = Field(default="paylite-api")
+
     # Backend client selection & module URLs
     payment_backend: Literal["mock", "rest"] = Field(default="mock")
     ledger_backend: Literal["mock", "rest"] = Field(default="mock")
@@ -79,11 +85,13 @@ class Settings(BaseSettings):
     payments_api_url: str = Field(default="http://localhost:8082")
     ledger_api_url: str = Field(default="http://localhost:8083")
     invoices_api_url: str = Field(default="http://localhost:8084")
+    backend_api_timeout: float = Field(default=10.0, gt=0.0)
 
     @field_validator(
         "min_similarity_score",
         "min_rerank_score",
         "max_context_characters",
+        "jwt_public_key_path",
         mode="before",
     )
     @classmethod
@@ -92,6 +100,14 @@ class Settings(BaseSettings):
         if isinstance(value, str) and value.strip() == "":
             return None
         return value
+
+    @field_validator("jwt_issuer", "jwt_audience", mode="before")
+    @classmethod
+    def _validate_non_blank_jwt_setting(cls, value: Any) -> Any:
+        """Ensure JWT issuer and audience settings are non-empty strings."""
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError("JWT issuer and audience must be non-empty strings.")
+        return value.strip()
 
     @model_validator(mode="after")
     def validate_bounds(self) -> "Settings":
@@ -130,6 +146,13 @@ class Settings(BaseSettings):
         """Absolute path to root mock JSON data directory."""
         configured = self.mock_data_dir or self.mock_backend_path
         return self.resolve_path(configured)
+
+    @property
+    def resolved_jwt_public_key_path(self) -> Path | None:
+        """Absolute path to Module 1's SPKI RSA public PEM file, if configured."""
+        if self.jwt_public_key_path is None:
+            return None
+        return self.resolve_path(self.jwt_public_key_path)
 
 
 @lru_cache(maxsize=1)
