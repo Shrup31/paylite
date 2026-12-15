@@ -181,6 +181,23 @@ Start a development-only instance with the matching local public key:
 Use development JWTs only for the JWT routes. Never use development keys for
 integration with real Module 1 or production.
 
+### Optional compatibility with the existing Payments client (local integration)
+
+Default posting authentication stays X-Internal-Token. If Module 2 cannot change
+its current Bearer header, set PAYLITE_LEDGER_LEGACY_BEARER_ENABLED=true in Ledger
+and PAYLITE_LEDGER_SERVICE_TOKEN to the **same dedicated opaque random secret**
+that Ledger receives in PAYLITE_LEDGER_INTERNAL_TOKEN. Generate a secret with
+openssl rand -hex 32; never use a merchant/admin JWT. Payments source is unchanged.
+
+In this opt-in mode, capture/refund accept exactly one of X-Internal-Token or
+Authorization: Bearer <dedicated secret>, never both; other routes still use
+RS256 user JWTs. Wrong tokens, duplicate headers, and signed user JWTs cannot post.
+This is a backwards-compatible local transport adapter, not a new posting role.
+The canonical OpenAPI contract still advertises X-Internal-Token; team approval
+is required before making the alias part of the permanent cross-module contract.
+The refund contract and persisted 422 rejection are unchanged: Payments must
+separately handle terminal rejection correctly. Never return false success.
+
 ## 6. API endpoints and security
 
 | Method | Path | Required authority |

@@ -9,13 +9,6 @@
     <groupId>com.paylite</groupId>
     <artifactId>paylite</artifactId>
     <version>0.0.1-SNAPSHOT</version>
-    <dependencies>
-        <dependency>
-            <groupId>org.postgresql</groupId>
-            <artifactId>postgresql</artifactId>
-            <scope>runtime</scope>
-        </dependency>
-    </dependencies>
     <!-- Aggregate independent Maven modules without creating an executable application. -->
     <packaging>pom</packaging>
 
