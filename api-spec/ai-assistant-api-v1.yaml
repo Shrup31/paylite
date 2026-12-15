@@ -1,8 +1,9 @@
+
 openapi: 3.0.3
 
 info:
   title: PayLite AI Assistant API
-  version: 1.1.0
+  version: 1.2.0
   description: |
     Module 5 (AI Assistant) REST API for PayLite.
 
@@ -12,7 +13,7 @@ info:
 
       - Module 1: Merchant Access
       - Module 2: Payments
-      - Module 3: Ledger
+      - Module 3: Wallet and Ledger
 
     Authentication uses Module 1 RS256 access JWTs verified locally
     against Module 1's configured SPKI RSA public key.
@@ -24,20 +25,77 @@ info:
     Module 5 does not expose login, refresh, logout, or invoice endpoints.
 
     ERROR HANDLING:
-      All errors follow RFC 7807 Problem Details.
-      Error responses use application/problem+json.
+      All errors use RFC 7807 Problem Details.
+      Content type: application/problem+json.
 
       Request validation failures return HTTP 400.
-      Domain-level failures return HTTP 422 where applicable.
+      Domain-level errors return HTTP 422 where applicable.
+      Refund conflicts return HTTP 409.
+      Unexpected internal errors return HTTP 500.
 
     CORRELATION:
       X-Correlation-Id is propagated to downstream services.
-      A UUID4 is generated if the supplied identifier is missing or invalid.
+      A UUID4 is generated if the incoming identifier is missing or invalid.
+      Correlation identifiers are opaque strings and are not required
+      to be UUIDs.
 
     REFUND SAFETY:
       Refund execution requires explicit two-step merchant confirmation.
-      Refund retries must preserve the original idempotency key and
-      original request payload when downstream execution is uncertain.
+
+      Definitive rejection and uncertain execution must be distinguished.
+
+      A definitive HTTP 422 INSUFFICIENT_BALANCE means the refund was
+      not executed. A subsequent attempt requires fresh merchant
+      confirmation and a new idempotency key.
+
+      An uncertain downstream outcome requires preservation of the
+      original idempotency key and exact original request payload.
+      The same key and payload must be used for retry or reconciliation.
+
+    MONEY:
+      Monetary values are represented as JSON numbers.
+      Monetary values must have at most two decimal places.
+      Python implementations must use Decimal, never float,
+      for monetary calculations.
+
+    DOWNSTREAM INTEGRATION:
+      Module 2 and Module 3 integrations must follow their approved
+      OpenAPI contracts. Module 5 must not invent or bypass downstream
+      authorization, merchant isolation, pagination, or sorting rules.
+
+  x-integration-test-scenarios:
+    correlation:
+      - missing correlation ID generates a UUID4
+      - malformed correlation ID generates a UUID4
+      - valid non-UUID correlation ID is accepted and propagated
+      - generated correlation ID is returned in response headers
+
+    refunds:
+      - refund requires explicit merchant confirmation
+      - insufficient balance returns 422 INSUFFICIENT_BALANCE
+      - definitive insufficient-balance rejection requires fresh confirmation
+      - a subsequent attempt after definitive rejection uses a new idempotency key
+      - uncertain timeout preserves the original idempotency key
+      - uncertain timeout preserves the exact original request payload
+      - retry with the same key and payload does not duplicate a refund
+      - same idempotency key with a different payload returns 409
+      - REFUND_AMOUNT_EXCEEDED returns 409
+      - successful refund cannot be executed twice
+
+    money:
+      - JSON monetary values are numeric
+      - monetary values with more than two decimal places are rejected
+      - monetary calculations use Decimal
+
+    downstream:
+      - original Bearer JWT is forwarded
+      - X-Correlation-Id is forwarded
+      - merchant isolation is preserved
+      - downstream permission failures are propagated
+      - Module 2 canonical sorting and pagination are respected
+      - Module 3 account discovery precedes balance lookup
+      - Module 3 page, size and sort parameters are respected
+      - downstream error responses are mapped to ProblemDetails
 
 servers:
   - url: http://127.0.0.1:8000
@@ -82,6 +140,10 @@ paths:
                 status: ok
                 service: PayLite AI Assistant
 
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+
   /api/v1/rag/query:
     post:
       tags:
@@ -99,18 +161,17 @@ paths:
           5. Ollama grounded answer generation.
           6. Citation validation.
 
-        This endpoint is public and does not require merchant authentication.
+        This endpoint does not require merchant authentication.
 
-        The knowledge base must contain the following authoritative
-        PayLite fee policy:
+        AUTHORITATIVE PAYLITE FEE POLICY:
 
-          - CARD transaction processing fee: 2%.
-          - UPI transaction processing fee: 0.5%.
-          - Refund processing fee: 0%.
-          - Original transaction processing fees are non-refundable.
+          CARD transaction processing fee: 2%.
+          UPI transaction processing fee: 0.5%.
+          Refund processing fee: 0%.
+          Original transaction processing fees are non-refundable.
 
         Generated answers must be grounded in the indexed policy documents.
-        The example below must be supported by the actual indexed knowledge base.
+        The knowledge base must be verified to contain these exact rules.
 
       security: []
 
@@ -167,6 +228,9 @@ paths:
         '504':
           $ref: '#/components/responses/GatewayTimeoutError'
 
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
 
   /api/v1/chat:
     post:
@@ -187,17 +251,46 @@ paths:
           - get_balance
           - create_refund
 
-        DOWNSTREAM INTEGRATION:
+        DOWNSTREAM AUTHENTICATION:
 
-        Module 5 forwards the authenticated caller's original Bearer JWT
-        and the accepted/generated X-Correlation-Id to downstream PayLite
-        services when REST backends are enabled.
+        The original caller Bearer JWT must be forwarded to downstream
+        PayLite REST services.
 
-        Downstream mappings must follow the agreed Module 2 Payments
-        and Module 3 Ledger API contracts.
+        X-Correlation-Id must also be forwarded.
 
-        Module 5 must not bypass downstream authorization or merchant
-        ownership checks.
+        Module 5 must not create a new downstream identity or replace
+        the caller's merchant identity with an arbitrary user-supplied ID.
+
+        MODULE 2 - PAYMENTS:
+
+        Payment lookup, payment history and refund execution must use
+        the actual approved Module 2 Payments API contract.
+
+        Preserve the downstream endpoint mappings, authorization
+        permissions, canonical sorting, pagination, and error codes.
+
+        The Module 2 API contract is authoritative for its endpoint paths.
+
+        MODULE 3 - LEDGER:
+
+        Merchant account discovery must occur before balance lookup.
+
+        Account discovery:
+          GET /api/v1/ledger/accounts
+
+        Account balance:
+          GET /api/v1/ledger/accounts/{id}/balance
+
+        Account discovery must respect the downstream page, size and
+        sort parameters.
+
+        Ordinary authenticated users must only access accounts belonging
+        to their authenticated merchant.
+
+        Balance lookup must use the account-owner authorization rules
+        defined by Module 3.
+
+        Module 5 must never calculate merchant balances using payment data.
 
         REFUND CONFIRMATION:
 
@@ -210,32 +303,53 @@ paths:
              appropriate downstream service.
 
         Confirmation must remain bound to the authenticated merchant
-        and the original refund details.
+        and original refund details.
+
+        Definitive rejection:
+
+        A downstream HTTP 422 INSUFFICIENT_BALANCE indicates that
+        the refund was definitively rejected and was not executed.
+
+        The pending attempt must be marked as rejected.
+
+        A subsequent attempt requires:
+          - Fresh merchant confirmation.
+          - A new idempotency key.
+          - A new refund execution attempt.
+
+        Uncertain execution:
+
+        A timeout, connection interruption, or other uncertain
+        downstream outcome must not be treated as a definitive rejection.
+
+        Module 5 must preserve:
+          - Original idempotency key.
+          - Exact original request payload.
+          - Original merchant identity.
+          - Original refund execution context.
+
+        Retry or reconciliation must use the same original key and
+        identical payload.
+
+        Module 5 must never issue a new key simply because a downstream
+        response was not received.
+
+        IDEMPOTENCY:
+
+        Reusing an idempotency key with a different payload returns
+        HTTP 409 IDEMPOTENCY_CONFLICT.
+
+        A completed refund must not be executed again.
 
         PLATFORM ADMIN:
 
         PLATFORM_ADMIN tokens with null merchantId cannot execute
         merchant-scoped operations. Such requests return HTTP 403.
 
-        IDEMPOTENCY:
+        MONEY:
 
-        Refund execution must use an idempotency key.
-
-        The same key and identical original request payload must be
-        reused for retries after uncertain downstream failures.
-
-        Module 5 must not generate a new idempotency key or modify
-        the original payload when retrying an uncertain refund.
-
-        A completed refund must not be executed again.
-
-        If the downstream result is uncertain, preserve the original
-        refund state and reconcile using the same idempotency key.
-
-        MONEY REPRESENTATION:
-
-        Monetary fields in JSON responses use numeric JSON values,
-        not decimal strings.
+        Monetary response values are numeric JSON values.
+        Python Decimal must be used for money calculations.
 
       security:
         - bearerAuth: []
@@ -327,10 +441,9 @@ paths:
           $ref: '#/components/responses/NotFoundError'
 
         '409':
-          $ref: '#/components/responses/ConflictError'
-
-        '422':
-          description: Domain-level operation failure.
+          description: |
+            Refund conflict, including REFUND_AMOUNT_EXCEEDED,
+            idempotency conflict, or an incompatible existing operation.
           headers:
             X-Correlation-Id:
               $ref: '#/components/headers/CorrelationId'
@@ -340,25 +453,42 @@ paths:
                 $ref: '#/components/schemas/ProblemDetails'
               examples:
 
-                insufficientBalance:
-                  summary: Insufficient merchant balance during refund
+                refundAmountExceeded:
+                  summary: Requested refund exceeds refundable amount
                   value:
-                    type: https://paylite.dev/problems/insufficient-balance
-                    title: Insufficient Balance
-                    status: 422
-                    detail: Merchant does not have sufficient available balance to process this refund.
-                    code: INSUFFICIENT_BALANCE
-                    correlationId: 6f1f8d62-3e7b-4f24-b7d2-6f5b8c2e7d91
-
-                domainValidation:
-                  summary: Domain-level refund validation failure
-                  value:
-                    type: https://paylite.dev/problems/domain-validation
-                    title: Domain Validation Failed
-                    status: 422
-                    detail: Refund amount exceeds the refundable payment amount.
+                    type: https://paylite.dev/problems/refund-amount-exceeded
+                    title: Refund Amount Exceeded
+                    status: 409
+                    detail: Requested refund exceeds the remaining refundable amount for this payment.
                     code: REFUND_AMOUNT_EXCEEDED
                     correlationId: 6f1f8d62-3e7b-4f24-b7d2-6f5b8c2e7d91
+
+                idempotencyConflict:
+                  summary: Idempotency key reused with different payload
+                  value:
+                    type: https://paylite.dev/problems/idempotency-conflict
+                    title: Idempotency Conflict
+                    status: 409
+                    detail: The idempotency key was previously used with a different request payload.
+                    code: IDEMPOTENCY_CONFLICT
+                    correlationId: 6f1f8d62-3e7b-4f24-b7d2-6f5b8c2e7d91
+
+        '422':
+          description: Definitive domain-level rejection.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://paylite.dev/problems/insufficient-balance
+                title: Insufficient Balance
+                status: 422
+                detail: Merchant does not have sufficient available balance to process this refund.
+                code: INSUFFICIENT_BALANCE
+                correlationId: 6f1f8d62-3e7b-4f24-b7d2-6f5b8c2e7d91
 
         '502':
           $ref: '#/components/responses/BadGatewayError'
@@ -368,6 +498,9 @@ paths:
 
         '504':
           $ref: '#/components/responses/GatewayTimeoutError'
+
+        '500':
+          $ref: '#/components/responses/InternalServerError'
 
 
   /api/v1/chat/history/{conversation_id}:
@@ -451,6 +584,9 @@ paths:
         '503':
           $ref: '#/components/responses/ServiceUnavailableError'
 
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
 
 components:
 
@@ -486,22 +622,23 @@ components:
       description: |
         Optional caller-provided correlation identifier.
 
-        A valid identifier is accepted and propagated to downstream
-        services.
+        The identifier is treated as an opaque string.
 
-        If the header is absent, empty, malformed, or does not match
-        the accepted identifier format, the service generates a UUID4.
+        Missing, empty, malformed, or invalid values must not cause
+        automatic request validation failure.
 
-        An invalid correlation ID must never cause request validation
-        failure.
+        If the identifier is missing or invalid, the service generates
+        a UUID4.
+
+        A valid supplied identifier is preserved and propagated to
+        downstream services.
 
         The accepted or generated identifier is returned in the
         X-Correlation-Id response header.
 
       schema:
         type: string
-        maxLength: 64
-        example: 6f1f8d62-3e7b-4f24-b7d2-6f5b8c2e7d91
+        example: merchant-request-2026-001
 
 
     IdempotencyKey:
@@ -509,22 +646,21 @@ components:
       in: header
       required: false
       description: |
-        Unique identifier for a refund execution attempt.
+        Idempotency identifier for refund execution.
 
         Required by the refund execution implementation when a refund
         is confirmed.
 
-        The same key must be reused with the exact original request
-        payload for retries.
+        For an uncertain execution outcome, the same key and exact
+        original payload must be reused.
 
-        Reusing the same key with a different payload must be rejected.
+        For a definitive HTTP 422 INSUFFICIENT_BALANCE rejection,
+        a subsequent attempt requires fresh merchant confirmation
+        and a new idempotency key.
 
-        A completed operation must return its original result rather
-        than execute another refund.
+        Reusing a key with a different payload must return HTTP 409.
 
-        If a downstream timeout or connection failure leaves the
-        execution outcome uncertain, the original key and payload
-        must be preserved for safe retry or reconciliation.
+        A completed refund must not be executed again.
 
       schema:
         type: string
@@ -535,10 +671,10 @@ components:
   headers:
 
     CorrelationId:
-      description: Accepted or generated request correlation identifier.
+      description: Accepted or generated correlation identifier.
       schema:
         type: string
-        example: 6f1f8d62-3e7b-4f24-b7d2-6f5b8c2e7d91
+        example: merchant-request-2026-001
 
 
   responses:
@@ -548,7 +684,7 @@ components:
         Malformed JSON, missing required fields, invalid request
         payload, or path/query parameter validation failure.
 
-        Request validation failures always return HTTP 400.
+        Request validation failures return HTTP 400.
       headers:
         X-Correlation-Id:
           $ref: '#/components/headers/CorrelationId'
@@ -562,7 +698,7 @@ components:
             status: 400
             detail: The request payload failed validation.
             code: VALIDATION_ERROR
-            correlationId: 6f1f8d62-3e7b-4f24-b7d2-6f5b8c2e7d91
+            correlationId: merchant-request-2026-001
 
 
     UnauthorizedError:
@@ -585,7 +721,7 @@ components:
             status: 401
             detail: Invalid or expired authentication token.
             code: UNAUTHORIZED
-            correlationId: 6f1f8d62-3e7b-4f24-b7d2-6f5b8c2e7d91
+            correlationId: merchant-request-2026-001
 
 
     ForbiddenError:
@@ -605,7 +741,7 @@ components:
             status: 403
             detail: Permission REFUND_CREATE is required for this operation.
             code: FORBIDDEN
-            correlationId: 6f1f8d62-3e7b-4f24-b7d2-6f5b8c2e7d91
+            correlationId: merchant-request-2026-001
 
 
     NotFoundError:
@@ -623,36 +759,13 @@ components:
             status: 404
             detail: Requested conversation was not found.
             code: RESOURCE_NOT_FOUND
-            correlationId: 6f1f8d62-3e7b-4f24-b7d2-6f5b8c2e7d91
-
-
-    ConflictError:
-      description: |
-        Idempotency key conflict, duplicate operation conflict,
-        or refund operation already in progress.
-      headers:
-        X-Correlation-Id:
-          $ref: '#/components/headers/CorrelationId'
-      content:
-        application/problem+json:
-          schema:
-            $ref: '#/components/schemas/ProblemDetails'
-          example:
-            type: https://paylite.dev/problems/conflict
-            title: Conflict
-            status: 409
-            detail: The idempotency key was previously used with a different request payload.
-            code: IDEMPOTENCY_CONFLICT
-            correlationId: 6f1f8d62-3e7b-4f24-b7d2-6f5b8c2e7d91
+            correlationId: merchant-request-2026-001
 
 
     BadGatewayError:
       description: |
         LLM, retrieval pipeline, MCP execution, or downstream PayLite
         service returned an invalid or unexpected response.
-
-        Downstream error details must be safely mapped into the
-        standardized Problem Details response.
       headers:
         X-Correlation-Id:
           $ref: '#/components/headers/CorrelationId'
@@ -666,7 +779,7 @@ components:
             status: 502
             detail: Downstream PayLite service returned an unexpected response.
             code: DOWNSTREAM_ERROR
-            correlationId: 6f1f8d62-3e7b-4f24-b7d2-6f5b8c2e7d91
+            correlationId: merchant-request-2026-001
 
 
     ServiceUnavailableError:
@@ -686,11 +799,17 @@ components:
             status: 503
             detail: PayLite AI Assistant is temporarily unavailable.
             code: SERVICE_UNAVAILABLE
-            correlationId: 6f1f8d62-3e7b-4f24-b7d2-6f5b8c2e7d91
+            correlationId: merchant-request-2026-001
 
 
     GatewayTimeoutError:
-      description: LLM or downstream PayLite HTTP request timed out.
+      description: |
+        LLM or downstream PayLite HTTP request timed out.
+
+        For uncertain refund execution, preserve the original
+        idempotency key and exact original payload.
+
+        Do not interpret a timeout as a definitive refund rejection.
       headers:
         X-Correlation-Id:
           $ref: '#/components/headers/CorrelationId'
@@ -702,9 +821,27 @@ components:
             type: https://paylite.dev/problems/gateway-timeout
             title: Gateway Timeout
             status: 504
-            detail: Upstream service timed out. Please retry safely using the original idempotency key.
+            detail: Upstream service timed out. The refund outcome is uncertain. Retry or reconcile using the original idempotency key and payload.
             code: GATEWAY_TIMEOUT
-            correlationId: 6f1f8d62-3e7b-4f24-b7d2-6f5b8c2e7d91
+            correlationId: merchant-request-2026-001
+
+
+    InternalServerError:
+      description: Unexpected internal application error.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: https://paylite.dev/problems/internal-server-error
+            title: Internal Server Error
+            status: 500
+            detail: An unexpected internal error occurred while processing the request.
+            code: INTERNAL_SERVER_ERROR
+            correlationId: merchant-request-2026-001
 
 
   schemas:
@@ -858,20 +995,27 @@ components:
         payment_id:
           type: string
           format: uuid
+
         amount:
           type: number
-          format: double
           minimum: 0.01
-          description: Refund amount represented as a JSON number.
+          multipleOf: 0.01
+          description: |
+            Refund amount represented as a JSON number.
+
+            Implementation must use Python Decimal.
           example: 400.00
+
         currency:
           type: string
           example: INR
+
         refund_type:
           type: string
           enum:
             - FULL
             - PARTIAL
+
         expires_at:
           type: string
           format: date-time
@@ -889,19 +1033,24 @@ components:
         success:
           type: boolean
           default: true
+
         conversation_id:
           type: string
           format: uuid
+
         message:
           type: string
+
         tool_calls:
           type: array
           items:
             $ref: '#/components/schemas/ToolCallSummary'
+
         citations:
           type: array
           items:
             $ref: '#/components/schemas/ChatCitation'
+
         pending_refund:
           allOf:
             - $ref: '#/components/schemas/PendingRefundSummary'
@@ -917,14 +1066,18 @@ components:
       properties:
         role:
           type: string
+
         content:
           type: string
+
         tool_name:
           type: string
           nullable: true
+
         tool_status:
           type: string
           nullable: true
+
         timestamp:
           type: string
           format: date-time
@@ -941,17 +1094,21 @@ components:
         success:
           type: boolean
           default: true
+
         conversation_id:
           type: string
           format: uuid
+
         merchant_id:
           type: string
           format: uuid
           nullable: true
+
         messages:
           type: array
           items:
             $ref: '#/components/schemas/ChatHistoryMessage'
+
         has_pending_refund:
           type: boolean
           default: false
@@ -964,8 +1121,10 @@ components:
 
         All application errors use application/problem+json.
 
-        The code and correlationId fields are PayLite-specific
-        extensions to the RFC 7807 standard.
+        code and correlationId are PayLite-specific extensions.
+
+        correlationId is an opaque string and is not restricted
+        to UUID format.
       required:
         - type
         - title
@@ -974,6 +1133,7 @@ components:
         - code
         - correlationId
       properties:
+
         type:
           type: string
           format: uri
@@ -1002,6 +1162,5 @@ components:
 
         correlationId:
           type: string
-          format: uuid
           description: Accepted or generated request correlation identifier.
-          example: 6f1f8d62-3e7b-4f24-b7d2-6f5b8c2e7d91
+          example: merchant-request-2026-001
