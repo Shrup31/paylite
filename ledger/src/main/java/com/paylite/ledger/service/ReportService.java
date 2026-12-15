@@ -13,6 +13,7 @@ import com.paylite.ledger.security.CurrentUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -29,7 +30,7 @@ public class ReportService {
     private final AccountService accounts;
     private final JournalEntryRepository entries;
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.SERIALIZABLE)
     public DailySummaryResponse dailySummary(UUID mId, Currency c, LocalDate date, CurrentUser u) {
         if (!u.isPlatformAdmin() && !u.ownsMerchant(mId)) throw new AccessDeniedException("Not your merchant");
         Account m = accounts.merchantAccount(mId, c);
@@ -38,7 +39,7 @@ public class ReportService {
         return new DailySummaryResponse(mId, c, date, Money.of(captured), Money.of(fees), Money.of(refunds), Money.of(payouts), Money.of(net));
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.SERIALIZABLE)
     public List<TrialBalanceLine> trialBalance() {
         return Arrays.stream(Currency.values()).map(c -> {
             BigDecimal d = entries.sumAllByTypeAndCurrency(EntryType.DEBIT, c), cr = entries.sumAllByTypeAndCurrency(EntryType.CREDIT, c);

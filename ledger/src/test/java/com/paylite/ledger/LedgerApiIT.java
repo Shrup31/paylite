@@ -12,6 +12,7 @@ import com.paylite.ledger.service.BalanceService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.system.CapturedOutput;
@@ -53,6 +54,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Import(TestSecurityConfig.class)
 @ExtendWith(OutputCaptureExtension.class)
 class LedgerApiIT {
+    @Value("${paylite.ledger.internal-token}")
+    String internalToken;
+
     @Autowired
     MockMvc mvc;
     @Autowired
@@ -67,11 +71,11 @@ class LedgerApiIT {
     JdbcTemplate jdbc;
 
     private String admin() {
-        return "Bearer " + TestJwt.token("PLATFORM_ADMIN", null, List.of(), Duration.ofHours(1));
+        return "Bearer " + TestJwt.token("PLATFORM_ADMIN", null, TestJwt.ADMIN_GRANTS, Duration.ofHours(1));
     }
 
     private String merchantToken(UUID merchantId, List<String> permissions) {
-        return "Bearer " + TestJwt.token("MERCHANT", merchantId, permissions, Duration.ofHours(1));
+        return "Bearer " + TestJwt.token("MERCHANT_ADMIN", merchantId, permissions, Duration.ofHours(1));
     }
 
     @Test
@@ -83,7 +87,7 @@ class LedgerApiIT {
                 """.formatted(merchant);
 
         MvcResult created = mvc.perform(post("/api/v1/ledger/capture")
-                        .header("Authorization", admin())
+                        .header("X-Internal-Token", internalToken)
                         .header("Idempotency-Key", key)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
@@ -103,7 +107,7 @@ class LedgerApiIT {
         assertThat(UUID.fromString(txId)).isNotNull();
 
         MvcResult replayed = mvc.perform(post("/api/v1/ledger/capture")
-                        .header("Authorization", admin())
+                        .header("X-Internal-Token", internalToken)
                         .header("Idempotency-Key", key)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
@@ -120,7 +124,7 @@ class LedgerApiIT {
                 {"merchantId":"%s","currency":"INR","amount":1001.00,"fee":21.00,"net":980.00,"description":"Order 1"}
                 """.formatted(merchant);
         mvc.perform(post("/api/v1/ledger/capture")
-                        .header("Authorization", admin())
+                        .header("X-Internal-Token", internalToken)
                         .header("Idempotency-Key", key)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(modifiedBody))
@@ -134,7 +138,7 @@ class LedgerApiIT {
                 {"merchantId":"%s","currency":"INR","amount":1000.00,"fee":20.00,"net":970.00}
                 """.formatted(UUID.randomUUID());
         mvc.perform(post("/api/v1/ledger/capture")
-                        .header("Authorization", admin())
+                        .header("X-Internal-Token", internalToken)
                         .header("Idempotency-Key", "bad-" + UUID.randomUUID())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(body))
@@ -145,7 +149,6 @@ class LedgerApiIT {
     @Test
     void refund_posts_entries_updates_balances_and_replays_idempotently() throws Exception {
         UUID merchant = UUID.randomUUID();
-        String poster = merchantToken(merchant, List.of("LEDGER_POST"));
 
         Account clearing = accounts.platformAccount(AccountType.CUSTOMER_CLEARING, Currency.INR);
         Account feeIncome = accounts.platformAccount(AccountType.PLATFORM_FEE_INCOME, Currency.INR);
@@ -153,8 +156,8 @@ class LedgerApiIT {
         BigDecimal feeBefore = balances.compute(feeIncome);
 
         mvc.perform(post("/api/v1/ledger/capture")
-                        .header("Authorization", poster)
-                        .header("Idempotency-Key", "cap-ref-" + merchant)
+                        .header("X-Internal-Token", internalToken)
+                        .header("Idempotency-Key", "capture:" + UUID.randomUUID())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"merchantId":"%s","currency":"INR","amount":1000.00,"fee":20.00,"net":980.00,"description":"Cap"}
@@ -162,20 +165,20 @@ class LedgerApiIT {
                 .andExpect(status().isCreated());
 
         Account merchantAcc = accounts.merchantAccount(merchant, Currency.INR);
-        String refundKey = "refund-key-" + merchant;
+        String refundKey = "refund:" + UUID.randomUUID();
         String refundBody = """
-                {"merchantId":"%s","currency":"INR","amount":200.00,"fee":4.00,"net":196.00,"description":"Partial refund"}
+                {"merchantId":"%s","currency":"INR","amount":200.00,"fee":0.00,"net":200.00,"description":"Partial refund"}
                 """.formatted(merchant);
 
         MvcResult refundRes = mvc.perform(post("/api/v1/ledger/refund")
-                        .header("Authorization", poster)
+                        .header("X-Internal-Token", internalToken)
                         .header("Idempotency-Key", refundKey)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(refundBody))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.type").value("REFUND"))
-                .andExpect(jsonPath("$.totalDebit").value(196.0))
-                .andExpect(jsonPath("$.totalCredit").value(196.0))
+                .andExpect(jsonPath("$.totalDebit").value(200.0))
+                .andExpect(jsonPath("$.totalCredit").value(200.0))
                 .andExpect(jsonPath("$.entries.length()").value(2))
                 .andExpect(jsonPath("$.idempotentReplay").value(false))
                 .andReturn();
@@ -185,21 +188,21 @@ class LedgerApiIT {
         assertThat(refundJson.get("entries")).anySatisfy(e -> {
             assertThat(e.get("accountId").asText()).isEqualTo(merchantAcc.getId().toString());
             assertThat(e.get("entryType").asText()).isEqualTo("DEBIT");
-            assertThat(e.get("amount").decimalValue()).isEqualByComparingTo("196.00");
+            assertThat(e.get("amount").decimalValue()).isEqualByComparingTo("200.00");
         });
         assertThat(refundJson.get("entries")).anySatisfy(e -> {
             assertThat(e.get("accountId").asText()).isEqualTo(clearing.getId().toString());
             assertThat(e.get("entryType").asText()).isEqualTo("CREDIT");
-            assertThat(e.get("amount").decimalValue()).isEqualByComparingTo("196.00");
+            assertThat(e.get("amount").decimalValue()).isEqualByComparingTo("200.00");
         });
 
-        assertThat(balances.compute(merchantAcc)).isEqualByComparingTo("784.00");
+        assertThat(balances.compute(merchantAcc)).isEqualByComparingTo("780.00");
         assertThat(balances.compute(feeIncome).subtract(feeBefore)).isEqualByComparingTo("20.00");
-        assertThat(balances.compute(clearing).subtract(clearingBefore)).isEqualByComparingTo("804.00");
+        assertThat(balances.compute(clearing).subtract(clearingBefore)).isEqualByComparingTo("800.00");
 
         // Replay refund
         mvc.perform(post("/api/v1/ledger/refund")
-                        .header("Authorization", poster)
+                        .header("X-Internal-Token", internalToken)
                         .header("Idempotency-Key", refundKey)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(refundBody))
@@ -207,14 +210,14 @@ class LedgerApiIT {
                 .andExpect(jsonPath("$.transactionId").value(refundTxId))
                 .andExpect(jsonPath("$.idempotentReplay").value(true));
 
-        assertThat(balances.compute(merchantAcc)).isEqualByComparingTo("784.00");
+        assertThat(balances.compute(merchantAcc)).isEqualByComparingTo("780.00");
         assertThat(balances.compute(feeIncome).subtract(feeBefore)).isEqualByComparingTo("20.00");
-        assertThat(balances.compute(clearing).subtract(clearingBefore)).isEqualByComparingTo("804.00");
+        assertThat(balances.compute(clearing).subtract(clearingBefore)).isEqualByComparingTo("800.00");
 
         // Overdraw refund rejected
         mvc.perform(post("/api/v1/ledger/refund")
-                        .header("Authorization", poster)
-                        .header("Idempotency-Key", "overdraw-" + merchant)
+                        .header("X-Internal-Token", internalToken)
+                        .header("Idempotency-Key", "refund:" + UUID.randomUUID())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"merchantId":"%s","currency":"INR","amount":800.00,"fee":0.00,"net":800.00,"description":"Too big"}
@@ -232,7 +235,7 @@ class LedgerApiIT {
         BigDecimal sbiBefore = balances.compute(sbi);
 
         mvc.perform(post("/api/v1/ledger/capture")
-                        .header("Authorization", admin())
+                        .header("X-Internal-Token", internalToken)
                         .header("Idempotency-Key", "cap-pay-" + merchant)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -303,7 +306,7 @@ class LedgerApiIT {
     void statements_support_pagination_sorting_and_date_filtering() throws Exception {
         UUID merchant = UUID.randomUUID();
         mvc.perform(post("/api/v1/ledger/capture")
-                        .header("Authorization", admin())
+                        .header("X-Internal-Token", internalToken)
                         .header("Idempotency-Key", "stmt-1-" + merchant)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -311,7 +314,7 @@ class LedgerApiIT {
                                 """.formatted(merchant)))
                 .andExpect(status().isCreated());
         mvc.perform(post("/api/v1/ledger/capture")
-                        .header("Authorization", admin())
+                        .header("X-Internal-Token", internalToken)
                         .header("Idempotency-Key", "stmt-2-" + merchant)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -319,7 +322,7 @@ class LedgerApiIT {
                                 """.formatted(merchant)))
                 .andExpect(status().isCreated());
         MvcResult olderRes = mvc.perform(post("/api/v1/ledger/capture")
-                        .header("Authorization", admin())
+                        .header("X-Internal-Token", internalToken)
                         .header("Idempotency-Key", "stmt-3-" + merchant)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -334,9 +337,14 @@ class LedgerApiIT {
 
         Account acc = accounts.merchantAccount(merchant, Currency.INR);
         LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        mvc.perform(get("/api/v1/ledger/accounts/{id}/statement", acc.getId())
+                        .header("Authorization", admin()).param("page", "2147483647"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.content").isEmpty())
+                .andExpect(jsonPath("$.totalElements").value(3)).andExpect(jsonPath("$.totalPages").value(1))
+                .andExpect(jsonPath("$.first").value(false)).andExpect(jsonPath("$.last").value(true));
 
         mvc.perform(get("/api/v1/ledger/accounts/{id}/statement", acc.getId())
-                        .header("Authorization", merchantToken(merchant, List.of()))
+                        .header("Authorization", merchantToken(merchant, List.of("LEDGER_READ")))
                         .param("from", today.toString())
                         .param("to", today.toString())
                         .param("page", "0")
@@ -347,18 +355,20 @@ class LedgerApiIT {
                 .andExpect(jsonPath("$.size").value(1))
                 .andExpect(jsonPath("$.totalElements").value(2))
                 .andExpect(jsonPath("$.totalPages").value(2))
+                .andExpect(jsonPath("$.first").value(true))
+                .andExpect(jsonPath("$.last").value(false))
                 .andExpect(jsonPath("$.content.length()").value(1))
                 .andExpect(jsonPath("$.content[0].amount").value(100.0));
 
         mvc.perform(get("/api/v1/ledger/accounts/{id}/statement", acc.getId())
-                        .header("Authorization", merchantToken(merchant, List.of()))
+                        .header("Authorization", merchantToken(merchant, List.of("LEDGER_READ")))
                         .param("from", today.toString())
                         .param("to", today.minusDays(1).toString()))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_DATE_RANGE"));
 
         mvc.perform(get("/api/v1/ledger/accounts/{id}/statement", acc.getId())
-                        .header("Authorization", merchantToken(merchant, List.of()))
+                        .header("Authorization", merchantToken(merchant, List.of("LEDGER_READ")))
                         .param("sort", "nonExistentField,asc"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_SORT"));
@@ -370,7 +380,7 @@ class LedgerApiIT {
         UUID merchantB = UUID.randomUUID();
 
         MvcResult capB = mvc.perform(post("/api/v1/ledger/capture")
-                        .header("Authorization", admin())
+                        .header("X-Internal-Token", internalToken)
                         .header("Idempotency-Key", "auth-b-" + merchantB)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -381,7 +391,7 @@ class LedgerApiIT {
         String txB = mapper.readTree(capB.getResponse().getContentAsString()).get("transactionId").asText();
 
         mvc.perform(post("/api/v1/ledger/capture")
-                        .header("Authorization", admin())
+                        .header("X-Internal-Token", internalToken)
                         .header("Idempotency-Key", "auth-a-" + merchantA)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -391,7 +401,7 @@ class LedgerApiIT {
 
         Account accA = accounts.merchantAccount(merchantA, Currency.INR);
         Account accB = accounts.merchantAccount(merchantB, Currency.INR);
-        String tokenA = merchantToken(merchantA, List.of());
+        String tokenA = merchantToken(merchantA, List.of("LEDGER_READ"));
 
         // Missing / invalid / expired tokens -> 401
         mvc.perform(get("/api/v1/ledger/accounts/" + accA.getId() + "/balance"))
@@ -403,7 +413,7 @@ class LedgerApiIT {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
 
-        String expired = "Bearer " + TestJwt.token("MERCHANT", merchantA, List.of(), Duration.ofSeconds(-30));
+        String expired = "Bearer " + TestJwt.token("MERCHANT_ADMIN", merchantA, List.of(), Duration.ofSeconds(-30));
         mvc.perform(get("/api/v1/ledger/accounts/" + accA.getId() + "/balance")
                         .header("Authorization", expired))
                 .andExpect(status().isUnauthorized())
@@ -445,9 +455,9 @@ class LedgerApiIT {
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
 
-        // Merchant A denied payout, trial balance, reversal, and posting without LEDGER_POST -> 403
+        // Merchant A denied payout, trial balance, reversal, with 403 and direct posting with 401
         mvc.perform(post("/api/v1/ledger/payouts")
-                        .header("Authorization", merchantToken(merchantA, List.of("LEDGER_POST")))
+                        .header("Authorization", merchantToken(merchantA, List.of("LEDGER_READ")))
                         .header("Idempotency-Key", "denied-payout-" + merchantA)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -461,7 +471,7 @@ class LedgerApiIT {
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
 
         mvc.perform(post("/api/v1/ledger/transactions/{id}/reverse", txB)
-                        .header("Authorization", merchantToken(merchantB, List.of("LEDGER_POST")))
+                        .header("Authorization", merchantToken(merchantB, List.of("LEDGER_READ")))
                         .header("Idempotency-Key", "denied-rev-" + merchantB)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"reason\":\"nope\"}"))
@@ -475,14 +485,21 @@ class LedgerApiIT {
                         .content("""
                                 {"merchantId":"%s","currency":"INR","amount":10.00,"fee":0.00,"net":10.00}
                                 """.formatted(merchantA)))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+
+        // A merchant role requires a non-null canonical merchant UUID.
+        String noMerchantToken = merchantToken(null, List.of("LEDGER_READ"));
+        mvc.perform(get("/api/v1/ledger/accounts").header("Authorization", noMerchantToken))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"));
+
+        mvc.perform(get("/api/v1/ledger/accounts").header("Authorization", merchantToken(merchantA, List.of())))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("FORBIDDEN"));
 
-        // Token with no merchantId and non-admin role cannot list platform accounts
-        String noMerchantToken = merchantToken(null, List.of());
-        mvc.perform(get("/api/v1/ledger/accounts").header("Authorization", noMerchantToken))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.totalElements").value(0));
+        mvc.perform(get("/api/v1/ledger/accounts").header("Authorization", merchantToken(merchantA, List.of("LEDGER_POST"))))
+                .andExpect(status().isUnauthorized());
 
         // Platform admin succeeds across all accounts and trial balance
         mvc.perform(get("/api/v1/ledger/accounts/{id}/balance", accB.getId()).header("Authorization", admin()))
@@ -502,7 +519,7 @@ class LedgerApiIT {
     @Test
     void validation_and_missing_idempotency_key_return_problem_details() throws Exception {
         mvc.perform(post("/api/v1/ledger/capture")
-                        .header("Authorization", admin())
+                        .header("X-Internal-Token", internalToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"merchantId":"%s","currency":"INR","amount":100.00,"fee":0.00,"net":100.00}
@@ -511,7 +528,7 @@ class LedgerApiIT {
                 .andExpect(jsonPath("$.code").value("MISSING_HEADER"));
 
         mvc.perform(post("/api/v1/ledger/capture")
-                        .header("Authorization", admin())
+                        .header("X-Internal-Token", internalToken)
                         .header("Idempotency-Key", "   ")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -521,7 +538,7 @@ class LedgerApiIT {
                 .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
 
         mvc.perform(post("/api/v1/ledger/capture")
-                        .header("Authorization", admin())
+                        .header("X-Internal-Token", internalToken)
                         .header("Idempotency-Key", "neg-" + UUID.randomUUID())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
@@ -533,7 +550,7 @@ class LedgerApiIT {
 
     @Test
     void correlation_id_is_preserved_or_generated_and_logged_without_secrets(CapturedOutput output) throws Exception {
-        String token = TestJwt.token("PLATFORM_ADMIN", null, List.of(), Duration.ofHours(1));
+        String token = TestJwt.token("PLATFORM_ADMIN", null, TestJwt.ADMIN_GRANTS, Duration.ofHours(1));
         String bearer = "Bearer " + token;
 
         mvc.perform(get("/api/v1/ledger/reports/trial-balance")

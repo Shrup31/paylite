@@ -15,6 +15,9 @@
     <properties>
         <java.version>25</java.version>
         <springdoc.version>2.8.9</springdoc.version>
+
+        <boat.version>0.19.3</boat.version>
+        <lombok.version>1.18.46</lombok.version>
     </properties>
     <dependencies>
         <dependency>
@@ -72,6 +75,23 @@
         </dependency>
     </dependencies>
     <build>
+        <resources>
+
+            <resource>
+                <directory>src/main/resources</directory>
+            </resource>
+
+            <resource>
+                <directory>${project.basedir}/../api-spec</directory>
+
+                <includes>
+                    <include>ledger-api-v1.yaml</include>
+                </includes>
+
+                <targetPath>static/openapi</targetPath>
+            </resource>
+
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
@@ -124,6 +144,52 @@
                         </path>
                     </annotationProcessorPaths>
                 </configuration>
+            </plugin>
+            <plugin>
+                <groupId>com.backbase.oss</groupId>
+                <artifactId>boat-maven-plugin</artifactId>
+                <version>${boat.version}</version>
+
+                <executions>
+                    <execution>
+                        <id>generate-ledger-api</id>
+
+                        <phase>generate-sources</phase>
+
+                        <goals>
+                            <goal>generate-spring-boot-embedded</goal>
+                        </goals>
+
+                        <configuration>
+
+                            <inputSpec>
+                                ${project.basedir}/../api-spec/ledger-api-v1.yaml
+                            </inputSpec>
+
+                            <output>
+                                ${project.build.directory}/generated-sources/openapi
+                            </output>
+
+                            <apiPackage>
+                                com.paylite.ledger.generated.api
+                            </apiPackage>
+
+                            <modelPackage>
+                                com.paylite.ledger.generated.model
+                            </modelPackage>
+
+                            <configOptions>
+                                <interfaceOnly>true</interfaceOnly>
+                                <skipDefaultInterface>true</skipDefaultInterface>
+                                <useTags>true</useTags>
+                                <useSpringBoot3>true</useSpringBoot3>
+                                <useBeanValidation>true</useBeanValidation>
+                                <openApiNullable>false</openApiNullable>
+                            </configOptions>
+
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>

@@ -1,41 +1,109 @@
 package com.paylite.ledger.controller;
-import org.springframework.data.web.PageableDefault;
-import com.paylite.ledger.dto.Requests.CreateAccountRequest;
-import com.paylite.ledger.dto.Responses.AccountResponse;
-import com.paylite.ledger.dto.Responses.PageResponse;
-import com.paylite.ledger.security.CurrentUser;
+
+import com.paylite.ledger.config.PaginationAdapter;
+import com.paylite.ledger.dto.Responses;
+import com.paylite.ledger.generated.api.AccountApi;
+import com.paylite.ledger.generated.model.AccountResponse;
+import com.paylite.ledger.generated.model.AccountPageResponse;
+import com.paylite.ledger.generated.model.CreateAccountRequest;
+import com.paylite.ledger.mapper.LedgerApiMapper;
+import com.paylite.ledger.security.LedgerAuthorization;
+import com.paylite.ledger.security.CurrentUserProvider;
 import com.paylite.ledger.service.AccountService;
-import jakarta.validation.Valid;
+
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
 import java.util.UUID;
 
 @RestController
-@RequestMapping("/api/v1/ledger/accounts")
 @RequiredArgsConstructor
-public class AccountController {
+@Validated
+public class AccountController implements AccountApi {
+
     private final AccountService accounts;
 
-    @PostMapping
-    @org.springframework.security.access.prepost.PreAuthorize("hasAnyAuthority('ROLE_PLATFORM_ADMIN','LEDGER_POST')")
-    public ResponseEntity<AccountResponse> create(@Valid @RequestBody CreateAccountRequest r) {
-        return ResponseEntity.status(HttpStatus.CREATED).body(AccountResponse.from(accounts.createMerchantAccount(r.merchantId(), r.currency())));
+    private final LedgerApiMapper mapper;
+
+    private final CurrentUserProvider currentUserProvider;
+
+    private final PaginationAdapter paginationAdapter;
+
+    // 1. CREATE MERCHANT ACCOUNT
+
+    @Override
+    @PreAuthorize(LedgerAuthorization.POST)
+    public ResponseEntity<AccountResponse> create(
+            CreateAccountRequest createAccountRequest,
+            String xCorrelationId) {
+
+        var internalRequest = mapper.toInternal(
+                createAccountRequest
+        );
+
+        var account = accounts.createMerchantAccount(
+                internalRequest.merchantId(),
+                internalRequest.currency()
+        );
+
+        var internalResponse =
+                Responses.AccountResponse.from(account);
+
+        return ResponseEntity
+                .status(HttpStatus.CREATED)
+                .body(mapper.toApi(internalResponse));
     }
 
-    @GetMapping
-    public PageResponse<AccountResponse> list(@AuthenticationPrincipal Jwt jwt, @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable p) {
-        return accounts.list(CurrentUser.from(jwt), p);
+    // 2. LIST ACCOUNTS
+
+    @Override
+    @PreAuthorize(LedgerAuthorization.READ)
+    public ResponseEntity<AccountPageResponse> callList(
+            Integer page,
+            Integer size,
+            List<String> sort,
+            String xCorrelationId) {
+
+        var pageable = paginationAdapter.toPageable(
+                page,
+                size,
+                sort
+        );
+
+        var result = accounts.list(
+                currentUserProvider.get(),
+                pageable
+        );
+
+        return ResponseEntity.ok(
+                mapper.toApiAccountPage(result)
+        );
     }
 
-    @GetMapping("/{id}")
-    public AccountResponse get(@PathVariable UUID id, @AuthenticationPrincipal Jwt jwt) {
-        return AccountResponse.from(accounts.getForUser(id, CurrentUser.from(jwt)));
+    // 3. GET ACCOUNT BY ID
+
+    @Override
+    @PreAuthorize(LedgerAuthorization.READ)
+    public ResponseEntity<AccountResponse> get(
+            UUID id,
+            String xCorrelationId) {
+
+        var account = accounts.getForUser(
+                id,
+                currentUserProvider.get()
+        );
+
+        var internalResponse =
+                Responses.AccountResponse.from(account);
+
+        return ResponseEntity.ok(
+                mapper.toApi(internalResponse)
+        );
     }
 }
