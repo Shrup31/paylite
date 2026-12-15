@@ -1,3 +1,4 @@
+
 package com.paylite.invoices.config;
 
 import jakarta.servlet.FilterChain;
@@ -18,14 +19,22 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
     private static final String MDC_KEY = "correlationId";
 
     @Override
-    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
-            throws ServletException, IOException {
+    protected void doFilterInternal(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            FilterChain filterChain
+    ) throws ServletException, IOException {
+
         String correlationId = request.getHeader(HEADER_NAME);
-        if (correlationId == null || correlationId.isBlank() || correlationId.length() > 128) {
+
+        if (correlationId == null || correlationId.isBlank()
+                || correlationId.length() > 128) {
             correlationId = UUID.randomUUID().toString();
         }
+
         MDC.put(MDC_KEY, correlationId);
         response.setHeader(HEADER_NAME, correlationId);
+
         try {
             filterChain.doFilter(request, response);
         } finally {

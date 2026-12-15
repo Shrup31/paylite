@@ -1,29 +1,27 @@
-
-openapi: 3.1.0
-
+openapi: 3.0.3
 info:
   title: PayLite Invoices API
   version: 1.0.0
-  description: |
-    API for creating, managing, sending, and paying merchant invoices
+  description: 'API for creating, managing, sending, and paying merchant invoices
+
     through public payment links.
 
+
     Invoices owns invoice and customer information. Payment processing
+
     is delegated to the Payments module.
 
+    '
 servers:
-  - url: http://localhost:8084
-    description: Local Invoices service
-
+  - url: http://localhost:8086
+    description: Local Invoices service (matches the previously configured default port)
 tags:
   - name: Invoices
     description: Authenticated merchant invoice operations
   - name: Public Payment Links
     description: Public invoice viewing and payment operations
-
 security:
   - bearerAuth: []
-
 paths:
   /api/invoices:
     post:
@@ -61,15 +59,16 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '409':
           $ref: '#/components/responses/Conflict'
-
     get:
       tags:
         - Invoices
       operationId: listInvoices
       summary: List merchant invoices
-      description: |
-        Returns a paginated list of invoices belonging to the authenticated
-        merchant. Results can be filtered by status, customer name, and due date.
+      description: Returns a paginated list of invoices belonging to the authenticated merchant. Results
+        can be filtered by status, customer name, and due date. Pagination is zero-based. The default
+        page size is 20 and the maximum page size is 100. The canonical single-field sort parameter takes
+        precedence over legacy sortBy and sortDirection when supplied. If no sorting parameter is supplied,
+        results are sorted by createdAt descending.
       parameters:
         - $ref: '#/components/parameters/CorrelationId'
         - name: status
@@ -104,21 +103,35 @@ paths:
           description: Zero-based page number.
           schema:
             type: integer
+            format: int32
             minimum: 0
             default: 0
         - name: size
           in: query
           required: false
-          description: Number of invoices per page. Maximum 100.
+          description: Number of invoices per page. Default 20; maximum 100.
           schema:
             type: integer
+            format: int32
             minimum: 1
             maximum: 100
             default: 20
+        - name: sort
+          in: query
+          required: false
+          description: 'Canonical single-field sorting parameter in field,direction format, for example
+          sort=createdAt,desc. Supported fields: createdAt, dueDate, total, status, customerName. Direction:
+          asc or desc. When supplied, this parameter takes precedence over legacy sortBy and sortDirection.
+          Default ordering is createdAt,desc.'
+          schema:
+            type: string
+            pattern: ^(createdAt|dueDate|total|status|customerName),(asc|desc|ASC|DESC)$
+            example: createdAt,desc
         - name: sortBy
           in: query
           required: false
-          description: Field used to sort invoices.
+          deprecated: true
+          description: Legacy sorting field. Use sort instead.
           schema:
             type: string
             enum:
@@ -131,7 +144,8 @@ paths:
         - name: sortDirection
           in: query
           required: false
-          description: Sort direction.
+          deprecated: true
+          description: Legacy sort direction. Use sort instead.
           schema:
             type: string
             enum:
@@ -157,11 +171,9 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
-
   /api/invoices/{invoiceId}:
     parameters:
       - $ref: '#/components/parameters/InvoiceId'
-
     get:
       tags:
         - Invoices
@@ -189,15 +201,16 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
-
     put:
       tags:
         - Invoices
       operationId: updateInvoice
       summary: Update a draft invoice
-      description: |
-        Updates an invoice belonging to the authenticated merchant.
+      description: 'Updates an invoice belonging to the authenticated merchant.
+
         Only invoices in an editable state can be updated.
+
+        '
       parameters:
         - $ref: '#/components/parameters/CorrelationId'
       security:
@@ -229,19 +242,19 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
-
   /api/invoices/{invoiceId}/send:
     parameters:
       - $ref: '#/components/parameters/InvoiceId'
-
     post:
       tags:
         - Invoices
       operationId: sendInvoice
       summary: Send an invoice
-      description: |
-        Sends an invoice to the customer and creates a public payment link.
+      description: 'Sends an invoice to the customer and creates a public payment link.
+
         The generated payment link is included in the response.
+
+        '
       parameters:
         - $ref: '#/components/parameters/CorrelationId'
       security:
@@ -265,11 +278,9 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
-
   /api/invoices/{invoiceId}/cancel:
     parameters:
       - $ref: '#/components/parameters/InvoiceId'
-
     post:
       tags:
         - Invoices
@@ -299,7 +310,6 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
-
   /api/public/payment-links/{token}:
     parameters:
       - name: token
@@ -311,16 +321,18 @@ paths:
           minLength: 32
           maxLength: 128
       - $ref: '#/components/parameters/CorrelationId'
-
     get:
       tags:
         - Public Payment Links
       operationId: getPublicInvoice
       summary: View an invoice using a payment link
-      description: |
-        Returns the customer-facing invoice details associated with the
+      description: 'Returns the customer-facing invoice details associated with the
+
         supplied payment-link token. This endpoint does not require JWT
+
         authentication.
+
+        '
       security: []
       responses:
         '200':
@@ -334,7 +346,6 @@ paths:
                 $ref: '#/components/schemas/PublicInvoiceResponse'
         '404':
           $ref: '#/components/responses/NotFound'
-
   /api/public/payment-links/{token}/payments:
     parameters:
       - name: token
@@ -346,18 +357,36 @@ paths:
           minLength: 32
           maxLength: 128
       - $ref: '#/components/parameters/CorrelationId'
-
     post:
       tags:
         - Public Payment Links
       operationId: payPublicInvoice
       summary: Pay an invoice using a payment link
-      description: |
-        Submits a payment attempt for an invoice using its public payment link.
-        Payment processing is delegated to the Payments module.
+      description: 'Submits a payment attempt for an invoice using its public payment link. The customer-facing
+        endpoint does not require JWT authentication; payment processing is delegated to the Payments
+        module through the configured PaymentClient.
 
-        Supply card details when method is CARD, or a UPI ID when method is
-        UPI. Do not log or persist CVV values.
+
+        For the outbound Module 4-to-Module 2 request, the real REST PaymentClient must send the dedicated
+        X-Internal-Token header using the Module 4-to-Payments secret supplied through environment/configuration.
+        Never expose this secret to the customer, include it in the public request, or log it. The fake
+        PaymentClient remains available for standalone testing; the configured real REST adapter is used
+        for integration.
+
+
+        Forward the actual invoiceNumber as the Payments merchant reference, the invoice UUID as the stable
+        Idempotency-Key, and the current X-Correlation-Id. Reuse the same invoice UUID idempotency key
+        for every retry of this invoice payment; do not create a new key for an uncertain outcome.
+
+
+        When Payments returns CAPTURED, mark the invoice PAID and store the returned paymentId. When Payments
+        returns FAILED, keep the invoice SENT and store the returned failure code. For timeout, HTTP 503,
+        or any uncertain downstream outcome, do not mark the invoice PAID and do not create a new idempotency
+        key; a safe retry must reuse the same invoice UUID key.
+
+
+        CARD requests require cardNumber, expiryMonth, expiryYear and cvv. UPI requests require upiId.
+        Never persist or log card number, expiry details, CVV, UPI credentials, or internal service tokens.'
       security: []
       requestBody:
         required: true
@@ -367,7 +396,10 @@ paths:
               $ref: '#/components/schemas/PayRequest'
       responses:
         '200':
-          description: Payment attempt processed.
+          description: Definitive Payments result. CAPTURED marks the invoice PAID and stores paymentId.
+            FAILED leaves the invoice SENT and stores the failure code. Concurrent attempts for the same
+            invoice must be serialized or otherwise made idempotent so only one Payments operation is
+            created.
           headers:
             X-Correlation-Id:
               $ref: '#/components/headers/CorrelationId'
@@ -381,18 +413,25 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
-
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+          description: Payments service unavailable or outcome uncertain. The invoice must not be marked
+            PAID. Retrying must reuse the same invoice UUID Idempotency-Key.
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       bearerFormat: JWT
-      description: |
-        RS256-signed JWT issued by the Merchant Access module.
-        The token must contain a UUID merchantId claim and the required
-        permissions claim for merchant operations.
+      description: 'RS256-signed JWT issued by the Merchant Access module.
 
+        The token must contain a UUID merchantId claim and the required
+
+        permissions claim for merchant operations. Issuer, audience and
+
+        claim names must match the shared Module 1 trust configuration.
+
+        '
   parameters:
     InvoiceId:
       name: invoiceId
@@ -402,25 +441,24 @@ components:
       schema:
         type: string
         format: uuid
-
     CorrelationId:
       name: X-Correlation-Id
       in: header
       required: false
-      description: |
-        Request correlation identifier. If missing, blank, or longer than
-        128 characters, the service generates a UUID. The resulting value
-        is returned in the response header.
+      description: Optional incoming correlation identifier. The service validates the supplied value;
+        if it is missing or invalid (not 1-64 characters from [A-Za-z0-9._-]), the service generates a
+        replacement UUID. The resulting correlation identifier is returned in the X-Correlation-Id response
+        header.
       schema:
         type: string
-        maxLength: 128
-
   headers:
     CorrelationId:
       description: Request correlation identifier used for tracing.
       schema:
         type: string
-
+        minLength: 1
+        maxLength: 64
+        pattern: ^[A-Za-z0-9._-]{1,64}$
   responses:
     BadRequest:
       description: Invalid request or validation failure.
@@ -431,7 +469,6 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetails'
-
     Unauthorized:
       description: Missing or invalid bearer token.
       headers:
@@ -441,7 +478,6 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetails'
-
     Forbidden:
       description: Authenticated token does not have the required permission.
       headers:
@@ -451,7 +487,6 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetails'
-
     NotFound:
       description: Invoice or payment link was not found.
       headers:
@@ -461,7 +496,6 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetails'
-
     Conflict:
       description: Invoice state or payment operation conflict.
       headers:
@@ -471,7 +505,21 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetails'
+    ServiceUnavailable:
+      description: 'Downstream Payments service is unavailable or the payment outcome
 
+        is uncertain. The invoice must not be marked PAID based only on this
+
+        response. A retry must reuse the same invoice UUID idempotency key.
+
+        '
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
   schemas:
     InvoiceStatus:
       type: string
@@ -481,7 +529,6 @@ components:
         - PAID
         - OVERDUE
         - CANCELLED
-
     InvoiceRequest:
       type: object
       required:
@@ -514,7 +561,6 @@ components:
           maxItems: 100
           items:
             $ref: '#/components/schemas/LineItemRequest'
-
     LineItemRequest:
       type: object
       required:
@@ -531,10 +577,10 @@ components:
           minimum: 1
         unitPrice:
           type: number
-          exclusiveMinimum: 0
+          minimum: 0
+          exclusiveMinimum: true
           multipleOf: 0.01
-          description: Unit price with up to two decimal places.
-
+          description: Positive unit price with two-decimal precision.
     InvoiceResponse:
       type: object
       required:
@@ -575,28 +621,29 @@ components:
           $ref: '#/components/schemas/InvoiceStatus'
         subtotal:
           type: number
+          multipleOf: 0.01
         taxRate:
           type: number
         taxAmount:
           type: number
+          multipleOf: 0.01
         total:
           type: number
+          multipleOf: 0.01
         totalInr:
-          type:
-            - number
-            - 'null'
+          type: number
+          nullable: true
+          multipleOf: 0.01
           description: Null when a USD-to-INR conversion rate is unavailable.
         exchangeRateWarning:
           type: boolean
         paymentFailureCode:
-          type:
-            - string
-            - 'null'
+          type: string
+          nullable: true
         paymentId:
-          type:
-            - string
-            - 'null'
+          type: string
           format: uuid
+          nullable: true
         createdAt:
           type: string
           format: date-time
@@ -604,7 +651,6 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/InvoiceItemResponse'
-
     InvoiceItemResponse:
       type: object
       required:
@@ -619,9 +665,10 @@ components:
           type: integer
         unitPrice:
           type: number
+          multipleOf: 0.01
         lineTotal:
           type: number
-
+          multipleOf: 0.01
     PageResponseInvoice:
       type: object
       required:
@@ -629,22 +676,33 @@ components:
         - size
         - totalElements
         - totalPages
+        - first
+        - last
         - content
       properties:
         page:
           type: integer
+          format: int32
+          minimum: 0
         size:
           type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
         totalElements:
           type: integer
           format: int64
         totalPages:
           type: integer
+          format: int32
+        first:
+          type: boolean
+        last:
+          type: boolean
         content:
           type: array
           items:
             $ref: '#/components/schemas/InvoiceResponse'
-
     SendInvoiceResponse:
       type: object
       required:
@@ -661,7 +719,6 @@ components:
         linkCreatedAt:
           type: string
           format: date-time
-
     PublicInvoiceResponse:
       type: object
       required:
@@ -675,9 +732,11 @@ components:
         - totalInr
         - exchangeRateWarning
         - items
-      description: |
-        Customer-facing invoice representation. Does not expose merchant ID
+      description: 'Customer-facing invoice representation. Does not expose merchant ID
+
         or customer email.
+
+        '
       properties:
         customerName:
           type: string
@@ -693,21 +752,23 @@ components:
           $ref: '#/components/schemas/InvoiceStatus'
         subtotal:
           type: number
+          multipleOf: 0.01
         taxAmount:
           type: number
+          multipleOf: 0.01
         total:
           type: number
+          multipleOf: 0.01
         totalInr:
-          type:
-            - number
-            - 'null'
+          type: number
+          nullable: true
+          multipleOf: 0.01
         exchangeRateWarning:
           type: boolean
         items:
           type: array
           items:
             $ref: '#/components/schemas/PublicInvoiceItemResponse'
-
     PublicInvoiceItemResponse:
       type: object
       required:
@@ -722,81 +783,77 @@ components:
           type: integer
         unitPrice:
           type: number
+          multipleOf: 0.01
         lineTotal:
           type: number
-
+          multipleOf: 0.01
     PayRequest:
+      description: 'Payment request using one of two mutually exclusive request shapes.
+
+        CARD requires cardNumber, expiryMonth, expiryYear and cvv.
+
+        UPI requires upiId. The unused method''s fields must be omitted.
+
+        Runtime validation must enforce the same rules.
+
+        '
+      oneOf:
+        - $ref: '#/components/schemas/CardPayRequest'
+        - $ref: '#/components/schemas/UpiPayRequest'
+    CardPayRequest:
       type: object
-      description: |
-        Payment method must be CARD or UPI.
-        CARD requires cardNumber, expiryMonth, expiryYear, and cvv.
-        UPI requires upiId. Fields for the other payment method must be omitted.
+      additionalProperties: false
       required:
         - method
+        - cardNumber
+        - expiryMonth
+        - expiryYear
+        - cvv
       properties:
         method:
           type: string
           enum:
             - CARD
-            - UPI
         cardNumber:
-          type:
-            - string
-            - 'null'
+          type: string
+          minLength: 13
           maxLength: 19
-        expiryMonth:
-          type:
-            - string
-            - 'null'
-          maxLength: 2
-        expiryYear:
-          type:
-            - string
-            - 'null'
-          maxLength: 4
-        cvv:
-          type:
-            - string
-            - 'null'
-          maxLength: 4
+          pattern: ^[0-9]{13,19}$
           writeOnly: true
+          description: 13-19 numeric digits. Runtime validation also applies the Payments Luhn check.
+        expiryMonth:
+          type: string
+          pattern: ^(0[1-9]|1[0-2])$
+          writeOnly: true
+          description: Two-digit month from 01 to 12.
+        expiryYear:
+          type: string
+          pattern: ^[0-9]{4}$
+          writeOnly: true
+          description: Four-digit year. Runtime validation rejects expired cards.
+        cvv:
+          type: string
+          pattern: ^[0-9]{3,4}$
+          writeOnly: true
+          description: Three or four numeric digits. Never persist or log this value.
+    UpiPayRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - method
+        - upiId
+      properties:
+        method:
+          type: string
+          enum:
+            - UPI
         upiId:
-          type:
-            - string
-            - 'null'
+          type: string
+          minLength: 3
           maxLength: 255
-      allOf:
-        - if:
-            properties:
-              method:
-                const: CARD
-          then:
-            required:
-              - cardNumber
-              - expiryMonth
-              - expiryYear
-              - cvv
-            not:
-              required:
-                - upiId
-        - if:
-            properties:
-              method:
-                const: UPI
-          then:
-            required:
-              - upiId
-            not:
-              anyOf:
-                - required:
-                    - cardNumber
-                - required:
-                    - expiryMonth
-                - required:
-                    - expiryYear
-                - required:
-                    - cvv
-
+          writeOnly: true
+          pattern: ^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$
+          description: UPI ID in name@bank format, validated using the same rules as Payments.
     PaymentResultResponse:
       type: object
       required:
@@ -810,26 +867,23 @@ components:
             - CAPTURED
             - FAILED
         code:
-          type:
-            - string
-            - 'null'
+          type: string
+          nullable: true
           description: Payment failure code when the payment fails.
         paymentId:
-          type:
-            - string
-            - 'null'
+          type: string
           format: uuid
-
+          nullable: true
     ProblemDetails:
       type: object
-      description: RFC 7807-style error response with a stable application error code.
+      description: RFC 7807 Problem Details with PayLite extensions.
       required:
         - type
         - title
         - status
         - detail
-        - instance
         - code
+        - correlationId
       properties:
         type:
           type: string
@@ -838,14 +892,23 @@ components:
           type: string
         status:
           type: integer
+          format: int32
         detail:
           type: string
         instance:
           type: string
+          nullable: true
         code:
           type: string
           description: Stable application-specific error code.
-        errors:
+        correlationId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: ^[A-Za-z0-9._-]{1,64}$
+        fieldErrors:
           type: object
-          description: Optional field-level validation errors.
-          additionalProperties: true
+          nullable: true
+          description: Optional field-level validation errors, keyed by field name.
+          additionalProperties:
+            type: string

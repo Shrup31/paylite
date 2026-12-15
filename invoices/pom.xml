@@ -72,6 +72,16 @@
 
     <build>
         <plugins>
+        <plugin>
+    <groupId>com.backbase.oss</groupId>
+    <artifactId>boat-maven-plugin</artifactId>
+    <version>0.19.0</version>
+    <configuration>
+        <input>${project.basedir}/../api-spec/invoices.yaml</input>
+        <failOnWarning>false</failOnWarning>
+    </configuration>
+</plugin>
+
             <plugin>
                 <groupId>org.springframework.boot</groupId>
                 <artifactId>spring-boot-maven-plugin</artifactId>
