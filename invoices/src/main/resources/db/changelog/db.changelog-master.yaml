@@ -1,3 +1,4 @@
+
 databaseChangeLog:
   - changeSet:
       id: 001-create-invoice-tables
@@ -84,6 +85,7 @@ databaseChangeLog:
                   defaultValueNumeric: 0
                   constraints:
                     nullable: false
+
         - createIndex:
             tableName: invoices
             indexName: idx_invoices_merchant_created
@@ -92,6 +94,7 @@ databaseChangeLog:
                   name: merchant_id
               - column:
                   name: created_at
+
         - createIndex:
             tableName: invoices
             indexName: idx_invoices_status_due
@@ -100,6 +103,7 @@ databaseChangeLog:
                   name: status
               - column:
                   name: due_date
+
         - createTable:
             tableName: invoice_items
             columns:
@@ -136,6 +140,7 @@ databaseChangeLog:
                   type: DECIMAL(19,4)
                   constraints:
                     nullable: false
+
         - createTable:
             tableName: payment_links
             columns:
@@ -164,6 +169,7 @@ databaseChangeLog:
                   type: TIMESTAMP WITH TIME ZONE
                   constraints:
                     nullable: false
+
         - createTable:
             tableName: invoice_events
             columns:
@@ -193,6 +199,7 @@ databaseChangeLog:
               - column:
                   name: details
                   type: VARCHAR(500)
+
         - createTable:
             tableName: exchange_rates
             columns:
@@ -212,3 +219,27 @@ databaseChangeLog:
                   type: TIMESTAMP WITH TIME ZONE
                   constraints:
                     nullable: false
+
+  - changeSet:
+      id: 002-add-invoice-number
+      author: paylite
+      changes:
+        - addColumn:
+            tableName: invoices
+            columns:
+              - column:
+                  name: invoice_number
+                  type: VARCHAR(40)
+
+        - sql:
+            sql: "UPDATE invoices SET invoice_number = 'INV-' || REPLACE(CAST(id AS VARCHAR(36)), '-', '') WHERE invoice_number IS NULL"
+
+        - addNotNullConstraint:
+            tableName: invoices
+            columnName: invoice_number
+            columnDataType: VARCHAR(40)
+
+        - addUniqueConstraint:
+            tableName: invoices
+            columnNames: invoice_number
+            constraintName: uk_invoices_invoice_number

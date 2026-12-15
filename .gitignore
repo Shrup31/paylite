@@ -20,3 +20,9 @@ target/
 
 # Logs
 *.log
+/local-testing/*.p12
+/local-testing/jwt.txt
+/local-testing/*.class
+/local-testing/GenerateJwt.java
+/local-testing/jwt.txt
+/local-testing/*.class

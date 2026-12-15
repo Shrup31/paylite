@@ -1,3 +1,4 @@
+
 package com.paylite.invoices.domain;
 
 import jakarta.persistence.CascadeType;
@@ -27,6 +28,10 @@ public class Invoice {
 
     @Column(name = "merchant_id", nullable = false)
     private UUID merchantId;
+
+    // Newly added: unique invoice number
+    @Column(name = "invoice_number", nullable = false, unique = true, length = 40)
+    private String invoiceNumber;
 
     @Column(name = "customer_name", nullable = false, length = 200)
     private String customerName;
@@ -80,6 +85,10 @@ public class Invoice {
 
     private Invoice(Builder builder) {
         this.id = UUID.randomUUID();
+
+        // Newly added: generate a unique invoice number
+        this.invoiceNumber = "INV-" + UUID.randomUUID().toString().replace("-", "");
+
         this.merchantId = builder.merchantId;
         this.customerName = builder.customerName;
         this.customerEmail = builder.customerEmail;
@@ -165,6 +174,11 @@ public class Invoice {
 
     public UUID getMerchantId() {
         return merchantId;
+    }
+
+    // Newly added getter
+    public String getInvoiceNumber() {
+        return invoiceNumber;
     }
 
     public String getCustomerName() {

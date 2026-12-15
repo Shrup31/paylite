@@ -178,8 +178,16 @@ public class InvoiceService {
                     "This invoice is not currently payable");
         }
         PaymentClient.PaymentResult result = paymentClient.pay(new PaymentClient.PaymentRequest(
-                invoice.getId(), invoice.getMerchantId(), invoice.getTotal(), invoice.getCurrency(),
-                request.method(), request.cardNumber(), request.expiryMonth(), request.expiryYear(), request.cvv(),
+                invoice.getId(),
+                invoice.getMerchantId(),
+                invoice.getInvoiceNumber(),
+                invoice.getTotal(),
+                invoice.getCurrency(),
+                request.method(),
+                request.cardNumber(),
+                request.expiryMonth(),
+                request.expiryYear(),
+                request.cvv(),
                 request.upiId()));
         if (result.status() == PaymentClient.PaymentStatus.CAPTURED) {
             invoice.markPaid(result.paymentId());
