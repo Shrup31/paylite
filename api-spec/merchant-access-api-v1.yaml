@@ -4,8 +4,9 @@ info:
   version: 1.0.0
   description: |
     Module 1 registers merchants, manages their status and users, and issues credentials.
-    This review candidate describes the current service. Shared JWT settings, grants and
-    pagination remain subject to team confirmation.
+    This review candidate aligns the merged v1 contract with the shared pagination
+    requirements. Implementation alignment and cross-module JWT and grant verification
+    remain required before final acceptance.
 
     Send JSON for operations with a body. Successful representations use application/json.
     A 204 has no body. Problems use application/problem+json. Resource IDs are UUIDs.
@@ -470,6 +471,8 @@ paths:
         1 to 10 ASCII digits without signs. Non-ID sorts use ascending id as a
         tie-breaker. Rows and totals share one tenant-scoped snapshot per request.
         A page beyond the last returns empty content and the same scoped totals.
+        first is true exactly on page 0; last is true when no subsequent page exists.
+        An empty result on page 0 has first and last both true.
       security:
         - bearerAuth: []
       x-required-role: MERCHANT_ADMIN
@@ -528,6 +531,8 @@ paths:
                 size: 1
                 totalElements: 2
                 totalPages: 2
+                first: true
+                last: false
         '400':
           $ref: '#/components/responses/InvalidPage'
         '401':
@@ -1426,8 +1431,8 @@ components:
 
     UserPage:
       type: object
-      description: Current tenant-scoped envelope, pending confirmation of the shared pagination contract.
-      required: [content, page, size, totalElements, totalPages]
+      description: Common seven-field pagination envelope, scoped to the authenticated merchant.
+      required: [content, page, size, totalElements, totalPages, first, last]
       properties:
         content:
           type: array
@@ -1450,8 +1455,16 @@ components:
           minimum: 0
         totalPages:
           type: integer
-          format: int64
+          format: int32
           minimum: 0
+          maximum: 2147483647
+          description: Total number of pages for the scoped result.
+        first:
+          type: boolean
+          description: True exactly when the zero-based page index is 0.
+        last:
+          type: boolean
+          description: True when there is no subsequent page, including empty results and pages beyond the last.
 
     ApiProblem:
       type: object
