@@ -27,7 +27,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
-@SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:ledgercrossmodule;DB_CLOSE_DELAY=-1;MODE=PostgreSQL;CASE_INSENSITIVE_IDENTIFIERS=TRUE;DEFAULT_NULL_ORDERING=HIGH;INIT=CREATE SCHEMA IF NOT EXISTS ledger")
+@SpringBootTest(properties = {"paylite.ledger.legacy-bearer-enabled=false", "spring.datasource.url=jdbc:h2:mem:ledgercrossmodule;DB_CLOSE_DELAY=-1;MODE=PostgreSQL;CASE_INSENSITIVE_IDENTIFIERS=TRUE;DEFAULT_NULL_ORDERING=HIGH;INIT=CREATE SCHEMA IF NOT EXISTS ledger"})
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
 @Import(TestSecurityConfig.class)
@@ -183,7 +183,8 @@ class LedgerCrossModuleIT {
         for (String path : List.of("/api/v1/ledger/capture", "/api/v1/ledger/refund")) {
             for (var request : List.of(post(path), post(path).header("Authorization", admin),
                     post(path).header("X-Internal-Token", ""), post(path).header("X-Internal-Token", "wrong"),
-                    post(path).header("X-Internal-Token", internalToken, internalToken))) {
+                    post(path).header("X-Internal-Token", internalToken, internalToken),
+                    post(path).header("Authorization", "Bearer " + internalToken))) {
                 mvc.perform(request.header("X-Correlation-Id", "auth")).andExpect(status().isUnauthorized())
                         .andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
                         .andExpect(header().string("X-Correlation-Id", "auth"))

@@ -69,12 +69,13 @@ public class SecurityConfig {
     @Bean
     @Order(1)
     SecurityFilterChain postingChain(HttpSecurity http, ObjectMapper mapper,
-            @Value("${paylite.ledger.internal-token}") String token) throws Exception {
+            @Value("${paylite.ledger.internal-token}") String token,
+            @Value("${paylite.ledger.legacy-bearer-enabled:${PAYLITE_LEDGER_LEGACY_BEARER_ENABLED:false}}") boolean legacyBearerEnabled) throws Exception {
         return http.securityMatchers(s -> s.requestMatchers(HttpMethod.POST,
                         "/api/v1/ledger/capture", "/api/v1/ledger/refund"))
                 .csrf(c -> c.disable())
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .addFilterBefore(new InternalTokenFilter(token), AnonymousAuthenticationFilter.class)
+                .addFilterBefore(new InternalTokenFilter(token, legacyBearerEnabled), AnonymousAuthenticationFilter.class)
                 .authorizeHttpRequests(a -> a.anyRequest().authenticated())
                 .exceptionHandling(e -> e.authenticationEntryPoint((req, res, ex) -> {
                     res.setHeader("WWW-Authenticate", "InternalToken");
