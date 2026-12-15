@@ -1,0 +1,39 @@
+{{! Flat v1 DTOs. Never include a field value in logs, including future credentials. }}
+{{>generatedAnnotation}}
+
+public class {{classname}} {
+{{#vars}}
+    {{#isEnum}}
+{{>enumClass}}
+    {{/isEnum}}
+    @JsonProperty(value = "{{baseName}}"{{#isWriteOnly}}, access = JsonProperty.Access.WRITE_ONLY{{/isWriteOnly}})
+    {{! PasswordPolicy and BcryptLength enforce byte limits after normalization and role checks. }}
+    {{#isWriteOnly}}@jakarta.validation.constraints.NotBlank {{/isWriteOnly}}{{^isPassword}}{{>beanValidation}}{{/isPassword}}
+    private {{{datatypeWithEnum}}} {{name}};
+{{/vars}}
+
+    public {{classname}}() {}
+{{#hasRequired}}
+
+    public {{classname}}({{#requiredVars}}{{{datatypeWithEnum}}} {{name}}{{^-last}}, {{/-last}}{{/requiredVars}}) {
+    {{#requiredVars}}
+        this.{{name}} = {{name}};
+    {{/requiredVars}}
+    }
+{{/hasRequired}}
+{{#vars}}
+
+    public {{{datatypeWithEnum}}} {{getter}}() {
+        return {{name}};
+    }
+
+    public void {{setter}}({{{datatypeWithEnum}}} {{name}}) {
+        this.{{name}} = {{name}};
+    }
+{{/vars}}
+
+    @Override
+    public String toString() {
+        return "{{classname}}[REDACTED]";
+    }
+}

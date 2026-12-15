@@ -2,6 +2,33 @@
 
 Merchant Access owns merchant registration, identity and team administration for PayLite. Registration creates a `PENDING` merchant and its first `MERCHANT_ADMIN` in one transaction, with a registration audit and a welcome email after commit. The module supports platform administrator provisioning, RS256 login and refresh sessions, protected merchant lifecycle operations, and merchant-scoped user management.
 
+## Spec-first API
+
+[Merchant Access v1](../api-spec/merchant-access-api-v1.yaml) is the approved OpenAPI 3.0.3 contract. Keep the repository layout intact. From `merchant-access/`, run the following to inspect generated code or compile without running tests.
+
+```powershell
+mvn -B clean generate-sources
+mvn -B compile
+```
+
+Run `mvn -B clean generate-sources` after changing the YAML, templates or generator options. BOAT 0.19.3's embedded goal skips existing output files even when the inputs change. A clean build also clears obsolete generated types.
+
+Maven runs `com.backbase.oss:boat-maven-plugin:0.19.3` once in `generate-sources` using `generate-spring-boot-embedded`. BOAT reads the sibling YAML, groups abstract Spring Boot 3 interfaces by tag and registers `target/generated-sources/openapi/src/main/java` as a compile root. Under `com.paylite.merchantaccess.generated`, `api` contains interfaces and `dto` contains wire models. Reload Maven in the IDE after generation. Never edit or commit these files. A clean build replaces them.
+
+| Spring controller | Generated interface | Implemented operation IDs |
+| --- | --- | --- |
+| HealthController | HealthApi | health |
+| MerchantController | MerchantRegistrationApi | registerMerchant |
+| AuthController | AuthenticationApi | login, refreshTokens, logout |
+| PlatformMerchantController | PlatformMerchantApi | approveMerchant, rejectMerchant, suspendMerchant, reactivateMerchant |
+| UserManagementController | MerchantUsersApi | createUser, listUsers, updateUser, disableUser |
+
+The interfaces own routing, binding and Jakarta `@Valid`. Controllers adapt generated inputs into existing service requests, then validate normalized names and emails. Credentials pass through unchanged. `UserRoleInput` maps to a string so the service can check the actor and target before deciding whether assignment is forbidden or the role is unknown. The output enum allows only the two merchant roles. PATCH rejects explicit nulls during binding and leaves omitted fields unchanged. `AuthenticatedRequest` obtains the verified JWT from Spring Security and checks original path and query values before delegation. Response adapters convert instants to UTC offsets.
+
+Two small BOAT templates in `src/main/boat/` cover v1's flat DTOs and JSON operations. The model template redacts all fields in `toString()`, respects write-only credentials and leaves password length checks to the existing byte and code-point validators. The API template reuses BOAT parameter and return types and applies JSON negotiation only to successful representations. This keeps error media types out of success mappings and allows 204 with a JSON Accept header.
+
+Maven copies the approved YAML onto the classpath for local execution and packaging. SpringDoc loads that resource at startup and excludes inferred business routes. [Swagger UI](http://127.0.0.1:8081/swagger-ui.html) uses [the published contract](http://127.0.0.1:8081/v3/api-docs). For API changes, agree and merge the YAML through the team's review process first. Regenerate, review the signatures and templates, update adapters and test the HTTP behavior before submitting the implementation PR.
+
 ## Run locally
 
 Use Java 21 and Maven from `merchant-access/`. The application uses Spring Boot 3.5.16, Spring Security 6.5.11, Hibernate, Liquibase and H2 in PostgreSQL compatibility mode. It listens on `127.0.0.1:8081`. The default H2 development database is `./data/merchant-access-local`. Liquibase applies the schema and Hibernate validates it.
@@ -96,7 +123,7 @@ All four routes require a Bearer token with `MERCHANT_ADMIN` and `USER_MANAGE`. 
 - Create requires `fullName`, `email`, `password` and `role`. Assignable roles are `MERCHANT_ADMIN` and `MERCHANT_STAFF`. Team creation records a user audit. The new user signs in separately. Welcome email is sent on merchant registration.
 - PATCH accepts any nonempty subset of `fullName`, `email` and `role`. Omitted fields retain their values. Explicit nulls, unknown fields and immutable fields receive 400. Disabled users can be edited and stay disabled.
 - Name and email follow registration validation. Names are stripped and email is stripped and lowercased. A normalized login email is globally unique across merchants. New passwords must be nonblank, at least 15 Unicode code points and at most 72 UTF-8 bytes. BCrypt preserves meaningful whitespace.
-- Use `page` (zero-based, default 0), `size` (1–100, default 20) and one `sort` pair such as `createdAt,asc` (the default). Sort fields are `id`, `fullName`, `email` and `createdAt`, with `asc` or `desc`. A separate ascending UUID tie-breaker stabilizes non-ID sorts. Out-of-range pages return an empty `content` array and scoped totals. The W00 pagination shape is provisional pending team confirmation.
+- Use `page` (zero-based, default 0), `size` (1–100, default 20) and one `sort` pair such as `createdAt,asc` (the default). Sort fields are `id`, `fullName`, `email` and `createdAt`, with `asc` or `desc`. A separate ascending UUID tie-breaker stabilizes non-ID sorts. Out-of-range pages return an empty `content` array and scoped totals. PR #35 finalized the seven-field response.
 
 ```json
 {
@@ -115,9 +142,13 @@ All four routes require a Bearer token with `MERCHANT_ADMIN` and `USER_MANAGE`. 
   "page": 1,
   "size": 1,
   "totalElements": 2,
-  "totalPages": 2
+  "totalPages": 2,
+  "first": false,
+  "last": true
 }
 ```
+
+All seven fields are required. `content` contains only the current merchant’s users, including disabled accounts. `page`, `size` and `totalPages` are int32. `totalElements` is int64. `first` is true exactly on page zero. `last` is true when no subsequent page exists. Empty page zero has both flags true. Beyond the end, content is empty and scoped totals stay unchanged. A positive out-of-range page has first false and last true. The server uses checked ceiling division. If the page count exceeds 2,147,483,647, the API returns the documented 500 `INTERNAL_SERVER_ERROR` without publishing a truncated count.
 
 Administrators can edit their own profile. Self-disable and self-demotion return 409 `SELF_ADMIN_CHANGE`. The merchant lock serializes team writes and protects the last enabled administrator. Removing the last enabled administrator would return 409 `LAST_ADMIN_REQUIRED` if reached after the self-protection check.
 
@@ -161,7 +192,7 @@ $env:PAYLITE_EMAIL_LOG_DIRECTORY = Join-Path ([IO.Path]::GetTempPath()) ('paylit
 #### Two-merchant team verification
 
 1. Register two synthetic merchants, A and B, with distinct registration and login emails. Approve both through the platform routes. Sign in as each first administrator and keep their access tokens only in the disposable test session.
-2. Authorize as A. Create a staff user and a second merchant administrator. List A with `size=1` and move to the next page. Check the page shape, stable ordering and A's total. Authorize as B, create a staff user and copy its UUID.
+2. Authorize as A. Create a staff user and a second merchant administrator. List A with `size=1` and move to the next page. Check all seven fields, stable ordering and A's total. With three users, pages 0, 1 and 2 must return flag pairs (true, false), (false, false) and (false, true). Page 3 must be empty with the same totals. Authorize as B, create a staff user and copy its UUID.
 3. Authorize as A again. Confirm B's row and count are absent from A's page. PATCH and disable B's staff UUID and an unused UUID. Compare the 404 codes and details. Send a user email already used by B and expect 409.
 4. PATCH A's staff profile and promote the staff user. Verify an earlier refresh token for that user returns 401 and a fresh login supplies the admin role and grant. Disable the user with A's first administrator. Expect an empty 204 on both calls, a disabled row in A's list, and 401 on login and refresh as the disabled account.
 5. Try self-disable and self-demotion as A's first administrator and expect 409. Repeat the four team actions as B's staff account and as the platform administrator and expect 403. Check that a request without Bearer credentials returns 401. Record status codes and correlation IDs only.
@@ -213,7 +244,8 @@ If Mockito self-attachment fails on Windows, run the suite with its cached start
 
 ```powershell
 $agent = Join-Path $env:USERPROFILE '.m2/repository/org/mockito/mockito-core/5.17.0/mockito-core-5.17.0.jar'
-mvn clean test "-DargLine=-javaagent:$agent"
+mvn -B clean test "-DargLine=-javaagent:$agent"
+mvn -B package "-DargLine=-javaagent:$agent"
 ```
 
 ## Design and remaining work
@@ -232,4 +264,4 @@ mvn clean test "-DargLine=-javaagent:$agent"
 | 6. Welcome and approval email via `EmailSender` | Implemented and covered by disposable file checks |
 | 7. Password policy, lockout and audit logging | Implemented and covered by validation, authentication, audit and rollback tests |
 
-P5 covers the browser Swagger walkthrough, shared JWT and pagination confirmation, permission-catalog review, shared contract publication, consumer interoperability and final release acceptance.
+The local contract tests compare handlers and Swagger documentation with the approved YAML and validate MockMvc responses against its schemas. Consumer verification and release acceptance remain open. Only platform and merchant administrators receive `LEDGER_READ`. Confirm enforcement with Ledger before relying on staff denial. Module 1 issues user JWTs. The separate Invoices → Payments and Payments → Ledger internal tokens are configured by those owners.

@@ -99,7 +99,63 @@
 
 	<build>
 
+		<resources>
+			<resource>
+				<directory>src/main/resources</directory>
+			</resource>
+			<resource>
+				<directory>${project.basedir}/../api-spec</directory>
+				<includes>
+					<include>merchant-access-api-v1.yaml</include>
+				</includes>
+			</resource>
+		</resources>
+
 		<plugins>
+
+			<plugin>
+				<groupId>com.backbase.oss</groupId>
+				<artifactId>boat-maven-plugin</artifactId>
+				<version>0.19.3</version>
+				<executions>
+					<execution>
+						<id>merchant-access-contract</id>
+						<phase>generate-sources</phase>
+						<goals>
+							<goal>generate-spring-boot-embedded</goal>
+						</goals>
+						<configuration>
+							<inputSpec>${project.basedir}/../api-spec/merchant-access-api-v1.yaml</inputSpec>
+							<output>${project.build.directory}/generated-sources/openapi</output>
+							<apiPackage>com.paylite.merchantaccess.generated.api</apiPackage>
+							<modelPackage>com.paylite.merchantaccess.generated.dto</modelPackage>
+							<addCompileSourceRoot>true</addCompileSourceRoot>
+							<generateApis>true</generateApis>
+							<generateModels>true</generateModels>
+							<skipIfSpecIsUnchanged>false</skipIfSpecIsUnchanged>
+							<templateDirectory>${project.basedir}/src/main/boat</templateDirectory>
+							<!-- Defer assignment checks until after actor and target lookup. -->
+							<schemaMappings>
+								<schemaMapping>UserRoleInput=String</schemaMapping>
+							</schemaMappings>
+							<configOptions>
+								<documentationProvider>none</documentationProvider>
+								<annotationLibrary>none</annotationLibrary>
+								<useSpringBuiltInValidation>true</useSpringBuiltInValidation>
+								<useSpringBoot3>true</useSpringBoot3>
+								<useJakartaEe>true</useJakartaEe>
+								<interfaceOnly>true</interfaceOnly>
+								<skipDefaultInterface>true</skipDefaultInterface>
+								<useTags>true</useTags>
+								<useResponseEntity>true</useResponseEntity>
+								<dateLibrary>java8</dateLibrary>
+								<openApiNullable>false</openApiNullable>
+								<hideGenerationTimestamp>true</hideGenerationTimestamp>
+							</configOptions>
+						</configuration>
+					</execution>
+				</executions>
+			</plugin>
 
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
