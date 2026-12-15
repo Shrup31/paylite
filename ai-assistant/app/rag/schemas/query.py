@@ -42,14 +42,42 @@ class RetrievalSummary(BaseModel):
     reranked_chunks: int = Field(ge=0)
 
 
+class RetrievedEvidence(BaseModel):
+    """Retrieved and reranked policy chunk evidence with citation metadata."""
+
+    text: str
+    source: str
+    chunk_id: str
+    citation: str
+    source_reference: int = Field(ge=1)
+    page_number: int | None = Field(default=None, ge=1)
+    page: int | None = Field(default=None, ge=1)
+    retrieval_score: float | None = None
+    rerank_score: float | None = None
+
+
+class RAGRetrievalResult(BaseModel):
+    """Retrieval-only output returned by `QueryService.retrieve_evidence`."""
+
+    question: str
+    has_evidence: bool
+    results: list[RetrievedEvidence] = Field(default_factory=list)
+    citations: list[Citation] = Field(default_factory=list)
+    retrieval: RetrievalSummary
+    status: QueryStatus
+    timings_ms: dict[str, float] = Field(default_factory=dict)
+
+
 class RAGQueryResponse(BaseModel):
     """Structured RAG query response returned by POST /api/v1/rag/query."""
 
     question: str
     answer: str
     citations: list[Citation] = Field(default_factory=list)
+    results: list[RetrievedEvidence] = Field(default_factory=list)
     retrieval: RetrievalSummary
     status: QueryStatus
+    timings_ms: dict[str, float] = Field(default_factory=dict)
 
 
 class LLMGeneratedAnswer(BaseModel):

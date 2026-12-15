@@ -7,12 +7,12 @@ from fastapi.testclient import TestClient
 
 from app.agent.agent import PayLiteAgent
 from app.agent.conversation_manager import InMemoryConversationManager
-from app.agent.tool_selector import AgentDecision
+from app.agent.tool_selector import AgentDecision, FinalAgentResponse
 from app.auth.auth_context import StaticAuthContextProvider
 from app.clients.ledger_client import MockLedgerClient
 from app.clients.payment_client import MockPaymentClient
 from app.config.settings import Settings
-from app.llm.llm_client import LLMConnectionError, LLMTimeoutError
+from app.llm.llm_client import LLMConnectionError, LLMResponseError, LLMTimeoutError
 from app.main import create_app
 from app.mcp.client import MCPConnectionError, PayLiteMCPClient
 from app.mcp.dependencies import MCPDependencies
@@ -222,3 +222,38 @@ def test_create_app_default_lifespan_wires_chat_and_mcp_client(tmp_path: Path) -
         resp = client.post("/api/v1/chat", json={"message": "Check my balance"})
         assert resp.status_code == 200
         assert "2128.00" in resp.json()["message"]
+
+
+def test_chat_api_empty_final_synthesis_and_malformed_llm_return_502_not_fake_200(
+    tmp_path: Path,
+) -> None:
+    # Empty final synthesis must return HTTP 502 instead of HTTP 200 "Operation could not be completed."
+    llm_empty_final = MockOllamaAgentClient(
+        decisions=[
+            AgentDecision(
+                action="tool_call",
+                tool_name="search_policies",
+                arguments={"query": "settlement charges"},
+            ),
+            AgentDecision(
+                action="tool_call",
+                tool_name="search_policies",
+                arguments={"query": "settlement charges"},
+            ),
+            FinalAgentResponse(response="", cited_sources=[]),
+        ]
+    )
+    app_empty, _, _ = _make_chat_app(tmp_path / "empty_final", llm_empty_final)
+    with TestClient(app_empty, base_url="http://127.0.0.1:8000") as client:
+        resp = client.post("/api/v1/chat", json={"message": "what is settlement chargers?"})
+        assert resp.status_code == 502
+
+    # Malformed LLM response returns HTTP 502 without leaking internal error text.
+    app_bad_llm, _, _ = _make_chat_app(
+        tmp_path / "bad_llm",
+        MockOllamaAgentClient(exc=LLMResponseError("secret internal parse stacktrace")),
+    )
+    with TestClient(app_bad_llm, base_url="http://127.0.0.1:8000") as client:
+        resp = client.post("/api/v1/chat", json={"message": "What is my balance?"})
+        assert resp.status_code == 502
+        assert "secret internal" not in resp.text

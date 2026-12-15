@@ -65,6 +65,8 @@ def create_app(
                     base_url=resolved_settings.ollama_base_url,
                     model=resolved_settings.ollama_model,
                     timeout=resolved_settings.ollama_timeout,
+                    num_ctx=resolved_settings.ollama_num_ctx,
+                    keep_alive=resolved_settings.ollama_keep_alive,
                 )
                 llm_client = owned_llm_client
             agent = PayLiteAgent(
@@ -72,6 +74,7 @@ def create_app(
                 mcp_client=mcp_client,
                 conversation_manager=conv_manager,
                 max_tool_calls=resolved_settings.agent_max_tool_calls,
+                max_history_messages=resolved_settings.agent_max_history_messages,
             )
             resolved_chat_service = ChatService(
                 agent=agent,

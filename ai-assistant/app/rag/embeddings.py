@@ -21,6 +21,7 @@ class EmbeddingGenerator:
         batch_size: int = 32,
         device: str | None = None,
         model: Any = None,
+        local_files_only: bool = True,
     ) -> None:
         if batch_size <= 0:
             raise ValueError(f"batch_size must be positive, got {batch_size}.")
@@ -28,6 +29,7 @@ class EmbeddingGenerator:
         self.batch_size = batch_size
         self.device = device
         self._model = model
+        self.local_files_only = local_files_only
         self._dimension: int | None = None
 
     def _get_model(self) -> Any:
@@ -39,6 +41,20 @@ class EmbeddingGenerator:
             kwargs: dict[str, Any] = {}
             if self.device is not None:
                 kwargs["device"] = self.device
+            if self.local_files_only:
+                try:
+                    self._model = SentenceTransformer(
+                        self.model_name,
+                        local_files_only=True,
+                        **kwargs,
+                    )
+                    return self._model
+                except Exception as exc:
+                    logger.debug(
+                        "Local cache load failed for '%s' (%s); falling back to remote hub.",
+                        self.model_name,
+                        exc,
+                    )
             self._model = SentenceTransformer(self.model_name, **kwargs)
         return self._model
 

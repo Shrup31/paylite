@@ -1,5 +1,7 @@
 """Pydantic input/output schemas for PayLite MCP tools."""
 
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 
@@ -12,12 +14,28 @@ class PolicySourceCitation(BaseModel):
     source_reference: int = Field(ge=1)
 
 
+class PolicyEvidenceItem(BaseModel):
+    """Retrieved policy passage with source, chunk, and citation metadata."""
+
+    text: str
+    source: str
+    chunk_id: str
+    citation: str
+    source_reference: int = Field(ge=1)
+    page_number: int | None = None
+    page: int | None = None
+
+
 class SearchPoliciesResponse(BaseModel):
     """Structured result returned by the `search_policies` MCP tool."""
 
     success: bool
+    has_evidence: bool = False
+    query: str = ""
     answer: str = ""
+    results: list[PolicyEvidenceItem] = Field(default_factory=list)
     sources: list[PolicySourceCitation] = Field(default_factory=list)
+    metadata: dict[str, Any] = Field(default_factory=dict)
     message: str | None = None
     error_code: str | None = None
 
