@@ -1,6 +1,8 @@
 """Orchestration service for the PayLite RAG Query Pipeline."""
 
+from collections import OrderedDict
 import logging
+import threading
 import time
 
 from app.config.settings import Settings, get_settings
@@ -13,11 +15,15 @@ from app.rag.query_processor import QueryProcessor
 from app.rag.reranker import CrossEncoderReranker
 from app.rag.retriever import FaissDenseRetriever
 from app.rag.schemas.query import (
+    Citation,
     LLMGeneratedAnswer,
     QueryStatus,
     RAGQueryResponse,
+    RAGRetrievalResult,
     RetrievalSummary,
+    RetrievedEvidence,
 )
+from app.rag.schemas.retrieval import BuiltContext, RerankedChunk, RetrievedChunk
 from app.rag.vector_store import ChromaVectorStore, FaissIndexStore
 
 logger = logging.getLogger(__name__)
@@ -62,6 +68,7 @@ class QueryService:
             embedder = EmbeddingGenerator(
                 model_name=self.settings.embedding_model,
                 batch_size=1,
+                local_files_only=self.settings.reranker_local_files_only,
             )
             expected_dim = (
                 self.retriever.faiss_store.dimension
@@ -90,8 +97,14 @@ class QueryService:
             base_url=self.settings.ollama_base_url,
             model=self.settings.ollama_model,
             timeout=self.settings.ollama_timeout,
+            num_ctx=self.settings.ollama_num_ctx,
+            keep_alive=self.settings.ollama_keep_alive,
         )
         self.citation_handler = citation_handler or CitationHandler()
+        self._cache_lock = threading.Lock()
+        self._retrieval_cache: OrderedDict[
+            str, tuple[list[RetrievedChunk], list[RerankedChunk], BuiltContext]
+        ] = OrderedDict()
 
     def warmup(self) -> None:
         """Preload embedding and reranking models once at startup and check Ollama readiness."""
@@ -110,12 +123,44 @@ class QueryService:
         """Release underlying HTTP client resources."""
         self.llm_client.close()
 
-    def query(self, question: str) -> RAGQueryResponse:
-        """Execute the full RAG Query Phase pipeline for a merchant question."""
-        start_total = time.perf_counter()
+    def clear_cache(self) -> None:
+        """Clear the bounded in-memory retrieval cache."""
+        with self._cache_lock:
+            self._retrieval_cache.clear()
+
+    def _run_retrieval_pipeline(
+        self,
+        question: str,
+    ) -> tuple[
+        str,
+        list[RetrievedChunk],
+        list[RerankedChunk],
+        BuiltContext,
+        dict[str, float],
+        bool,
+    ]:
+        """Run or reuse cached embedding, dense retrieval, reranking, and context building."""
+        normalized_query = self.query_processor.normalize_query(question)
+        cache_key = normalized_query.lower()
+        cache_limit = getattr(self.settings, "rag_cache_size", 64)
+
+        if cache_limit > 0:
+            with self._cache_lock:
+                cached = self._retrieval_cache.get(cache_key)
+                if cached is not None:
+                    self._retrieval_cache.move_to_end(cache_key)
+                    retrieved_chunks, reranked_chunks, built_context = cached
+                    return (
+                        normalized_query,
+                        retrieved_chunks,
+                        reranked_chunks,
+                        built_context,
+                        {"embed_ms": 0.0, "retrieve_ms": 0.0, "rerank_ms": 0.0},
+                        True,
+                    )
 
         t0 = time.perf_counter()
-        normalized_query, query_embedding = self.query_processor.embed_query(question)
+        normalized_query, query_embedding = self.query_processor.embed_query(normalized_query)
         embed_ms = (time.perf_counter() - t0) * 1000.0
 
         t1 = time.perf_counter()
@@ -123,51 +168,185 @@ class QueryService:
         retrieve_ms = (time.perf_counter() - t1) * 1000.0
 
         if not retrieved_chunks:
-            logger.info(
-                "Query returned 0 chunks from FAISS/ChromaDB (embed=%.1fms, retrieve=%.1fms).",
-                embed_ms,
-                retrieve_ms,
-            )
-            return RAGQueryResponse(
-                question=normalized_query,
-                answer=INSUFFICIENT_CONTEXT_ANSWER,
-                citations=[],
-                retrieval=RetrievalSummary(retrieved_chunks=0, reranked_chunks=0),
-                status=QueryStatus.INSUFFICIENT_CONTEXT,
+            timings = {
+                "embed_ms": round(embed_ms, 2),
+                "retrieve_ms": round(retrieve_ms, 2),
+                "rerank_ms": 0.0,
+            }
+            return (
+                normalized_query,
+                [],
+                [],
+                BuiltContext(context_text="", source_map={}, selected_chunks=[]),
+                timings,
+                False,
             )
 
         t2 = time.perf_counter()
         reranked_chunks = self.reranker.rerank(normalized_query, retrieved_chunks)
         rerank_ms = (time.perf_counter() - t2) * 1000.0
 
-        if not reranked_chunks:
-            logger.info(
-                "All %d retrieved chunks filtered out during reranking (rerank=%.1fms).",
-                len(retrieved_chunks),
-                rerank_ms,
+        built_context = (
+            self.context_builder.build_context(reranked_chunks)
+            if reranked_chunks
+            else BuiltContext(context_text="", source_map={}, selected_chunks=[])
+        )
+
+        if cache_limit > 0:
+            with self._cache_lock:
+                self._retrieval_cache[cache_key] = (
+                    retrieved_chunks,
+                    reranked_chunks,
+                    built_context,
+                )
+                self._retrieval_cache.move_to_end(cache_key)
+                while len(self._retrieval_cache) > cache_limit:
+                    self._retrieval_cache.popitem(last=False)
+
+        timings = {
+            "embed_ms": round(embed_ms, 2),
+            "retrieve_ms": round(retrieve_ms, 2),
+            "rerank_ms": round(rerank_ms, 2),
+        }
+        return (
+            normalized_query,
+            retrieved_chunks,
+            reranked_chunks,
+            built_context,
+            timings,
+            False,
+        )
+
+    @staticmethod
+    def _build_evidence_items(built_context: BuiltContext) -> list[RetrievedEvidence]:
+        """Convert `BuiltContext.source_map` into structured `RetrievedEvidence` items."""
+        evidence: list[RetrievedEvidence] = []
+        for source_ref, chunk in sorted(built_context.source_map.items()):
+            evidence.append(
+                RetrievedEvidence(
+                    text=chunk.text.strip(),
+                    source=chunk.source,
+                    chunk_id=chunk.chunk_id,
+                    citation=f"CIT-{source_ref:03d}",
+                    source_reference=source_ref,
+                    page_number=chunk.page_number,
+                    page=chunk.page_number,
+                    retrieval_score=round(chunk.retrieval_score, 4),
+                    rerank_score=round(chunk.rerank_score, 4),
+                )
             )
-            return RAGQueryResponse(
+        return evidence
+
+    @staticmethod
+    def _build_citations_from_context(built_context: BuiltContext) -> list[Citation]:
+        """Convert all selected context chunks into validated `Citation` records."""
+        return [
+            Citation(
+                source=chunk.source,
+                page_number=chunk.page_number,
+                chunk_id=chunk.chunk_id,
+                source_reference=source_ref,
+            )
+            for source_ref, chunk in sorted(built_context.source_map.items())
+        ]
+
+    def retrieve_evidence(self, question: str) -> RAGRetrievalResult:
+        """Retrieve, rerank, and package policy evidence without invoking RAG LLM generation."""
+        start_total = time.perf_counter()
+        (
+            normalized_query,
+            retrieved_chunks,
+            reranked_chunks,
+            built_context,
+            timings,
+            cache_hit,
+        ) = self._run_retrieval_pipeline(question)
+
+        total_ms = round((time.perf_counter() - start_total) * 1000.0, 2)
+        timings["total_ms"] = total_ms
+
+        if not built_context.context_text:
+            logger.info(
+                "RAG retrieval returned insufficient context (embed=%.1fms, retrieve=%.1fms, rerank=%.1fms, cache_hit=%s).",
+                timings["embed_ms"],
+                timings["retrieve_ms"],
+                timings["rerank_ms"],
+                cache_hit,
+            )
+            return RAGRetrievalResult(
                 question=normalized_query,
-                answer=INSUFFICIENT_CONTEXT_ANSWER,
+                has_evidence=False,
+                results=[],
                 citations=[],
                 retrieval=RetrievalSummary(
                     retrieved_chunks=len(retrieved_chunks),
                     reranked_chunks=0,
                 ),
                 status=QueryStatus.INSUFFICIENT_CONTEXT,
+                timings_ms=timings,
             )
 
-        built_context = self.context_builder.build_context(reranked_chunks)
+        evidence = self._build_evidence_items(built_context)
+        citations = self._build_citations_from_context(built_context)
+        logger.info(
+            "RAG retrieval completed in %.1fms (embed=%.1fms, retrieve=%.1fms, rerank=%.1fms, "
+            "retrieved=%d, reranked=%d, evidence=%d, cache_hit=%s).",
+            total_ms,
+            timings["embed_ms"],
+            timings["retrieve_ms"],
+            timings["rerank_ms"],
+            len(retrieved_chunks),
+            len(reranked_chunks),
+            len(evidence),
+            cache_hit,
+        )
+        return RAGRetrievalResult(
+            question=normalized_query,
+            has_evidence=True,
+            results=evidence,
+            citations=citations,
+            retrieval=RetrievalSummary(
+                retrieved_chunks=len(retrieved_chunks),
+                reranked_chunks=len(reranked_chunks),
+            ),
+            status=QueryStatus.SUCCESS,
+            timings_ms=timings,
+        )
+
+    def query(self, question: str) -> RAGQueryResponse:
+        """Execute the full RAG Query Phase pipeline for a merchant question."""
+        start_total = time.perf_counter()
+        (
+            normalized_query,
+            retrieved_chunks,
+            reranked_chunks,
+            built_context,
+            timings,
+            cache_hit,
+        ) = self._run_retrieval_pipeline(question)
+
         if not built_context.context_text:
+            total_ms = round((time.perf_counter() - start_total) * 1000.0, 2)
+            timings["llm_ms"] = 0.0
+            timings["total_ms"] = total_ms
+            logger.info(
+                "Query returned insufficient context (embed=%.1fms, retrieve=%.1fms, rerank=%.1fms, cache_hit=%s).",
+                timings["embed_ms"],
+                timings["retrieve_ms"],
+                timings["rerank_ms"],
+                cache_hit,
+            )
             return RAGQueryResponse(
                 question=normalized_query,
                 answer=INSUFFICIENT_CONTEXT_ANSWER,
                 citations=[],
+                results=[],
                 retrieval=RetrievalSummary(
                     retrieved_chunks=len(retrieved_chunks),
                     reranked_chunks=0,
                 ),
                 status=QueryStatus.INSUFFICIENT_CONTEXT,
+                timings_ms=timings,
             )
 
         t3 = time.perf_counter()
@@ -183,28 +362,35 @@ class QueryService:
             generated.cited_sources,
             built_context.source_map,
         )
+        evidence = self._build_evidence_items(built_context)
 
-        total_ms = (time.perf_counter() - start_total) * 1000.0
+        total_ms = round((time.perf_counter() - start_total) * 1000.0, 2)
+        timings["llm_ms"] = round(llm_ms, 2)
+        timings["total_ms"] = total_ms
+
         logger.info(
             "RAG query completed in %.1fms (embed=%.1fms, retrieve=%.1fms, rerank=%.1fms, "
-            "llm=%.1fms, retrieved=%d, reranked=%d, citations=%d).",
+            "llm=%.1fms, retrieved=%d, reranked=%d, citations=%d, cache_hit=%s).",
             total_ms,
-            embed_ms,
-            retrieve_ms,
-            rerank_ms,
+            timings["embed_ms"],
+            timings["retrieve_ms"],
+            timings["rerank_ms"],
             llm_ms,
             len(retrieved_chunks),
             len(reranked_chunks),
             len(citations),
+            cache_hit,
         )
 
         return RAGQueryResponse(
             question=normalized_query,
             answer=answer_text,
             citations=citations,
+            results=evidence,
             retrieval=RetrievalSummary(
                 retrieved_chunks=len(retrieved_chunks),
                 reranked_chunks=len(reranked_chunks),
             ),
             status=QueryStatus.SUCCESS,
+            timings_ms=timings,
         )

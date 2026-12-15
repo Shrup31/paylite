@@ -76,25 +76,25 @@ async def chat(
             detail=exc.detail,
         ) from exc
     except (LLMConnectionError, LLMModelNotFoundError) as exc:
-        logger.error("LLM unavailable during chat turn: %s", exc)
+        logger.error("LLM unavailable during chat turn: %s", exc, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AI language model service is currently unavailable.",
         ) from exc
     except LLMTimeoutError as exc:
-        logger.error("LLM timeout during chat turn: %s", exc)
+        logger.error("LLM timeout during chat turn: %s", exc, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
             detail="AI language model timed out. Please try again.",
         ) from exc
     except (LLMResponseError, LLMError) as exc:
-        logger.error("LLM error during chat turn: %s", exc)
+        logger.error("LLM error during chat turn: %s", exc, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="AI language model returned an invalid response.",
         ) from exc
     except MCPConnectionError as exc:
-        logger.error("MCP server unavailable during chat turn: %s", exc)
+        logger.error("MCP server unavailable during chat turn: %s", exc, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="PayLite tool service is currently unavailable.",
@@ -105,10 +105,16 @@ async def chat(
         MCPUnknownToolError,
         MCPClientError,
     ) as exc:
-        logger.error("MCP execution error during chat turn: %s", exc)
+        logger.error("MCP execution error during chat turn: %s", exc, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="PayLite tool service encountered an execution error.",
+        ) from exc
+    except Exception as exc:
+        logger.exception("Unhandled error during chat turn: %s", type(exc).__name__)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="An unexpected error occurred while processing the chat request.",
         ) from exc
 
 

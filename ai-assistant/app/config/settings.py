@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     ollama_base_url: str = Field(default="http://localhost:11434")
     ollama_model: str = Field(default="qwen3:4b")
     ollama_timeout: float = Field(default=120.0, gt=0.0)
+    ollama_num_ctx: int = Field(default=4096, ge=512)
+    ollama_keep_alive: str = Field(default="10m")
 
     # MCP Client & AI Agent configuration
     mcp_transport: Literal["in_memory", "stdio", "streamable-http"] = Field(
@@ -68,6 +70,8 @@ class Settings(BaseSettings):
     mcp_timeout: float = Field(default=30.0, gt=0.0)
     chat_history_limit: int = Field(default=20, ge=1)
     agent_max_tool_calls: int = Field(default=5, ge=1)
+    agent_max_history_messages: int = Field(default=8, ge=0)
+    rag_cache_size: int = Field(default=64, ge=0)
 
     # Backend client selection & module URLs
     payment_backend: Literal["mock", "rest"] = Field(default="mock")
