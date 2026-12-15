@@ -6,8 +6,6 @@ import com.paylite.ledger.dto.Requests.PayoutRequest;
 import com.paylite.ledger.dto.Requests.RefundRequest;
 import com.paylite.ledger.dto.Requests.ReverseRequest;
 import com.paylite.ledger.dto.Responses.LedgerResponse;
-import com.paylite.ledger.entity.JournalTransaction;
-import com.paylite.ledger.entity.PostingReference;
 import com.paylite.ledger.enums.TransactionType;
 import com.paylite.ledger.exception.AlreadyReversedException;
 import com.paylite.ledger.exception.LedgerException;
@@ -17,11 +15,11 @@ import com.paylite.ledger.repository.PostingReferenceRepository;
 import com.paylite.ledger.strategy.PostingTypes.PostingContext;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
-import java.util.Objects;
-import java.util.Optional;
+import java.math.RoundingMode;
 import java.util.UUID;
 import java.util.function.Supplier;
 
@@ -34,32 +32,35 @@ public class LedgerService {
     private final JournalTransactionRepository txRepo;
 
     public LedgerResponse capture(String ref, CaptureRequest r) {
-        BigDecimal amount = Money.of(r.amount()), fee = Money.of(r.fee()), net = Money.of(r.net());
+        BigDecimal amount = exactMoney(r.amount(), false), fee = exactMoney(r.fee(), true), net = exactMoney(r.net(), false);
         BigDecimal expectedCredit = net.add(fee);
         if (amount.compareTo(expectedCredit) != 0 || amount.signum() <= 0) {
             throw new UnbalancedTransactionException(amount, expectedCredit);
         }
-        Optional<PostingReference> existingRef = refRepo.findByReferenceId(ref);
-        if (existingRef.isPresent()) {
-            JournalTransaction previous = txRepo.findById(existingRef.get().getTransactionId()).orElseThrow();
-            if (previous.getTransactionType() != TransactionType.CAPTURE
-                    || previous.getCurrency() != r.currency()
-                    || !Objects.equals(previous.getDescription(), r.description())) {
-                throw LedgerException.idempotencyKeyReused();
-            }
+        PostingContext ctx = new PostingContext(r.merchantId(), r.currency(), amount, fee, net, null, r.description());
+        // Check known references before provisioning an account. Provision outside the posting
+        // transaction to avoid exhausting the connection pool with nested REQUIRES_NEW calls.
+        if (refRepo.findByReferenceId(ref).isPresent()) {
+            return executor.replayPost(TransactionType.CAPTURE, ref, ctx);
         }
         accounts.createMerchantAccount(r.merchantId(), r.currency());
-        PostingContext ctx = new PostingContext(r.merchantId(), r.currency(), amount, fee, net, null, r.description());
         return executeWithRaceGuard(() -> executor.post(TransactionType.CAPTURE, ref, ctx), ref, () -> executor.replayPost(TransactionType.CAPTURE, ref, ctx));
     }
 
     public LedgerResponse refund(String ref, RefundRequest r) {
-        PostingContext ctx = new PostingContext(r.merchantId(), r.currency(), Money.of(r.amount()), Money.of(r.fee()), Money.of(r.net()), null, r.description());
+        BigDecimal amount = exactMoney(r.amount(), false), fee = exactMoney(r.fee(), true), net = exactMoney(r.net(), false);
+        if (fee.signum() != 0) {
+            throw new LedgerException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", "Refund fee must be zero");
+        }
+        if (amount.compareTo(net) != 0) {
+            throw new UnbalancedTransactionException(net, amount);
+        }
+        PostingContext ctx = new PostingContext(r.merchantId(), r.currency(), amount, fee, net, null, r.description());
         return executeWithRaceGuard(() -> executor.post(TransactionType.REFUND, ref, ctx), ref, () -> executor.replayPost(TransactionType.REFUND, ref, ctx));
     }
 
     public LedgerResponse payout(String ref, PayoutRequest r) {
-        BigDecimal a = Money.of(r.amount());
+        BigDecimal a = exactMoney(r.amount(), false);
         PostingContext ctx = new PostingContext(r.merchantId(), r.currency(), a, Money.ZERO, a, r.bank(), r.description());
         return executeWithRaceGuard(() -> executor.post(TransactionType.PAYOUT, ref, ctx), ref, () -> executor.replayPost(TransactionType.PAYOUT, ref, ctx));
     }
@@ -72,6 +73,22 @@ public class LedgerService {
                 throw new AlreadyReversedException(id);
             }
             throw e;
+        }
+    }
+
+    // Validate money before constructing a fingerprint; never silently round input.
+    private static BigDecimal exactMoney(BigDecimal value, boolean allowZero) {
+        try {
+            if (value == null) throw new ArithmeticException();
+            BigDecimal amount = value.setScale(2, RoundingMode.UNNECESSARY);
+            if (amount.precision() - amount.scale() > 15
+                    || amount.signum() < 0 || (!allowZero && amount.signum() == 0)) {
+                throw new ArithmeticException();
+            }
+            return amount;
+        } catch (ArithmeticException e) {
+            throw new LedgerException(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
+                    "Invalid decimal monetary amount");
         }
     }
 

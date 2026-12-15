@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="870" viewBox="0 0 1080 870">
+<style>text{font:15px Helvetica,Arial;fill:#193249}.head{font:bold 19px Helvetica;fill:white}.key{font:bold 12px Helvetica;fill:#00746c}.type{font:13px Helvetica;fill:#53677a}</style>
+<rect width="1080" height="870" fill="#f3f7fa"/>
+<text x="32" y="42" style="font:bold 27px Helvetica">PayLite  /  Payments</text>
+<text x="32" y="70">Each attempt, refund and idempotency key belongs to one payment. A payment can have zero or more of each.</text>
+<g fill="none" stroke="#00746c" stroke-width="2">
+<path d="M376 162 H462 V194 H564 M462 162 V442 H564 M462 442 V590 H376"/>
+<path d="M391 154v16 M397 154v16 M564 186l-16 8 16 8 M564 434l-16 8 16 8 M376 582l16 8-16 8"/>
+<circle cx="538" cy="194" r="6" fill="white"/><circle cx="538" cy="442" r="6" fill="white"/><circle cx="402" cy="590" r="6" fill="white"/></g>
+<rect x="32" y="96" width="344" height="374" rx="9" fill="white" stroke="#cedbe6"/><path fill="#00746c" d="M32 140v-35q0 -9 9 -9h326q9 0 9 9v35Z"/><text class="head" x="48" y="125">payments</text>
+<text class="key" x="46" y="162">PK</text><text x="80" y="162">id</text><text class="type" text-anchor="end" x="361" y="162">UUID</text>
+<text class="key" x="46" y="194"></text><text x="80" y="194">merchant_id</text><text class="type" text-anchor="end" x="361" y="194">UUID</text>
+<text class="key" x="46" y="226"></text><text x="80" y="226">amount</text><text class="type" text-anchor="end" x="361" y="226">decimal(19,4)</text>
+<text class="key" x="46" y="258"></text><text x="80" y="258">currency</text><text class="type" text-anchor="end" x="361" y="258">varchar(3)</text>
+<text class="key" x="46" y="290"></text><text x="80" y="290">method</text><text class="type" text-anchor="end" x="361" y="290">varchar(10)</text>
+<text class="key" x="46" y="322"></text><text x="80" y="322">merchant_reference</text><text class="type" text-anchor="end" x="361" y="322">varchar(100)</text>
+<text class="key" x="46" y="354"></text><text x="80" y="354">status</text><text class="type" text-anchor="end" x="361" y="354">varchar(30)</text>
+<text class="key" x="46" y="386"></text><text x="80" y="386">fee</text><text class="type" text-anchor="end" x="361" y="386">decimal(19,4)</text>
+<text class="key" x="46" y="418"></text><text x="80" y="418">created_at</text><text class="type" text-anchor="end" x="361" y="418">timestamp</text>
+<text class="key" x="46" y="450"></text><text x="80" y="450">updated_at</text><text class="type" text-anchor="end" x="361" y="450">timestamp</text>
+<rect x="32" y="492" width="344" height="310" rx="9" fill="white" stroke="#cedbe6"/><path fill="#203e58" d="M32 536v-35q0 -9 9 -9h326q9 0 9 9v35Z"/><text class="head" x="48" y="521">refunds</text>
+<text class="key" x="46" y="558">PK</text><text x="80" y="558">id</text><text class="type" text-anchor="end" x="361" y="558">UUID</text>
+<text class="key" x="46" y="590">FK</text><text x="80" y="590">payment_id</text><text class="type" text-anchor="end" x="361" y="590">UUID</text>
+<text class="key" x="46" y="622"></text><text x="80" y="622">amount</text><text class="type" text-anchor="end" x="361" y="622">decimal(19,4)</text>
+<text class="key" x="46" y="654"></text><text x="80" y="654">currency</text><text class="type" text-anchor="end" x="361" y="654">varchar(3)</text>
+<text class="key" x="46" y="686"></text><text x="80" y="686">fee</text><text class="type" text-anchor="end" x="361" y="686">decimal(19,4)</text>
+<text class="key" x="46" y="718"></text><text x="80" y="718">net_amount</text><text class="type" text-anchor="end" x="361" y="718">decimal(19,4)</text>
+<text class="key" x="46" y="750"></text><text x="80" y="750">ledger_reference</text><text class="type" text-anchor="end" x="361" y="750">UUID</text>
+<text class="key" x="46" y="782"></text><text x="80" y="782">created_at</text><text class="type" text-anchor="end" x="361" y="782">timestamptz</text>
+<rect x="564" y="96" width="484" height="214" rx="9" fill="white" stroke="#cedbe6"/><path fill="#203e58" d="M564 140v-35q0 -9 9 -9h466q9 0 9 9v35Z"/><text class="head" x="580" y="125">payment_attempts</text>
+<text class="key" x="578" y="162">PK</text><text x="612" y="162">id</text><text class="type" text-anchor="end" x="1033" y="162">UUID</text>
+<text class="key" x="578" y="194">FK</text><text x="612" y="194">payment_id</text><text class="type" text-anchor="end" x="1033" y="194">UUID</text>
+<text class="key" x="578" y="226"></text><text x="612" y="226">result</text><text class="type" text-anchor="end" x="1033" y="226">varchar(30)</text>
+<text class="key" x="578" y="258"></text><text x="612" y="258">card_last_four</text><text class="type" text-anchor="end" x="1033" y="258">varchar(4)</text>
+<text class="key" x="578" y="290"></text><text x="612" y="290">created_at</text><text class="type" text-anchor="end" x="1033" y="290">timestamptz</text>
+<rect x="564" y="344" width="484" height="374" rx="9" fill="white" stroke="#cedbe6"/><path fill="#203e58" d="M564 388v-35q0 -9 9 -9h466q9 0 9 9v35Z"/><text class="head" x="580" y="373">idempotency_keys</text>
+<text class="key" x="578" y="410">PK</text><text x="612" y="410">id</text><text class="type" text-anchor="end" x="1033" y="410">UUID</text>
+<text class="key" x="578" y="442">FK</text><text x="612" y="442">payment_id</text><text class="type" text-anchor="end" x="1033" y="442">UUID</text>
+<text class="key" x="578" y="474"></text><text x="612" y="474">merchant_id</text><text class="type" text-anchor="end" x="1033" y="474">UUID</text>
+<text class="key" x="578" y="506"></text><text x="612" y="506">idempotency_key</text><text class="type" text-anchor="end" x="1033" y="506">varchar(255)</text>
+<text class="key" x="578" y="538"></text><text x="612" y="538">operation</text><text class="type" text-anchor="end" x="1033" y="538">varchar(20)</text>
+<text class="key" x="578" y="570"></text><text x="612" y="570">request_fingerprint</text><text class="type" text-anchor="end" x="1033" y="570">varchar(64)</text>
+<text class="key" x="578" y="602"></text><text x="612" y="602">response_body</text><text class="type" text-anchor="end" x="1033" y="602">text</text>
+<text class="key" x="578" y="634"></text><text x="612" y="634">http_status</text><text class="type" text-anchor="end" x="1033" y="634">integer</text>
+<text class="key" x="578" y="666"></text><text x="612" y="666">created_at</text><text class="type" text-anchor="end" x="1033" y="666">timestamptz</text>
+<text class="key" x="578" y="698"></text><text x="612" y="698">status</text><text class="type" text-anchor="end" x="1033" y="698">varchar(20)</text>
+<text x="32" y="840">Unique combination on idempotency_keys  •  merchant_id + idempotency_key + operation</text></svg>

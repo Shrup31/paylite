@@ -1,5 +1,6 @@
 package com.paylite.ledger.service;
 
+import com.paylite.ledger.dto.Requests.RefundRequest;
 import com.paylite.ledger.dto.Requests.ReverseRequest;
 import com.paylite.ledger.entity.Account;
 import com.paylite.ledger.entity.JournalEntry;
@@ -40,6 +41,8 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -105,6 +108,10 @@ class LedgerPostingExecutorTest {
 
         assertThatThrownBy(() -> executor.post(TransactionType.REFUND, "ref-neg", ctx))
                 .isInstanceOf(InsufficientBalanceException.class);
+        verify(refRepo).saveAndFlush(argThat(r ->
+                r.getTransactionId() == null && "INSUFFICIENT_BALANCE".equals(r.getFailureCode())
+                        && r.getRequestFingerprint().equals(RequestFingerprint.posting(TransactionType.REFUND, ctx))));
+        verify(entryRepo, never()).saveAll(any());
         verify(txRepo, never()).save(any());
     }
 
@@ -140,28 +147,61 @@ class LedgerPostingExecutorTest {
 
     @Test
     void rejects_idempotency_key_reuse_for_different_amount() {
-        Account merchant = account(AccountType.MERCHANT_PAYABLE, NormalBalance.CREDIT, Currency.INR);
-        Account clearing = account(AccountType.CUSTOMER_CLEARING, NormalBalance.DEBIT, Currency.INR);
-        UUID prevTxId = UUID.randomUUID();
-        JournalTransaction prevTx = new JournalTransaction(TransactionType.CAPTURE, "ref-dup", "desc", Currency.INR, new BigDecimal("100.00"), new BigDecimal("100.00"), null);
-        ReflectionTestUtils.setField(prevTx, "id", prevTxId);
-        PostingReference existingRef = new PostingReference("ref-dup", prevTxId, "CAPTURE");
-        PostingContext newCtx = new PostingContext(UUID.randomUUID(), Currency.INR, new BigDecimal("200.00"), BigDecimal.ZERO, new BigDecimal("200.00"), null, "desc");
-
-        when(factory.forType(TransactionType.CAPTURE)).thenReturn(strategy);
-        when(strategy.plan(newCtx)).thenReturn(new PostingPlan(Currency.INR, "desc", List.of(
-                new PostingLine(clearing.getId(), EntryType.DEBIT, new BigDecimal("200.00")),
-                new PostingLine(merchant.getId(), EntryType.CREDIT, new BigDecimal("200.00"))
-        )));
-        when(refRepo.findByReferenceId("ref-dup")).thenReturn(Optional.of(existingRef));
-        when(txRepo.findById(prevTxId)).thenReturn(Optional.of(prevTx));
-        when(entryRepo.findByTransaction_Id(prevTxId)).thenReturn(List.of(
-                new JournalEntry(prevTx, clearing, EntryType.DEBIT, new BigDecimal("100.00")),
-                new JournalEntry(prevTx, merchant, EntryType.CREDIT, new BigDecimal("100.00"))
-        ));
-
+        UUID merchant = UUID.randomUUID(), txId = UUID.randomUUID();
+        PostingContext oldCtx = new PostingContext(merchant, Currency.INR, new BigDecimal("100.00"),
+                BigDecimal.ZERO, new BigDecimal("100.00"), null, "desc");
+        PostingContext newCtx = new PostingContext(merchant, Currency.INR, new BigDecimal("200.00"),
+                BigDecimal.ZERO, new BigDecimal("200.00"), null, "desc");
+        PostingReference existing = new PostingReference("ref-dup", txId, "CAPTURE",
+                RequestFingerprint.posting(TransactionType.CAPTURE, oldCtx));
+        when(refRepo.findByReferenceId("ref-dup")).thenReturn(Optional.of(existing));
         assertThatThrownBy(() -> executor.post(TransactionType.CAPTURE, "ref-dup", newCtx))
                 .isInstanceOf(LedgerException.class)
                 .satisfies(ex -> assertThat(((LedgerException) ex).getCode()).isEqualTo("IDEMPOTENCY_KEY_REUSED"));
+        verify(factory, never()).forType(any());
+        verify(txRepo, never()).save(any());
+    }
+
+    @Test
+    void rejects_same_net_refund_when_gross_and_fee_change() {
+        UUID merchant = UUID.randomUUID();
+        PostingContext oldCtx = new PostingContext(merchant, Currency.INR, new BigDecimal("400.00"),
+                new BigDecimal("8.00"), new BigDecimal("392.00"), null, "Refund");
+        PostingContext changed = new PostingContext(merchant, Currency.INR, new BigDecimal("392.00"),
+                BigDecimal.ZERO, new BigDecimal("392.00"), null, "Refund");
+        PostingReference existing = new PostingReference("refund-key", UUID.randomUUID(), "REFUND",
+                RequestFingerprint.posting(TransactionType.REFUND, oldCtx));
+        when(refRepo.findByReferenceId("refund-key")).thenReturn(Optional.of(existing));
+        assertThatThrownBy(() -> executor.post(TransactionType.REFUND, "refund-key", changed))
+                .isInstanceOf(LedgerException.class)
+                .satisfies(ex -> assertThat(((LedgerException) ex).getCode()).isEqualTo("IDEMPOTENCY_KEY_REUSED"));
+        verify(txRepo, never()).save(any());
+        verify(factory, never()).forType(any());
+    }
+
+    @Test
+    void legacy_reference_is_not_reposted_or_silently_replayed() {
+        PostingContext context = new PostingContext(UUID.randomUUID(), Currency.INR, BigDecimal.TEN,
+                BigDecimal.ZERO, BigDecimal.TEN, null, null);
+        PostingReference existing = new PostingReference("legacy-ref", UUID.randomUUID(), "CAPTURE",
+                RequestFingerprint.posting(TransactionType.CAPTURE, context));
+        ReflectionTestUtils.setField(existing, "requestFingerprint", null);
+        when(refRepo.findByReferenceId("legacy-ref")).thenReturn(Optional.of(existing));
+        assertThatThrownBy(() -> executor.post(TransactionType.CAPTURE, "legacy-ref", context))
+                .isInstanceOf(LedgerException.class)
+                .satisfies(ex -> assertThat(((LedgerException) ex).getCode()).isEqualTo("IDEMPOTENCY_KEY_REUSED"));
+        verify(txRepo, never()).save(any());
+    }
+
+    @Test
+    void directRefundCannotBypassZeroFeeValidation() {
+        var service = new LedgerService(executor, mock(AccountService.class),
+                refRepo, txRepo);
+        var request = new RefundRequest(UUID.randomUUID(), Currency.INR,
+                BigDecimal.TEN, BigDecimal.ONE, new BigDecimal("9"), null);
+        assertThatThrownBy(() -> service.refund("invalid", request))
+                .isInstanceOfSatisfying(LedgerException.class, e -> assertThat(e.getCode()).isEqualTo("VALIDATION_FAILED"));
+        verify(factory, never()).forType(any());
+        verify(refRepo, never()).saveAndFlush(any());
     }
 }
