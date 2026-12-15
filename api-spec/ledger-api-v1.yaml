@@ -1,0 +1,1084 @@
+# DRAFT: review with Module 1, Module 2 and other Ledger consumers before merging.
+openapi: 3.0.3
+info:
+  title: PayLite Ledger API
+  version: 1.0.0
+  description: Module 3 Ledger. Draft contract based on existing implementation; pending team approval and BOAT/runtime
+    verification.
+servers:
+  - url: http://localhost:8083
+    description: Local Ledger service
+security:
+  - bearer: []
+tags:
+  - name: Ledger
+  - name: Account
+  - name: Balance
+  - name: Statement
+  - name: Payout
+  - name: Report
+paths:
+  /api/v1/ledger/capture:
+    post:
+      tags:
+        - Ledger
+      operationId: capture
+      summary: Post payment capture
+      description: 'Creates the merchant payable account if needed. amount=fee+net. Authorization: ROLE_PLATFORM_ADMIN
+        or LEDGER_POST.'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CaptureRequest'
+      responses:
+        '201':
+          description: New transaction posted.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerResponse'
+        '200':
+          description: Idempotent replay of the existing transaction.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerResponse'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /api/v1/ledger/refund:
+    post:
+      tags:
+        - Ledger
+      operationId: refund
+      summary: Post payment refund
+      description: 'Payments currently supplies fee=0 and net=amount. Requires an existing merchant account. Authorization:
+        ROLE_PLATFORM_ADMIN or LEDGER_POST.'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefundRequest'
+      responses:
+        '201':
+          description: New transaction posted.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerResponse'
+        '200':
+          description: Idempotent replay of the existing transaction.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerResponse'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /api/v1/ledger/transactions/{id}/reverse:
+    post:
+      tags:
+        - Ledger
+      operationId: reverse
+      summary: Reverse posted transaction
+      description: 'Appends inverse journal entries without editing history. Authorization: ROLE_PLATFORM_ADMIN.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReverseRequest'
+      responses:
+        '201':
+          description: New transaction posted.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerResponse'
+        '200':
+          description: Idempotent replay of the existing transaction.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerResponse'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /api/v1/ledger/payouts:
+    post:
+      tags:
+        - Payout
+      operationId: payout
+      summary: Request merchant payout
+      description: 'Posts payout to HDFC or SBI subject to available merchant balance. Authorization: ROLE_PLATFORM_ADMIN.'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PayoutRequest'
+      responses:
+        '201':
+          description: New transaction posted.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerResponse'
+        '200':
+          description: Idempotent replay of the existing transaction.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerResponse'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /api/v1/ledger/accounts:
+    post:
+      tags:
+        - Account
+      operationId: create
+      summary: Create merchant account
+      description: 'Returns the merchant payable account; existing accounts are returned with 201 as well. Authorization:
+        ROLE_PLATFORM_ADMIN or LEDGER_POST.'
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAccountRequest'
+      responses:
+        '201':
+          description: Merchant payable account.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResponse'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+    get:
+      tags:
+        - Account
+      operationId: list
+      summary: List accounts
+      description: 'Platform admins see all accounts; other users see only accounts for their merchant. Sort fields:
+        createdAt, accountName, accountType, normalBalance, currency, status, id. Authorization: Any authenticated
+        user.'
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Page of accounts.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountPageResponse'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /api/v1/ledger/accounts/{id}:
+    get:
+      tags:
+        - Account
+      operationId: get
+      summary: Get account
+      description: 'Returns account metadata. Authorization: Authenticated account owner or platform admin.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Account.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResponse'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /api/v1/ledger/accounts/{id}/balance:
+    get:
+      tags:
+        - Balance
+      operationId: balance
+      summary: Get calculated balance
+      description: 'Calculates balance from journal entries. Authorization: Authenticated account owner or platform
+        admin.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Balance.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BalanceResponse'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /api/v1/ledger/accounts/{id}/statement:
+    get:
+      tags:
+        - Statement
+      operationId: statement
+      summary: Get account statement
+      description: 'Date bounds are inclusive UTC calendar dates; from must be <= to. Sort fields: createdAt, amount,
+        entryType, currency, id. Authorization: Authenticated account owner or platform admin.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Page of statement entries.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatementPageResponse'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /api/v1/ledger/reports/daily-summary:
+    get:
+      tags:
+        - Report
+      operationId: daily
+      summary: Get merchant daily summary
+      description: 'Aggregates daily UTC postings; net is merchant-payable movement. Authorization: Authenticated
+        user for the requested merchant or platform admin.'
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - $ref: '#/components/parameters/Currency'
+        - $ref: '#/components/parameters/Date'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Daily summary.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DailySummaryResponse'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+  /api/v1/ledger/reports/trial-balance:
+    get:
+      tags:
+        - Report
+      operationId: trial
+      summary: Get trial balance
+      description: 'Summarizes total debits and credits per currency. Authorization: ROLE_PLATFORM_ADMIN.'
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Trial balance lines.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TrialBalanceLine'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Module 1 signed JWT. Roles, permissions and merchant ownership remain enforced by Spring Security
+        and Ledger services.
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Unique nonblank posting key; exact replay returns 200, conflicting reuse returns 409.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 100
+        pattern: "[\\s\\S]*\\S[\\s\\S]*"
+    CorrelationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      description: Preserved if it matches [A-Za-z0-9._-]{1,64}; otherwise a new ID is generated.
+      schema:
+        type: string
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Page:
+      name: page
+      in: query
+      required: false
+      schema:
+        type: integer
+        format: int32
+        default: 0
+      description: Zero-based page; Spring Data normalizes out-of-range values.
+    Size:
+      name: size
+      in: query
+      required: false
+      schema:
+        type: integer
+        format: int32
+        default: 20
+      description: Default 20; positive values above 100 are capped at 100.
+    Sort:
+      name: sort
+      in: query
+      required: false
+      style: form
+      explode: true
+      schema:
+        type: array
+        items:
+          type: string
+      description: Repeatable Spring Data sort expressions, e.g. sort=createdAt,desc&sort=id,asc. Default createdAt,desc.
+        Allowed fields are operation-specific.
+    From:
+      name: from
+      in: query
+      required: false
+      schema:
+        type: string
+        format: date
+        description: UTC calendar date, YYYY-MM-DD.
+      description: Inclusive UTC start date.
+    To:
+      name: to
+      in: query
+      required: false
+      schema:
+        type: string
+        format: date
+        description: UTC calendar date, YYYY-MM-DD.
+      description: Inclusive UTC end date.
+    MerchantId:
+      name: merchantId
+      in: query
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Currency:
+      name: currency
+      in: query
+      required: true
+      schema:
+        $ref: '#/components/schemas/Currency'
+    Date:
+      name: date
+      in: query
+      required: true
+      schema:
+        type: string
+        format: date
+        description: UTC calendar date, YYYY-MM-DD.
+  responses:
+    Error400:
+      description: Invalid input, malformed request, missing header, invalid sort or date range.
+      headers:
+        X-Correlation-Id:
+          description: Accepted or generated correlation identifier.
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+    Error401:
+      description: Invalid or missing bearer token.
+      headers:
+        X-Correlation-Id:
+          description: Accepted or generated correlation identifier.
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+    Error403:
+      description: Access denied; required role, permission or merchant ownership is missing.
+      headers:
+        X-Correlation-Id:
+          description: Accepted or generated correlation identifier.
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+    Error404:
+      description: Requested account or transaction not found.
+      headers:
+        X-Correlation-Id:
+          description: Accepted or generated correlation identifier.
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+    Error409:
+      description: Conflicting idempotency key, frozen account, already reversed transaction, or conflicting data.
+      headers:
+        X-Correlation-Id:
+          description: Accepted or generated correlation identifier.
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+    Error422:
+      description: Unbalanced transaction or insufficient balance.
+      headers:
+        X-Correlation-Id:
+          description: Accepted or generated correlation identifier.
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+    Error500:
+      description: Unexpected server error.
+      headers:
+        X-Correlation-Id:
+          description: Accepted or generated correlation identifier.
+          schema:
+            type: string
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+  schemas:
+    Currency:
+      type: string
+      enum:
+        - INR
+        - USD
+    BankName:
+      type: string
+      enum:
+        - HDFC
+        - SBI
+    AccountType:
+      type: string
+      enum:
+        - MERCHANT_PAYABLE
+        - CUSTOMER_CLEARING
+        - PLATFORM_FEE_INCOME
+        - PLATFORM_BANK
+    NormalBalance:
+      type: string
+      enum:
+        - DEBIT
+        - CREDIT
+    AccountStatus:
+      type: string
+      enum:
+        - ACTIVE
+        - FROZEN
+    TransactionType:
+      type: string
+      enum:
+        - CAPTURE
+        - REFUND
+        - PAYOUT
+        - REVERSAL
+    EntryType:
+      type: string
+      enum:
+        - DEBIT
+        - CREDIT
+    CaptureRequest:
+      type: object
+      description: amount must equal fee plus net; all amounts use decimal arithmetic.
+      required:
+        - merchantId
+        - currency
+        - amount
+        - fee
+        - net
+      properties:
+        merchantId:
+          type: string
+          format: uuid
+        currency:
+          $ref: '#/components/schemas/Currency'
+        amount:
+          type: number
+          minimum: 0.01
+          maximum: 999999999999999.99
+          multipleOf: 0.01
+          description: Decimal monetary value; at most 15 integer digits and 2 fractional digits (BigDecimal).
+        fee:
+          type: number
+          minimum: 0
+          maximum: 999999999999999.99
+          multipleOf: 0.01
+          description: Nonnegative decimal; at most 15 integer digits and 2 fractional digits (BigDecimal).
+        net:
+          type: number
+          minimum: 0.01
+          maximum: 999999999999999.99
+          multipleOf: 0.01
+          description: Decimal monetary value; at most 15 integer digits and 2 fractional digits (BigDecimal).
+        description:
+          type: string
+          maxLength: 255
+          nullable: true
+    RefundRequest:
+      type: object
+      description: amount must equal fee plus net. Payments currently uses fee=0 and net=amount.
+      required:
+        - merchantId
+        - currency
+        - amount
+        - fee
+        - net
+      properties:
+        merchantId:
+          type: string
+          format: uuid
+        currency:
+          $ref: '#/components/schemas/Currency'
+        amount:
+          type: number
+          minimum: 0.01
+          maximum: 999999999999999.99
+          multipleOf: 0.01
+          description: Decimal monetary value; at most 15 integer digits and 2 fractional digits (BigDecimal).
+        fee:
+          type: number
+          minimum: 0
+          maximum: 999999999999999.99
+          multipleOf: 0.01
+          description: Nonnegative decimal; at most 15 integer digits and 2 fractional digits (BigDecimal).
+        net:
+          type: number
+          minimum: 0.01
+          maximum: 999999999999999.99
+          multipleOf: 0.01
+          description: Decimal monetary value; at most 15 integer digits and 2 fractional digits (BigDecimal).
+        description:
+          type: string
+          maxLength: 255
+          nullable: true
+    PayoutRequest:
+      type: object
+      required:
+        - merchantId
+        - currency
+        - amount
+        - bank
+      properties:
+        merchantId:
+          type: string
+          format: uuid
+        currency:
+          $ref: '#/components/schemas/Currency'
+        amount:
+          type: number
+          minimum: 0.01
+          maximum: 999999999999999.99
+          multipleOf: 0.01
+          description: Decimal monetary value; at most 15 integer digits and 2 fractional digits (BigDecimal).
+        bank:
+          $ref: '#/components/schemas/BankName'
+        description:
+          type: string
+          maxLength: 255
+          nullable: true
+    ReverseRequest:
+      type: object
+      required:
+        - reason
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: "[\\s\\S]*\\S[\\s\\S]*"
+          description: Must not be blank.
+    CreateAccountRequest:
+      type: object
+      required:
+        - merchantId
+        - currency
+      properties:
+        merchantId:
+          type: string
+          format: uuid
+        currency:
+          $ref: '#/components/schemas/Currency'
+    AccountResponse:
+      type: object
+      required:
+        - id
+        - merchantId
+        - accountName
+        - accountType
+        - normalBalance
+        - currency
+        - status
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchantId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Null for platform-owned accounts.
+        accountName:
+          type: string
+        accountType:
+          $ref: '#/components/schemas/AccountType'
+        normalBalance:
+          $ref: '#/components/schemas/NormalBalance'
+        currency:
+          $ref: '#/components/schemas/Currency'
+        status:
+          $ref: '#/components/schemas/AccountStatus'
+        createdAt:
+          type: string
+          format: date-time
+          description: UTC instant.
+    EntryResponse:
+      type: object
+      required:
+        - accountId
+        - accountName
+        - entryType
+        - amount
+      properties:
+        accountId:
+          type: string
+          format: uuid
+        accountName:
+          type: string
+        entryType:
+          $ref: '#/components/schemas/EntryType'
+        amount:
+          type: number
+    LedgerResponse:
+      type: object
+      required:
+        - transactionId
+        - referenceId
+        - type
+        - currency
+        - totalDebit
+        - totalCredit
+        - createdAt
+        - entries
+        - idempotentReplay
+      properties:
+        transactionId:
+          type: string
+          format: uuid
+        referenceId:
+          type: string
+        type:
+          $ref: '#/components/schemas/TransactionType'
+        currency:
+          $ref: '#/components/schemas/Currency'
+        totalDebit:
+          type: number
+        totalCredit:
+          type: number
+        createdAt:
+          type: string
+          format: date-time
+          description: UTC instant.
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/EntryResponse'
+        idempotentReplay:
+          type: boolean
+    BalanceResponse:
+      type: object
+      required:
+        - accountId
+        - currency
+        - normalBalance
+        - balance
+        - asOf
+      properties:
+        accountId:
+          type: string
+          format: uuid
+        currency:
+          $ref: '#/components/schemas/Currency'
+        normalBalance:
+          $ref: '#/components/schemas/NormalBalance'
+        balance:
+          type: number
+        asOf:
+          type: string
+          format: date-time
+          description: UTC instant.
+    StatementEntryResponse:
+      type: object
+      required:
+        - entryId
+        - transactionId
+        - transactionType
+        - referenceId
+        - entryType
+        - amount
+        - currency
+        - createdAt
+      properties:
+        entryId:
+          type: string
+          format: uuid
+        transactionId:
+          type: string
+          format: uuid
+        transactionType:
+          $ref: '#/components/schemas/TransactionType'
+        referenceId:
+          type: string
+        entryType:
+          $ref: '#/components/schemas/EntryType'
+        amount:
+          type: number
+        currency:
+          $ref: '#/components/schemas/Currency'
+        createdAt:
+          type: string
+          format: date-time
+          description: UTC instant.
+    DailySummaryResponse:
+      type: object
+      description: Totals refer to the UTC day. net is the merchant payable account movement, CREDIT less DEBIT.
+      required:
+        - merchantId
+        - currency
+        - date
+        - totalCaptured
+        - totalFees
+        - totalRefunds
+        - totalPayouts
+        - net
+      properties:
+        merchantId:
+          type: string
+          format: uuid
+        currency:
+          $ref: '#/components/schemas/Currency'
+        date:
+          type: string
+          format: date
+          description: UTC calendar date, YYYY-MM-DD.
+        totalCaptured:
+          type: number
+        totalFees:
+          type: number
+        totalRefunds:
+          type: number
+        totalPayouts:
+          type: number
+        net:
+          type: number
+    TrialBalanceLine:
+      type: object
+      required:
+        - currency
+        - totalDebits
+        - totalCredits
+        - balanced
+      properties:
+        currency:
+          $ref: '#/components/schemas/Currency'
+        totalDebits:
+          type: number
+        totalCredits:
+          type: number
+        balanced:
+          type: boolean
+    ProblemDetail:
+      type: object
+      description: Security filter errors may omit type, instance and timestamp.
+      required:
+        - title
+        - status
+        - detail
+        - code
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+          format: int32
+        detail:
+          type: string
+        instance:
+          type: string
+        code:
+          type: string
+        timestamp:
+          type: string
+          format: date-time
+          description: UTC instant.
+    AccountPageResponse:
+      type: object
+      required:
+        - content
+        - page
+        - size
+        - totalElements
+        - totalPages
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/AccountResponse'
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int32
+    StatementPageResponse:
+      type: object
+      required:
+        - content
+        - page
+        - size
+        - totalElements
+        - totalPages
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatementEntryResponse'
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int32
+
