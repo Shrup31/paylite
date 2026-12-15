@@ -1,8 +1,20 @@
-openapi: 3.1.0
+openapi: 3.0.3
 
 info:
   title: PayLite Payments API
-  description: API for payment initiation, confirmation, cancellation, history and refunds.
+  description: |
+    API for payment initiation, confirmation, cancellation, history and refunds.
+    Public operations use Merchant Access RS256 JWTs and enforce merchant ownership
+    and the documented permissions. JWT verification uses the configured public key.
+    Monetary amounts use decimal arithmetic with two decimal places for INR/USD;
+    capture fees use CARD 2% and UPI 0.5%, rounded HALF_UP to two decimals.
+    Money-moving operations replay the original result for the same idempotency key
+    and normalized payload; conflicting payloads return 409. Internal invoice keys
+    are invoice UUIDs, scoped by operation and merchant.
+    Ledger integration uses a separately configured X-Internal-Token, not a user JWT.
+    Standalone mode uses a fake LedgerClient; real mode uses the configured REST adapter.
+    Real mode never falls back to fake financial success. See contracts/payments-ledger.md
+    and contracts/invoices-payments.md for consumer mappings.
   version: "1.0"
 
 servers:
@@ -73,7 +85,7 @@ paths:
         - Payments
       operationId: getPaymentHistory
       summary: Get payment history
-      description: Retrieves filtered, sorted and paginated merchant payments.
+      description: Retrieves only the authenticated merchant's payments. Invalid filters, page, size or sort return 400; a valid page beyond the last page returns empty content.
 
       security:
         - bearerAuth: [ ]
@@ -128,6 +140,19 @@ paths:
             maximum: 100
             default: 20
 
+        - name: sort
+          in: query
+          description: >
+            Canonical single-field sort parameter in field,direction format.
+            Allowed fields are createdAt, amount and status; directions are asc and desc.
+            When supplied, sort takes precedence over legacy sorting parameters.
+            Default is createdAt,desc; use a deterministic ID tie-breaker.
+            Invalid or repeated values return 400.
+          schema:
+            type: string
+            pattern: '^(createdAt|amount|status),(asc|desc)$'
+          example: 'createdAt,desc'
+
         - name: sortBy
           in: query
           schema:
@@ -168,7 +193,14 @@ paths:
         - Payments
       operationId: confirmPayment
       summary: Confirm a payment
-      description: Confirms a payment using card or UPI details.
+      description: >
+        Confirms a payment using exactly one credential set matching its stored method.
+        Network declines return 200 with FAILED and a reason code. On authorization,
+        post to Ledger /api/v1/ledger/capture using capture:<paymentId> as Idempotency-Key,
+        X-Internal-Token and the effective correlation ID. Send merchantId, currency,
+        amount, fee and net (amount = fee + net). Accept 200 or 201 and the original
+        transactionId. Capture failure returns 503 and preserves AUTHORIZED;
+        retry with the original posting key and payload, without reauthorizing.
 
       security:
         - bearerAuth: [ ]
@@ -302,7 +334,20 @@ paths:
         - Payments
       operationId: refundPayment
       summary: Refund a payment
-      description: Processes a full or partial refund.
+      description: >
+        Processes a full or partial refund without reversing the original platform fee.
+        The customer receives the full requested refund amount. Concurrent refunds
+        must not exceed the captured amount. Post to Ledger /api/v1/ledger/refund
+        with refund:<refundId> as Idempotency-Key, X-Internal-Token and correlation ID.
+        Send merchantId, currency, amount, fee=0 and net=amount. Accept 200 or 201
+        and the original transactionId. Definitive insufficient merchant balance
+        returns 422 with INSUFFICIENT_BALANCE, preserves payment status and releases
+        the pending reservation. The same request key and payload replay the original
+        422 rejection. A new attempt after sufficient funds are available uses a
+        new request key; uncertain outcomes retain the reservation and original
+        posting key and payload for recovery, returning 503. Internal authentication
+        or payload failures are not customer authentication errors. Do not blindly
+        retry definitive failures.
 
       security:
         - bearerAuth: [ ]
@@ -343,6 +388,8 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/InsufficientBalance'
         '500':
           $ref: '#/components/responses/InternalServerError'
         '503':
@@ -354,7 +401,7 @@ paths:
         - InternalPayments
       operationId: initiateInvoicePayment
       summary: Initiate an invoice payment
-      description: Creates a payment for an invoice.
+      description: Creates a payment for an invoice using its UUID as Idempotency-Key and invoiceNumber as merchantReference.
 
       security:
         - internalToken: [ ]
@@ -396,7 +443,7 @@ paths:
         - InternalPayments
       operationId: confirmInvoicePayment
       summary: Confirm an invoice payment
-      description: Confirms an existing invoice payment.
+      description: Confirms the existing invoice payment using the invoice UUID as Idempotency-Key. Verify merchant and invoice ownership. Capture failure returns 503 and preserves AUTHORIZED.
 
       security:
         - internalToken: [ ]
@@ -443,7 +490,7 @@ paths:
         - InternalPayments
       operationId: payInvoice
       summary: Process an invoice payment
-      description: Initiates and confirms an invoice payment.
+      description: Initiates and confirms an invoice payment using the invoice UUID as Idempotency-Key and invoiceNumber as merchantReference. CAPTURED and FAILED are returned with paymentId; capture failure returns 503 and preserves AUTHORIZED for retry.
 
       security:
         - internalToken: [ ]
@@ -496,14 +543,14 @@ components:
       type: apiKey
       in: header
       name: X-Internal-Token
-      description: Shared token for internal service authentication.
+      description: Configured Invoices-to-Payments token; separate from the Payments-to-Ledger token. Secrets are supplied through environment variables and never logged.
 
   parameters:
     IdempotencyKey:
       name: Idempotency-Key
       in: header
       required: true
-      description: Unique key used to prevent duplicate operations.
+      description: Nonblank key scoped by merchant and operation. Identical completed requests replay the original result; conflicting payloads return 409.
       schema:
         type: string
         minLength: 1
@@ -514,12 +561,12 @@ components:
       name: X-Correlation-Id
       in: header
       required: false
-      description: Identifier used to track requests across services.
+      description: >
+        Preserve incoming identifiers matching ^[A-Za-z0-9._-]{1,64}$.
+        Missing or invalid values are replaced with a UUID. Propagate the
+        effective identifier to downstream calls, response headers and logs.
       schema:
         type: string
-        minLength: 1
-        maxLength: 100
-        pattern: '^[A-Za-z0-9._-]+$'
       example: payment-request-001
 
     PaymentId:
@@ -533,9 +580,13 @@ components:
 
   headers:
     CorrelationId:
-      description: Request correlation identifier.
+      description: Effective request correlation identifier.
+      required: true
       schema:
         type: string
+        minLength: 1
+        maxLength: 64
+        pattern: '^[A-Za-z0-9._-]+$'
       example: payment-request-001
   schemas:
     CreatePaymentRequest:
@@ -638,6 +689,9 @@ components:
           example: VALIDATION_FAILED
         correlationId:
           type: string
+          minLength: 1
+          maxLength: 64
+          pattern: '^[A-Za-z0-9._-]+$'
           example: payment-request-001
 
     CardPaymentRequest:
@@ -676,6 +730,7 @@ components:
 
     ConfirmPaymentRequest:
       type: object
+      description: Supply exactly one non-null credential object matching the stored payment method; omit the unused object.
       properties:
         card:
           $ref: '#/components/schemas/CardPaymentRequest'
@@ -689,6 +744,16 @@ components:
 
     ConfirmPaymentResponse:
       type: object
+      required:
+        - paymentId
+        - status
+        - amount
+        - currency
+        - method
+        - merchantReference
+        - fee
+        - netAmount
+        - confirmedAt
       properties:
         paymentId:
           type: string
@@ -708,7 +773,8 @@ components:
         netAmount:
           type: number
         failureReason:
-          type: [ string, 'null' ]
+          type: string
+          nullable: true
         confirmedAt:
           type: string
           format: date-time
@@ -727,6 +793,16 @@ components:
 
     PaymentHistoryResponse:
       type: object
+      required:
+        - paymentId
+        - merchantReference
+        - amount
+        - currency
+        - method
+        - status
+        - createdAt
+        - merchantId
+        - updatedAt
       properties:
         paymentId:
           type: string
@@ -742,7 +818,8 @@ components:
         status:
           $ref: '#/components/schemas/PaymentStatus'
         fee:
-          type: [ number, 'null' ]
+          type: number
+          nullable: true
         createdAt:
           type: string
           format: date-time
@@ -750,9 +827,11 @@ components:
           type: string
           format: uuid
         failureReason:
-          type: [ string, 'null' ]
+          type: string
+          nullable: true
         cardLastFour:
-          type: [ string, 'null' ]
+          type: string
+          nullable: true
           pattern: '^[0-9]{4}$'
         updatedAt:
           type: string
@@ -760,6 +839,14 @@ components:
 
     PaymentHistoryPage:
       type: object
+      required:
+        - content
+        - page
+        - size
+        - totalElements
+        - totalPages
+        - first
+        - last
       properties:
         content:
           type: array
@@ -767,13 +854,16 @@ components:
             $ref: '#/components/schemas/PaymentHistoryResponse'
         page:
           type: integer
+          format: int32
         size:
           type: integer
+          format: int32
         totalElements:
           type: integer
           format: int64
         totalPages:
           type: integer
+          format: int32
         first:
           type: boolean
         last:
@@ -793,6 +883,17 @@ components:
 
     RefundResponse:
       type: object
+      required:
+        - refundId
+        - paymentId
+        - amount
+        - currency
+        - fee
+        - netAmount
+        - totalRefundedAmount
+        - remainingRefundableAmount
+        - paymentStatus
+        - createdAt
       properties:
         refundId:
           type: string
@@ -854,6 +955,36 @@ components:
 
     InvoicePaymentRequest:
       type: object
+      description: >
+        CARD requires non-null cardNumber, expiryMonth, expiryYear and cvv;
+        UPI requires non-null upiId. Unused credentials must be omitted or null.
+        Payments validates Luhn, expiry and credential compatibility at runtime.
+      oneOf:
+        - required: [cardNumber, expiryMonth, expiryYear, cvv]
+          properties:
+            method:
+              type: string
+              enum: [CARD]
+            cardNumber:
+              type: string
+              pattern: '^[0-9]{13,19}$'
+            expiryMonth:
+              type: string
+              pattern: '^(0?[1-9]|1[0-2])$'
+            expiryYear:
+              type: string
+              pattern: '^[0-9]{4}$'
+            cvv:
+              type: string
+              pattern: '^[0-9]{3,4}$'
+        - required: [upiId]
+          properties:
+            method:
+              type: string
+              enum: [UPI]
+            upiId:
+              type: string
+              pattern: '^[a-zA-Z0-9._-]+@[a-zA-Z0-9]+$'
       required:
         - invoiceId
         - merchantId
@@ -885,17 +1016,22 @@ components:
           type: string
           pattern: '^(CARD|UPI)$'
         cardNumber:
-          type: [ string, 'null' ]
+          type: string
+          nullable: true
           writeOnly: true
         expiryMonth:
-          type: [ string, 'null' ]
+          type: string
+          nullable: true
         expiryYear:
-          type: [ string, 'null' ]
+          type: string
+          nullable: true
         cvv:
-          type: [ string, 'null' ]
+          type: string
+          nullable: true
           writeOnly: true
         upiId:
-          type: [ string, 'null' ]
+          type: string
+          nullable: true
 
     InvoicePaymentResponse:
       type: object
@@ -909,7 +1045,8 @@ components:
         status:
           $ref: '#/components/schemas/PaymentStatus'
         code:
-          type: [ string, 'null' ]
+          type: string
+          nullable: true
 
   responses:
     BadRequest:
@@ -961,6 +1098,23 @@ components:
         application/problem+json:
           schema:
             $ref: '#/components/schemas/ProblemDetail'
+
+    InsufficientBalance:
+      description: Merchant available balance is insufficient for the requested refund.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+          example:
+            type: about:blank
+            title: Unprocessable Entity
+            status: 422
+            detail: Insufficient merchant balance for refund.
+            code: INSUFFICIENT_BALANCE
+            correlationId: payment-request-001
 
     InternalServerError:
       description: Unexpected server error.
