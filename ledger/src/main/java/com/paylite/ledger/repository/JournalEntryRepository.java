@@ -23,6 +23,8 @@ public interface JournalEntryRepository extends JpaRepository<JournalEntry, UUID
     @Query("select coalesce(sum(e.amount),0) from JournalEntry e where e.entryType=:type and e.currency=:currency")
     BigDecimal sumAllByTypeAndCurrency(@Param("type") EntryType type, @Param("currency") Currency currency);
 
+    long countByAccount_IdAndCreatedAtGreaterThanEqualAndCreatedAtLessThan(UUID id, Instant from, Instant to);
+
     List<JournalEntry> findByTransaction_Id(UUID id);
 
     @Query("select e from JournalEntry e where e.account.id=:id and e.createdAt>=:from and e.createdAt<:to")

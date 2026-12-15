@@ -1,29 +1,64 @@
 package com.paylite.ledger.controller;
 
-import com.paylite.ledger.dto.Responses.PageResponse;
-import com.paylite.ledger.dto.Responses.StatementEntryResponse;
-import com.paylite.ledger.security.CurrentUser;
+import com.paylite.ledger.config.PaginationAdapter;
+import com.paylite.ledger.generated.api.StatementApi;
+import com.paylite.ledger.generated.model.StatementPageResponse;
+import com.paylite.ledger.mapper.LedgerApiMapper;
+import com.paylite.ledger.security.LedgerAuthorization;
+import com.paylite.ledger.security.CurrentUserProvider;
 import com.paylite.ledger.service.StatementService;
+
 import lombok.RequiredArgsConstructor;
-import org.springframework.data.domain.Pageable;
-import org.springframework.data.domain.Sort;
-import org.springframework.data.web.PageableDefault;
-import org.springframework.format.annotation.DateTimeFormat;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.web.bind.annotation.*;
+
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 
 @RestController
-@RequestMapping("/api/v1/ledger/accounts/{id}")
 @RequiredArgsConstructor
-public class StatementController {
+@Validated
+public class StatementController implements StatementApi {
+
     private final StatementService service;
 
-    @GetMapping("/statement")
-    public PageResponse<StatementEntryResponse> statement(@PathVariable UUID id, @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from, @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to, @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable p, @AuthenticationPrincipal Jwt jwt) {
-        return service.statement(id, from, to, p, CurrentUser.from(jwt));
+    private final LedgerApiMapper mapper;
+
+    private final CurrentUserProvider currentUserProvider;
+
+    private final PaginationAdapter paginationAdapter;
+
+    @Override
+    @PreAuthorize(LedgerAuthorization.READ)
+    public ResponseEntity<StatementPageResponse> statement(
+            UUID id,
+            LocalDate from,
+            LocalDate to,
+            Integer page,
+            Integer size,
+            List<String> sort,
+            String xCorrelationId) {
+
+        var pageable = paginationAdapter.toPageable(
+                page,
+                size,
+                sort
+        );
+
+        var result = service.statement(
+                id,
+                from,
+                to,
+                pageable,
+                currentUserProvider.get()
+        );
+
+        return ResponseEntity.ok(
+                mapper.toApiStatementPage(result)
+        );
     }
 }

@@ -181,6 +181,7 @@ public class InvoiceService {
                 invoice.getId(),
                 invoice.getMerchantId(),
                 invoice.getId().toString(),
+                invoice.getInvoiceNumber(),
                 invoice.getTotal(),
                 invoice.getCurrency(),
                 request.method(),

@@ -9,6 +9,7 @@ import com.paylite.ledger.repository.JournalEntryRepository;
 import com.paylite.ledger.security.CurrentUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -26,7 +27,7 @@ public class BalanceService {
         return Money.of(a.getNormalBalance() == NormalBalance.CREDIT ? c.subtract(d) : d.subtract(c));
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.SERIALIZABLE)
     public BalanceResponse getBalance(UUID id, CurrentUser u) {
         Account a = accounts.getForUser(id, u);
         return new BalanceResponse(a.getId(), a.getCurrency(), a.getNormalBalance(), compute(a), Instant.now());

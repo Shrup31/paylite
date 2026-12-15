@@ -70,6 +70,10 @@ public class GlobalExceptionHandler
                         request
                 );
 
+        if (exception instanceof RequestValidationException validation) {
+            problem.setProperty("fieldErrors", validation.fieldErrors());
+        }
+
         return ResponseEntity
                 .status(exception.getStatus())
 

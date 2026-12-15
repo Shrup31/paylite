@@ -1,10 +1,12 @@
 """Chat orchestration service connecting AuthContext, conversations, and PayLiteAgent."""
 
 import logging
+import time
 
 from app.agent.agent import PayLiteAgent
 from app.agent.conversation_manager import ConversationManager
 from app.auth.auth_context import AuthContextProvider
+from app.llm.llm_client import LLMResponseError
 from app.schemas.chat import (
     ChatHistoryMessage,
     ChatHistoryResponse,
@@ -31,6 +33,7 @@ class ChatService:
 
     async def process_message(self, request: ChatRequest) -> ChatResponse:
         """Process a merchant chat turn using the trusted AuthContext and PayLiteAgent."""
+        start = time.perf_counter()
         auth = self.auth_provider.get_current_auth_context()
         conversation = self.conversation_manager.get_or_create(
             request.conversation_id,
@@ -47,6 +50,20 @@ class ChatService:
             conversation=conversation,
             auth=auth,
         )
+        total_ms = (time.perf_counter() - start) * 1000.0
+
+        logger.info(
+            "Completed chat request in %.1fms (conversation=%s, success=%s, tools=%d, citations=%d, error_code=%s).",
+            total_ms,
+            conversation.conversation_id,
+            result.success,
+            len(result.tool_calls),
+            len(result.citations),
+            result.error_code,
+        )
+
+        if not result.success and result.error_code == "FINAL_RESPONSE_GENERATION_FAILED":
+            raise LLMResponseError("AI agent could not generate a valid final response.")
 
         return ChatResponse(
             success=result.success,

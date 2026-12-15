@@ -9,7 +9,7 @@ Status: Implemented adapter; selected live integration scenarios verified.
 
 ## Headers
 
-- Authorization: Bearer <service-token>
+- Authorization: Bearer <configured-access-token>
 - Idempotency-Key
 - X-Correlation-Id
 
@@ -61,11 +61,16 @@ A retry uses the original refund idempotency key.
 
 - PAYLITE_LEDGER_MODE: fake or real
 - PAYLITE_LEDGER_BASE_URL
-- PAYLITE_LEDGER_SERVICE_TOKEN
+- PAYLITE_LEDGER_SERVICE_TOKEN: for the POC, an existing valid Module 1
+  PLATFORM_ADMIN access JWT with explicit null merchantId (without the Bearer prefix).
+  Retain the environment variable name and existing REST adapter. Keep the
+  short-lived token in trusted backend configuration only; replace before expiry
+  and restart Payments to reload it. Dedicated service identities are future work,
+  not a POC prerequisite. The selected admin JWT may have other platform privileges.
 
 ## Pending agreement and verification
 
-Confirm service-token permissions, real endpoint compatibility,
+Confirm the configured JWT role, claims and permissions against Ledger, real endpoint compatibility,
 merchant account availability, non-refundable fee handling and
 retry behavior with the Ledger owner.
 

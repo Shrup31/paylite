@@ -22,6 +22,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
 
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import com.paylite.merchantaccess.support.TestJwtKeys;
@@ -52,6 +53,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @AutoConfigureMockMvc
+@Import(OpenApiContract.class)
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = TestJwtKeys.class)
 @TestPropertySource(properties = {

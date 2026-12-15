@@ -13,6 +13,7 @@ import com.paylite.ledger.repository.AccountRepository;
 import com.paylite.ledger.security.CurrentUser;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
@@ -21,6 +22,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -90,6 +92,12 @@ public class AccountService {
                 throw new LedgerException(HttpStatus.BAD_REQUEST, "INVALID_SORT", "Invalid sort field");
             }
         });
+        // JPA offsets are int32 even though Spring Data computes them as long.
+        if (p.getOffset() > Integer.MAX_VALUE) {
+            long total = u.isPlatformAdmin() ? accounts.count()
+                    : u.merchantId() == null ? 0 : accounts.countByMerchantId(u.merchantId());
+            return PageResponse.of(new PageImpl<>(List.of(), p, total));
+        }
         if (u.isPlatformAdmin()) {
             return PageResponse.of(accounts.findAll(p).map(AccountResponse::from));
         }

@@ -1,0 +1,20 @@
+databaseChangeLog:
+  - changeSet:
+      id: 005-posting-request-fingerprint
+      author: ledger-owner
+      changes:
+        - addColumn:
+            tableName: posting_references
+            columns:
+              - column:
+                  name: request_fingerprint
+                  type: VARCHAR(64)
+                  remarks: SHA-256 of defined canonical request fields; null means legacy unverified request
+        - sql:
+            sql: "ALTER TABLE ledger.posting_references ADD CONSTRAINT ck_posting_request_fingerprint_length CHECK (request_fingerprint IS NULL OR CHAR_LENGTH(request_fingerprint) = 64)"
+      rollback:
+        - sql:
+            sql: "ALTER TABLE ledger.posting_references DROP CONSTRAINT ck_posting_request_fingerprint_length"
+        - dropColumn:
+            tableName: posting_references
+            columnName: request_fingerprint

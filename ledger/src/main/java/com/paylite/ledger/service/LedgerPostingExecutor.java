@@ -46,29 +46,33 @@ public class LedgerPostingExecutor {
         return p.lines().stream().filter(l -> l.type() == t).map(PostingLine::amount).filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
-    @Transactional
-    public LedgerResponse post(TransactionType t, String ref, PostingContext c) {
-        PostingPlan plan = factory.forType(t).plan(c);
-        Optional<PostingReference> replay = refRepo.findByReferenceId(ref);
-        if (replay.isPresent()) {
-            return replayIfEquivalent(replay.get(), t, plan, null);
+    // Only this signal commits a new rejection. All other posting failures roll back.
+    private static final class RejectedRefund extends InsufficientBalanceException {
+        private RejectedRefund() {
+            super("Merchant balance would go negative");
         }
-        return execute(t, ref, plan, null);
+    }
+
+    @Transactional(noRollbackFor = RejectedRefund.class)
+    public LedgerResponse post(TransactionType t, String ref, PostingContext c) {
+        String fingerprint = RequestFingerprint.posting(t, c);
+        Optional<PostingReference> replay = refRepo.findByReferenceId(ref);
+        if (replay.isPresent()) return replayIfEquivalent(replay.get(), fingerprint);
+        PostingPlan plan = factory.forType(t).plan(c);
+        return execute(t, ref, plan, null, fingerprint);
     }
 
     @Transactional(readOnly = true)
     public LedgerResponse replayPost(TransactionType t, String ref, PostingContext c) {
-        PostingPlan plan = factory.forType(t).plan(c);
         PostingReference existing = refRepo.findByReferenceId(ref).orElseThrow();
-        return replayIfEquivalent(existing, t, plan, null);
+        return replayIfEquivalent(existing, RequestFingerprint.posting(t, c));
     }
 
     @Transactional
     public LedgerResponse reverse(String ref, UUID id, ReverseRequest r) {
+        String fingerprint = RequestFingerprint.reversal(id, r);
         Optional<PostingReference> replay = refRepo.findByReferenceId(ref);
-        if (replay.isPresent()) {
-            return replayReverseInternal(replay.get(), id, r);
-        }
+        if (replay.isPresent()) return replayIfEquivalent(replay.get(), fingerprint);
         JournalTransaction original = txRepo.findById(id).orElseThrow(() -> new TransactionNotFoundException(id));
         if (original.getTransactionType() == TransactionType.REVERSAL || txRepo.existsByReversalOfId(id)) {
             throw new AlreadyReversedException(id);
@@ -76,27 +80,17 @@ public class LedgerPostingExecutor {
         List<PostingLine> lines = entryRepo.findByTransaction_Id(id).stream()
                 .map(e -> new PostingLine(e.getAccount().getId(), e.getEntryType() == EntryType.DEBIT ? EntryType.CREDIT : EntryType.DEBIT, e.getAmount()))
                 .toList();
-        return execute(TransactionType.REVERSAL, ref, new PostingPlan(original.getCurrency(), "Reversal of " + id + ": " + r.reason(), lines), id);
+        return execute(TransactionType.REVERSAL, ref,
+                new PostingPlan(original.getCurrency(), "Reversal of " + id + ": " + r.reason(), lines), id, fingerprint);
     }
 
     @Transactional(readOnly = true)
     public LedgerResponse replayReverse(String ref, UUID id, ReverseRequest r) {
         PostingReference existing = refRepo.findByReferenceId(ref).orElseThrow();
-        return replayReverseInternal(existing, id, r);
+        return replayIfEquivalent(existing, RequestFingerprint.reversal(id, r));
     }
 
-    private LedgerResponse replayReverseInternal(PostingReference replay, UUID id, ReverseRequest r) {
-        JournalTransaction previous = txRepo.findById(replay.getTransactionId()).orElseThrow();
-        if (previous.getTransactionType() != TransactionType.REVERSAL || !id.equals(previous.getReversalOfId())) {
-            throw LedgerException.idempotencyKeyReused();
-        }
-        if (!Objects.equals(previous.getDescription(), "Reversal of " + id + ": " + r.reason())) {
-            throw LedgerException.idempotencyKeyReused();
-        }
-        return toResponse(previous, true);
-    }
-
-    private LedgerResponse execute(TransactionType type, String ref, PostingPlan p, UUID reversal) {
+    private LedgerResponse execute(TransactionType type, String ref, PostingPlan p, UUID reversal, String fingerprint) {
         BigDecimal debit = sum(p, EntryType.DEBIT), credit = sum(p, EntryType.CREDIT);
         if (p.lines().size() < 2 || debit.compareTo(credit) != 0 || debit.signum() <= 0) {
             throw new UnbalancedTransactionException(debit, credit);
@@ -108,7 +102,7 @@ public class LedgerPostingExecutor {
         }
         Optional<PostingReference> replay = refRepo.findByReferenceId(ref);
         if (replay.isPresent()) {
-            return replayIfEquivalent(replay.get(), type, p, reversal);
+            return replayIfEquivalent(replay.get(), fingerprint);
         }
         if (reversal != null && txRepo.existsByReversalOfId(reversal)) {
             throw new AlreadyReversedException(reversal);
@@ -131,12 +125,16 @@ public class LedgerPostingExecutor {
         for (var e : delta.entrySet()) {
             Account a = locked.get(e.getKey());
             if (a.getAccountType() == AccountType.MERCHANT_PAYABLE && balances.compute(a).add(e.getValue()).signum() < 0) {
+                if (type == TransactionType.REFUND) {
+                    refRepo.saveAndFlush(PostingReference.rejectedRefund(ref, fingerprint));
+                    throw new RejectedRefund();
+                }
                 throw new InsufficientBalanceException("Merchant balance would go negative");
             }
         }
         JournalTransaction tx = txRepo.save(new JournalTransaction(type, ref, p.description(), p.currency(), Money.of(debit), Money.of(credit), reversal));
         List<JournalEntry> saved = entryRepo.saveAll(p.lines().stream().map(l -> new JournalEntry(tx, locked.get(l.accountId()), l.type(), Money.of(l.amount()))).toList());
-        refRepo.saveAndFlush(new PostingReference(ref, tx.getId(), type.name()));
+        refRepo.saveAndFlush(new PostingReference(ref, tx.getId(), type.name(), fingerprint));
         log.info("Posted {} ref={} tx={} amount={} {}", type, ref, tx.getId(), Money.of(debit), p.currency());
         return toResponse(tx, saved, false);
     }
@@ -145,22 +143,20 @@ public class LedgerPostingExecutor {
         return toResponse(t, entryRepo.findByTransaction_Id(t.getId()), replay);
     }
 
-    private LedgerResponse replayIfEquivalent(PostingReference ref, TransactionType type, PostingPlan plan, UUID reversal) {
+    private LedgerResponse replayIfEquivalent(PostingReference ref, String fingerprint) {
+        if (ref.getRequestFingerprint() == null) {
+            // The original gross and retained fee of a legacy refund cannot be recovered from net journal entries.
+            // Do not silently accept an unverifiable replay or post a second transaction.
+            throw new LedgerException(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED",
+                    "Legacy posting reference cannot be verified; reconcile the original transaction before any retry");
+        }
+        if (!ref.getRequestFingerprint().equals(fingerprint)) {
+            throw LedgerException.idempotencyKeyReused();
+        }
+        if ("INSUFFICIENT_BALANCE".equals(ref.getFailureCode())) {
+            throw new InsufficientBalanceException("Merchant balance would go negative");
+        }
         JournalTransaction previous = txRepo.findById(ref.getTransactionId()).orElseThrow();
-        if (previous.getTransactionType() != type || previous.getCurrency() != plan.currency()
-                || !Objects.equals(previous.getDescription(), plan.description())
-                || !Objects.equals(previous.getReversalOfId(), reversal)) {
-            throw LedgerException.idempotencyKeyReused();
-        }
-        Map<String, BigDecimal> requested = plan.lines().stream().collect(Collectors.groupingBy(
-                l -> l.accountId() + ":" + l.type(), Collectors.collectingAndThen(
-                        Collectors.reducing(BigDecimal.ZERO, PostingLine::amount, BigDecimal::add), Money::of)));
-        Map<String, BigDecimal> recorded = entryRepo.findByTransaction_Id(previous.getId()).stream().collect(Collectors.groupingBy(
-                e -> e.getAccount().getId() + ":" + e.getEntryType(), Collectors.collectingAndThen(
-                        Collectors.reducing(BigDecimal.ZERO, JournalEntry::getAmount, BigDecimal::add), Money::of)));
-        if (!requested.equals(recorded)) {
-            throw LedgerException.idempotencyKeyReused();
-        }
         return toResponse(previous, true);
     }
 

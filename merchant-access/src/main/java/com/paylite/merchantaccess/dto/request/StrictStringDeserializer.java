@@ -7,9 +7,9 @@ import com.fasterxml.jackson.databind.deser.std.StdScalarDeserializer;
 
 import java.io.IOException;
 
-final class StrictStringDeserializer extends StdScalarDeserializer<String> {
+public final class StrictStringDeserializer extends StdScalarDeserializer<String> {
 
-    StrictStringDeserializer() {
+    public StrictStringDeserializer() {
         super(String.class);
     }
 

@@ -1,0 +1,21 @@
+databaseChangeLog:
+  - changeSet:
+      id: 006-refund-rejection-idempotency
+      author: ledger-owner
+      changes:
+        - addColumn:
+            tableName: posting_references
+            columns:
+              - column: { name: failure_code, type: VARCHAR(32) }
+        - dropNotNullConstraint:
+            tableName: posting_references
+            columnName: transaction_id
+            columnDataType: UUID
+        - sql:
+            sql: >
+              ALTER TABLE ledger.posting_references ADD CONSTRAINT ck_pr_outcome CHECK (
+                (transaction_id IS NOT NULL AND failure_code IS NULL)
+                OR (transaction_id IS NULL AND reference_type = 'REFUND'
+                    AND request_fingerprint IS NOT NULL AND failure_code IS NOT NULL
+                    AND failure_code = 'INSUFFICIENT_BALANCE')
+              )

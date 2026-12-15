@@ -61,7 +61,10 @@ spring:
       fail-on-unknown-properties: true
 
 springdoc:
+  # Use the packaged contract without merging inferred controller schemas.
+  paths-to-exclude: /api/**
   api-docs:
+    version: OPENAPI_3_0
     path: /v3/api-docs
 
   swagger-ui:

@@ -1,26 +1,45 @@
 package com.paylite.ledger.controller;
 
-import com.paylite.ledger.dto.Responses.BalanceResponse;
-import com.paylite.ledger.security.CurrentUser;
+import com.paylite.ledger.generated.api.BalanceApi;
+import com.paylite.ledger.generated.model.BalanceResponse;
+import com.paylite.ledger.mapper.LedgerApiMapper;
+import com.paylite.ledger.security.LedgerAuthorization;
+import com.paylite.ledger.security.CurrentUserProvider;
 import com.paylite.ledger.service.BalanceService;
+
 import lombok.RequiredArgsConstructor;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
-import org.springframework.web.bind.annotation.RequestMapping;
+
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.UUID;
 
 @RestController
-@RequestMapping("/api/v1/ledger/accounts/{id}")
 @RequiredArgsConstructor
-public class BalanceController {
+@Validated
+public class BalanceController implements BalanceApi {
+
     private final BalanceService balances;
 
-    @GetMapping("/balance")
-    public BalanceResponse balance(@PathVariable UUID id, @AuthenticationPrincipal Jwt jwt) {
-        return balances.getBalance(id, CurrentUser.from(jwt));
+    private final LedgerApiMapper mapper;
+
+    private final CurrentUserProvider currentUserProvider;
+
+    @Override
+    @PreAuthorize(LedgerAuthorization.READ)
+    public ResponseEntity<BalanceResponse> balance(
+            UUID id,
+            String xCorrelationId) {
+
+        var result = balances.getBalance(
+                id,
+                currentUserProvider.get()
+        );
+
+        return ResponseEntity.ok(
+                mapper.toApi(result)
+        );
     }
 }

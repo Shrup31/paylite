@@ -31,4 +31,12 @@ public class ConfirmPaymentRequest {
         //XOR used
         return (card != null) ^ (upi != null);
     }
+
+    public void setCard(CardPaymentRequest card) {
+        this.card = card;
+    }
+
+    public void setUpi(UpiPaymentRequest upi) {
+        this.upi = upi;
+    }
 }

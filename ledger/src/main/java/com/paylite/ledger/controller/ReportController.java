@@ -1,17 +1,19 @@
 package com.paylite.ledger.controller;
 
-import com.paylite.ledger.dto.Responses.DailySummaryResponse;
-import com.paylite.ledger.dto.Responses.TrialBalanceLine;
-import com.paylite.ledger.enums.Currency;
-import com.paylite.ledger.security.CurrentUser;
+import com.paylite.ledger.generated.api.ReportApi;
+import com.paylite.ledger.generated.model.Currency;
+import com.paylite.ledger.generated.model.DailySummaryResponse;
+import com.paylite.ledger.generated.model.TrialBalanceLine;
+import com.paylite.ledger.mapper.LedgerApiMapper;
+import com.paylite.ledger.security.LedgerAuthorization;
+import com.paylite.ledger.security.CurrentUserProvider;
 import com.paylite.ledger.service.ReportService;
+
 import lombok.RequiredArgsConstructor;
-import org.springframework.format.annotation.DateTimeFormat;
-import org.springframework.security.core.annotation.AuthenticationPrincipal;
-import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.RequestParam;
+
+import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.time.LocalDate;
@@ -19,19 +21,51 @@ import java.util.List;
 import java.util.UUID;
 
 @RestController
-@RequestMapping("/api/v1/ledger/reports")
 @RequiredArgsConstructor
-public class ReportController {
+@Validated
+public class ReportController implements ReportApi {
+
     private final ReportService reports;
 
-    @GetMapping("/daily-summary")
-    public DailySummaryResponse daily(@RequestParam UUID merchantId, @RequestParam Currency currency, @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date, @AuthenticationPrincipal Jwt jwt) {
-        return reports.dailySummary(merchantId, currency, date, CurrentUser.from(jwt));
+    private final LedgerApiMapper mapper;
+
+    private final CurrentUserProvider currentUserProvider;
+
+    // 1. DAILY MERCHANT SUMMARY
+
+    @Override
+    @PreAuthorize(LedgerAuthorization.READ)
+    public ResponseEntity<DailySummaryResponse> daily(
+            UUID merchantId,
+            Currency currency,
+            LocalDate date,
+            String xCorrelationId) {
+
+        var internalCurrency = mapper.toInternal(currency);
+
+        var result = reports.dailySummary(
+                merchantId,
+                internalCurrency,
+                date,
+                currentUserProvider.get()
+        );
+
+        return ResponseEntity.ok(
+                mapper.toApi(result)
+        );
     }
 
-    @GetMapping("/trial-balance")
-    @org.springframework.security.access.prepost.PreAuthorize("hasRole('PLATFORM_ADMIN')")
-    public List<TrialBalanceLine> trial() {
-        return reports.trialBalance();
+    // 2. TRIAL BALANCE REPORT
+
+    @Override
+    @PreAuthorize(LedgerAuthorization.TRIAL)
+    public ResponseEntity<List<TrialBalanceLine>> trial(
+            String xCorrelationId) {
+
+        var result = reports.trialBalance();
+
+        return ResponseEntity.ok(
+                mapper.toApiTrialBalance(result)
+        );
     }
 }

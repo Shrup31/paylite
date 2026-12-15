@@ -1,0 +1,26 @@
+{{! BOAT includes error media in produces, even for 204. Only advertise success bodies here. }}
+package {{package}};
+
+{{#imports}}import {{import}};
+{{/imports}}
+import jakarta.annotation.Generated;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.*;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+{{#operations}}
+{{>generatedAnnotation}}
+
+public interface {{classname}} {
+{{#operation}}
+
+    @RequestMapping(method = RequestMethod.{{httpMethod}}, value = "{{{path}}}"{{#hasConsumes}},
+            consumes = { {{#consumes}}"{{{mediaType}}}"{{^-last}}, {{/-last}}{{/consumes}} }{{/hasConsumes}}{{#responses}}{{#is2xx}}{{#content}},
+            produces = "application/json"{{/content}}{{/is2xx}}{{/responses}})
+    {{>responseType}} {{operationId}}(
+            {{#allParams}}{{>queryParams}}{{>pathParams}}{{>headerParams}}{{>bodyParams}}{{^-last}},
+            {{/-last}}{{/allParams}});
+{{/operation}}
+}
+{{/operations}}
