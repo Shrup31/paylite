@@ -99,11 +99,11 @@ public class UserManagementService {
             long total = users.countByMerchantId(identity.merchantId());
             var content = largeOffsetUsers.findPage(identity.merchantId(), pageable).stream()
                     .map(UserManagementService::view).toList();
-            return new UserPage(content, request.page(), request.size(), total, Math.ceilDiv(total, request.size()));
+            return new UserPage(content, request.page(), request.size(), total);
         }
         var results = users.findMerchantUsers(identity.merchantId(), null, null, pageable);
         return new UserPage(results.map(UserManagementService::view).getContent(), request.page(), request.size(),
-                results.getTotalElements(), Math.ceilDiv(results.getTotalElements(), request.size()));
+                results.getTotalElements());
     }
 
     @Transactional

@@ -82,6 +82,27 @@ class OfflineTestTokensIntegrationTest {
     }
 
     @Test
+    void fixtureExportContainsOnlyPublicMaterialAndKeepsLedgerGrantsTenantScoped() throws Exception {
+        try (var files = Files.list(directory)) {
+            assertThat(files.map(file -> file.getFileName().toString()).toList()).containsExactlyInAnyOrder(
+                    "public.pem", "platform-admin.jwt", "merchant-admin.jwt", "merchant-staff.jwt",
+                    "merchant-b-admin.jwt", "expired.jwt", "wrong-key.jwt", "insufficient-permissions.jwt");
+        }
+        var platform = decoder.decode(read("platform-admin"));
+        var admin = decoder.decode(read("merchant-admin"));
+        var staff = decoder.decode(read("merchant-staff"));
+        var other = decoder.decode(read("merchant-b-admin"));
+        assertThat(json.readTree(SignedJWT.parse(read("platform-admin")).getPayload().toBytes())
+                .required("merchantId").isNull()).isTrue();
+        assertThat(admin.getClaimAsString("merchantId")).isNotBlank()
+                .isEqualTo(staff.getClaimAsString("merchantId")).isNotEqualTo(other.getClaimAsString("merchantId"));
+        for (var authorized : List.of(platform, admin, other)) {
+            assertThat(authorized.getClaimAsStringList("permissions")).contains("LEDGER_READ");
+        }
+        assertThat(staff.getClaimAsStringList("permissions")).doesNotContain("LEDGER_READ");
+    }
+
+    @Test
     void verifierRejectsExpiredAndWrongKeyFixtures() throws Exception {
         String expired = read("expired");
         String wrongKey = read("wrong-key");
