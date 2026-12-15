@@ -1,0 +1,633 @@
+openapi: 3.0.3
+info:
+  title: PayLite AI Assistant API
+  version: 1.0.0
+  description: |
+    Module 5 (AI Assistant) REST API for PayLite.
+    Provides grounded policy RAG queries and JWT-authenticated merchant conversational
+    assistance backed by Ollama (Qwen3 4B), FAISS/ChromaDB RAG, and PayLite MCP tools
+    integrating with Module 1 (Merchant Access), Module 2 (Payments), and Module 3 (Ledger).
+
+    Authentication uses Module 1 RS256 access JWTs verified locally against Module 1's
+    configured SPKI RSA public key (`iss=paylite-merchant-access`, `aud=paylite-api`).
+    Module 5 does not expose login, refresh, logout, or invoice endpoints.
+servers:
+  - url: http://127.0.0.1:8000
+    description: Local PayLite AI Assistant service
+tags:
+  - name: Health
+    description: Service liveness check.
+  - name: RAG
+    description: Grounded PayLite policy retrieval and answer generation.
+  - name: Chat
+    description: Authenticated conversational AI agent and merchant conversation history.
+paths:
+  /health:
+    get:
+      tags:
+        - Health
+      operationId: healthCheck
+      summary: Check AI Assistant service liveness
+      description: Public lightweight health endpoint returning service readiness metadata.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Service is running.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                status: ok
+                service: PayLite AI Assistant
+
+  /api/v1/rag/query:
+    post:
+      tags:
+        - RAG
+      operationId: queryPolicies
+      summary: Query PayLite policy documents using dense RAG
+      description: |
+        Executes query normalization, BGE dense retrieval via FAISS, metadata lookup
+        from ChromaDB, Cross-Encoder reranking, and Ollama grounded generation with
+        strict citation validation.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RAGQueryRequest'
+            example:
+              question: What is PayLite's standard transaction processing fee?
+      responses:
+        '200':
+          description: Policy query processed (either grounded answer or INSUFFICIENT_CONTEXT).
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RAGQueryResponse'
+              example:
+                question: What is PayLite's standard transaction processing fee?
+                answer: The standard transaction processing fee is 1.5% plus applicable taxes. [Source 1]
+                citations:
+                  - source: PayLite_Fees_and_Charges_Policy.md
+                    page_number: null
+                    chunk_id: d53b283990989d2c_c0004
+                    source_reference: 1
+                retrieval:
+                  retrieved_chunks: 10
+                  reranked_chunks: 5
+                status: SUCCESS
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '502':
+          $ref: '#/components/responses/BadGatewayError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailableError'
+        '504':
+          $ref: '#/components/responses/GatewayTimeoutError'
+
+  /api/v1/chat:
+    post:
+      tags:
+        - Chat
+      operationId: chat
+      summary: Send a natural-language message to the PayLite AI Assistant
+      description: |
+        Verifies the Module 1 RS256 access JWT, enforces merchant-scoped conversation
+        isolation, invokes the AI agent loop with registered MCP tools (`search_policies`,
+        `get_payment_status`, `list_recent_payments`, `get_balance`, `create_refund`),
+        and forwards the caller's Bearer JWT and `X-Correlation-Id` to downstream PayLite
+        services when REST backends are enabled.
+
+        Refund execution enforces two-step server-side confirmation bound to the
+        authenticated merchant. `PLATFORM_ADMIN` tokens with null `merchantId` are denied
+        merchant-scoped operations with HTTP 403.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatRequest'
+            examples:
+              balanceQuery:
+                summary: Query merchant balance
+                value:
+                  message: What is my current balance?
+                  conversation_id: null
+              policyQuestion:
+                summary: Policy question via agent
+                value:
+                  message: What is PayLite's refund policy?
+              refundRequest:
+                summary: Initiate two-step refund
+                value:
+                  message: Refund 400.00 INR for payment a1000000-0000-4000-8000-000000000001
+                  conversation_id: 2c8a3b42-9c5d-4f6a-9a13-8f3e4f9b7c12
+      responses:
+        '200':
+          description: Agent completed the conversational turn.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatResponse'
+              examples:
+                balanceResult:
+                  summary: Successful balance retrieval
+                  value:
+                    success: true
+                    conversation_id: 2c8a3b42-9c5d-4f6a-9a13-8f3e4f9b7c12
+                    message: Your available INR balance is 2128.00.
+                    tool_calls:
+                      - tool_name: get_balance
+                        status: success
+                    citations: []
+                    pending_refund: null
+                refundConfirmationRequired:
+                  summary: Refund awaiting explicit merchant confirmation
+                  value:
+                    success: true
+                    conversation_id: 2c8a3b42-9c5d-4f6a-9a13-8f3e4f9b7c12
+                    message: Please confirm if you want to refund 400.00 INR for payment a1000000-0000-4000-8000-000000000001.
+                    tool_calls:
+                      - tool_name: create_refund
+                        status: confirmation_required
+                    citations: []
+                    pending_refund:
+                      payment_id: a1000000-0000-4000-8000-000000000001
+                      amount: '400.00'
+                      currency: INR
+                      refund_type: PARTIAL
+                      expires_at: '2026-12-15T09:05:00Z'
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '502':
+          $ref: '#/components/responses/BadGatewayError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailableError'
+        '504':
+          $ref: '#/components/responses/GatewayTimeoutError'
+
+  /api/v1/chat/history/{conversation_id}:
+    get:
+      tags:
+        - Chat
+      operationId: getChatHistory
+      summary: Retrieve conversation history for the authenticated caller
+      description: |
+        Returns bounded message history for a conversation owned by the verified
+        authenticated merchant (or owner user for null-merchant platform admin policy chats).
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: conversation_id
+          in: path
+          required: true
+          description: UUID of the conversation to retrieve.
+          schema:
+            type: string
+            format: uuid
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Conversation history returned.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatHistoryResponse'
+              example:
+                success: true
+                conversation_id: 2c8a3b42-9c5d-4f6a-9a13-8f3e4f9b7c12
+                merchant_id: 11111111-1111-4111-8111-111111111111
+                messages:
+                  - role: user
+                    content: What is my current balance?
+                    tool_name: null
+                    tool_status: null
+                    timestamp: '2026-12-15T09:00:00Z'
+                  - role: tool
+                    content: Invoked get_balance (success)
+                    tool_name: get_balance
+                    tool_status: success
+                    timestamp: '2026-12-15T09:00:01Z'
+                  - role: assistant
+                    content: Your available INR balance is 2128.00.
+                    tool_name: null
+                    tool_status: null
+                    timestamp: '2026-12-15T09:00:02Z'
+                has_pending_refund: false
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+        '422':
+          $ref: '#/components/responses/ValidationError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailableError'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        RS256 access JWT issued by Module 1 (`paylite-merchant-access`, audience `paylite-api`).
+        Required claims: `userId`, `merchantId` (nullable only for `PLATFORM_ADMIN`),
+        `role`, `permissions`, `iss`, `aud`, `iat`, `exp`.
+
+  parameters:
+    CorrelationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      description: |
+        Optional caller correlation identifier matching `[A-Za-z0-9._-]{1,64}`.
+        Preserved across downstream calls and echoed in response headers; a UUID4
+        is generated if absent or invalid.
+      schema:
+        type: string
+        pattern: '^[A-Za-z0-9._-]{1,64}$'
+
+  headers:
+    CorrelationId:
+      description: Accepted or generated request correlation identifier.
+      schema:
+        type: string
+
+  responses:
+    UnauthorizedError:
+      description: Missing, malformed, expired, or unverified Bearer JWT.
+      headers:
+        WWW-Authenticate:
+          description: Bearer authentication challenge.
+          schema:
+            type: string
+            example: Bearer
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            detail: Invalid or expired authentication token.
+    ForbiddenError:
+      description: Missing required permission grant, missing merchant scope, or cross-merchant access denied.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            detail: Permission 'REFUND_CREATE' is required for this operation.
+    NotFoundError:
+      description: Requested conversation was not found.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            detail: Conversation '00000000-0000-4000-8000-000000000999' was not found.
+    ValidationError:
+      description: Request payload, query/path validation, or UUID format check failed.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ValidationOrDomainErrorResponse'
+    BadGatewayError:
+      description: LLM, retrieval pipeline, MCP execution, or downstream PayLite service returned an invalid response.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            detail: Downstream PayLite service returned an unexpected response.
+    ServiceUnavailableError:
+      description: Chat/RAG/auth service not initialized, or Ollama/MCP/downstream service unavailable.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            detail: Downstream PayLite service is temporarily unavailable.
+    GatewayTimeoutError:
+      description: LLM or downstream PayLite HTTP request timed out.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            detail: Upstream service timed out. Please try again.
+
+  schemas:
+    HealthResponse:
+      type: object
+      required:
+        - status
+        - service
+      properties:
+        status:
+          type: string
+          example: ok
+        service:
+          type: string
+          example: PayLite AI Assistant
+
+    QueryStatus:
+      type: string
+      enum:
+        - SUCCESS
+        - INSUFFICIENT_CONTEXT
+        - ERROR
+
+    RAGQueryRequest:
+      type: object
+      required:
+        - question
+      properties:
+        question:
+          type: string
+          minLength: 1
+          description: Non-empty natural-language PayLite policy question.
+
+    Citation:
+      type: object
+      required:
+        - source
+        - chunk_id
+        - source_reference
+      properties:
+        source:
+          type: string
+        page_number:
+          type: integer
+          minimum: 1
+          nullable: true
+        chunk_id:
+          type: string
+        source_reference:
+          type: integer
+          minimum: 1
+
+    RetrievalSummary:
+      type: object
+      required:
+        - retrieved_chunks
+        - reranked_chunks
+      properties:
+        retrieved_chunks:
+          type: integer
+          minimum: 0
+        reranked_chunks:
+          type: integer
+          minimum: 0
+
+    RAGQueryResponse:
+      type: object
+      required:
+        - question
+        - answer
+        - citations
+        - retrieval
+        - status
+      properties:
+        question:
+          type: string
+        answer:
+          type: string
+        citations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Citation'
+        retrieval:
+          $ref: '#/components/schemas/RetrievalSummary'
+        status:
+          $ref: '#/components/schemas/QueryStatus'
+
+    ChatRequest:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string
+          minLength: 1
+          description: Non-empty merchant natural-language message.
+        conversation_id:
+          type: string
+          nullable: true
+          description: Optional existing conversation UUID to continue.
+
+    ToolCallSummary:
+      type: object
+      required:
+        - tool_name
+        - status
+      properties:
+        tool_name:
+          type: string
+        status:
+          type: string
+
+    ChatCitation:
+      type: object
+      required:
+        - source
+        - chunk_id
+        - source_reference
+      properties:
+        source:
+          type: string
+        page_number:
+          type: integer
+          nullable: true
+        chunk_id:
+          type: string
+        source_reference:
+          type: integer
+          minimum: 1
+
+    PendingRefundSummary:
+      type: object
+      required:
+        - payment_id
+        - amount
+        - currency
+        - refund_type
+        - expires_at
+      properties:
+        payment_id:
+          type: string
+        amount:
+          type: string
+        currency:
+          type: string
+        refund_type:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+
+    ChatResponse:
+      type: object
+      required:
+        - success
+        - conversation_id
+        - message
+        - tool_calls
+        - citations
+      properties:
+        success:
+          type: boolean
+          default: true
+        conversation_id:
+          type: string
+          format: uuid
+        message:
+          type: string
+        tool_calls:
+          type: array
+          items:
+            $ref: '#/components/schemas/ToolCallSummary'
+        citations:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChatCitation'
+        pending_refund:
+          $ref: '#/components/schemas/PendingRefundSummary'
+          nullable: true
+
+    ChatHistoryMessage:
+      type: object
+      required:
+        - role
+        - content
+        - timestamp
+      properties:
+        role:
+          type: string
+        content:
+          type: string
+        tool_name:
+          type: string
+          nullable: true
+        tool_status:
+          type: string
+          nullable: true
+        timestamp:
+          type: string
+          format: date-time
+
+    ChatHistoryResponse:
+      type: object
+      required:
+        - success
+        - conversation_id
+        - messages
+        - has_pending_refund
+      properties:
+        success:
+          type: boolean
+          default: true
+        conversation_id:
+          type: string
+          format: uuid
+        merchant_id:
+          type: string
+          format: uuid
+          nullable: true
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChatHistoryMessage'
+        has_pending_refund:
+          type: boolean
+          default: false
+
+    ErrorResponse:
+      type: object
+      required:
+        - detail
+      properties:
+        detail:
+          type: string
+
+    ValidationErrorItem:
+      type: object
+      required:
+        - loc
+        - msg
+        - type
+      properties:
+        loc:
+          type: array
+          items:
+            oneOf:
+              - type: string
+              - type: integer
+        msg:
+          type: string
+        type:
+          type: string
+
+    HTTPValidationError:
+      type: object
+      required:
+        - detail
+      properties:
+        detail:
+          type: array
+          items:
+            $ref: '#/components/schemas/ValidationErrorItem'
+
+    ValidationOrDomainErrorResponse:
+      oneOf:
+        - $ref: '#/components/schemas/ErrorResponse'
+        - $ref: '#/components/schemas/HTTPValidationError'
