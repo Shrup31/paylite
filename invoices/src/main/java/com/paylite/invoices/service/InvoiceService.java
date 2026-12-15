@@ -180,7 +180,7 @@ public class InvoiceService {
         PaymentClient.PaymentResult result = paymentClient.pay(new PaymentClient.PaymentRequest(
                 invoice.getId(),
                 invoice.getMerchantId(),
-                invoice.getId().toString(),
+                invoice.getInvoiceNumber(),
                 invoice.getTotal(),
                 invoice.getCurrency(),
                 request.method(),
