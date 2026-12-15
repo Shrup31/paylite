@@ -11,9 +11,11 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 
 import java.math.BigDecimal;
 import java.time.Duration;
+import java.util.Map;
 import java.util.UUID;
 
 @Component
@@ -111,7 +113,7 @@ public class RestLedgerClient implements LedgerClient {
         );
     }
 
-    // Send the transaction and retrieve its Ledger reference.
+    // Sends the transaction and retrieves its Ledger reference.
     private UUID postTransaction(
             String endpoint,
             String idempotencyKey,
@@ -119,7 +121,8 @@ public class RestLedgerClient implements LedgerClient {
     ) {
         String correlationId = MDC.get("correlationId");
 
-        if (correlationId == null || correlationId.isBlank()) {
+        if (correlationId == null
+                || !correlationId.matches("[A-Za-z0-9._-]{1,64}")) {
             correlationId = UUID.randomUUID().toString();
         }
 
@@ -127,8 +130,7 @@ public class RestLedgerClient implements LedgerClient {
             LedgerResponse response = restClient.post()
                     .uri(endpoint)
                     .contentType(MediaType.APPLICATION_JSON)
-                    .headers(headers ->
-                            headers.setBearerAuth(serviceToken))
+                    .header("X-Internal-Token", serviceToken)
                     .header("Idempotency-Key", idempotencyKey)
                     .header("X-Correlation-Id", correlationId)
                     .body(request)
@@ -142,12 +144,42 @@ public class RestLedgerClient implements LedgerClient {
 
             return response.transactionId();
 
+        } catch (RestClientResponseException exception) {
+
+            if ("/api/v1/ledger/refund".equals(endpoint)
+                    && exception.getStatusCode().value() == 422
+                    && isInsufficientBalance(exception)) {
+
+                throw new PaymentException(
+                        HttpStatus.UNPROCESSABLE_ENTITY,
+                        "INSUFFICIENT_BALANCE",
+                        "Merchant balance is insufficient for this refund."
+                );
+            }
+
+            throw ledgerUnavailable();
+
         } catch (RestClientException _) {
             throw ledgerUnavailable();
         }
     }
 
-    // Return a consistent error without exposing internal details.
+    // Recognizes only the definitive Ledger rejection defined by the contract.
+    private boolean isInsufficientBalance(
+            RestClientResponseException exception
+    ) {
+        try {
+            Map<?, ?> body = exception.getResponseBodyAs(Map.class);
+
+            return body != null
+                    && "INSUFFICIENT_BALANCE".equals(body.get("code"));
+
+        } catch (RuntimeException _) {
+            return false;
+        }
+    }
+
+    // Returns a consistent error without exposing internal details.
     private PaymentException ledgerUnavailable() {
         return new PaymentException(
                 HttpStatus.SERVICE_UNAVAILABLE,

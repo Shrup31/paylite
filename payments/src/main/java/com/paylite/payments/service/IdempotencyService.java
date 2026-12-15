@@ -9,14 +9,15 @@ import com.paylite.payments.repository.IdempotencyKeyRepository;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
-
-import java.util.Locale;
 import org.springframework.stereotype.Service;
+
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -85,10 +86,29 @@ public class IdempotencyService {
                 requestFingerprint
         )
                 .filter(IdempotencyKey::isCompleted)
-                .map(idempotencyRecord -> objectMapper.readValue(
-                        idempotencyRecord.getResponseBody(),
-                        responseType
-                ));
+                .map(idempotencyRecord -> {
+
+                    if (operation == IdempotencyOperation.REFUND
+                            && Integer.valueOf(422).equals(
+                            idempotencyRecord.getHttpStatus()
+                    )) {
+
+                        var error = objectMapper.readTree(
+                                idempotencyRecord.getResponseBody()
+                        );
+
+                        throw new PaymentException(
+                                HttpStatus.UNPROCESSABLE_ENTITY,
+                                error.path("code").asText(),
+                                error.path("detail").asText()
+                        );
+                    }
+
+                    return objectMapper.readValue(
+                            idempotencyRecord.getResponseBody(),
+                            responseType
+                    );
+                });
     }
 
     // Reserves an idempotency key before external processing.
@@ -149,6 +169,21 @@ public class IdempotencyService {
         repository.saveAndFlush(idempotencyRecord);
     }
 
+    // Persists a definitive refund rejection for subsequent replay.
+    public void completeRefundRejection(
+            IdempotencyKey operation,
+            PaymentException exception
+    ) {
+        completeOperation(
+                operation,
+                Map.of(
+                        "code", exception.getCode(),
+                        "detail", exception.getMessage()
+                ),
+                exception.getStatus().value()
+        );
+    }
+
     // Stores a completed response for existing payment workflows.
     public void saveResponse(
             String key,
@@ -177,21 +212,36 @@ public class IdempotencyService {
     }
 
     // Maps only the merchant-scoped idempotency constraint violation.
-    private IdempotencyKey persistNewRecord(IdempotencyKey idempotencyRecord) {
+    private IdempotencyKey persistNewRecord(
+            IdempotencyKey idempotencyRecord
+    ) {
         try {
             return repository.saveAndFlush(idempotencyRecord);
+
         } catch (DataIntegrityViolationException exception) {
-            for (Throwable cause = exception; cause != null; cause = cause.getCause()) {
-                if (cause instanceof org.hibernate.exception.ConstraintViolationException violation) {
+
+            for (Throwable cause = exception;
+                 cause != null;
+                 cause = cause.getCause()) {
+
+                if (cause instanceof
+                        org.hibernate.exception.ConstraintViolationException violation) {
+
                     String name = violation.getConstraintName();
-                    if (name != null && name.toLowerCase(Locale.ROOT)
+
+                    if (name != null
+                            && name.toLowerCase(Locale.ROOT)
                             .contains("uk_idempotency_merchant_key_operation")) {
-                        throw new PaymentException(HttpStatus.CONFLICT,
+
+                        throw new PaymentException(
+                                HttpStatus.CONFLICT,
                                 "IDEMPOTENCY_CONFLICT",
-                                "The key was already used for a different request.");
+                                "The key was already used for a different request."
+                        );
                     }
                 }
             }
+
             throw exception;
         }
     }
@@ -199,7 +249,8 @@ public class IdempotencyService {
     // Validates the supplied idempotency key.
     private void validateKey(String key) {
 
-        if (key == null || key.isBlank()
+        if (key == null
+                || key.isBlank()
                 || key.length() > 255) {
 
             throw new PaymentException(
