@@ -32,7 +32,7 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
         String correlationId = request.getHeader(HEADER);
 
         if (correlationId == null
-                || !correlationId.matches("[A-Za-z0-9._-]{1,100}")) {
+                || !correlationId.matches("[A-Za-z0-9._-]{1,64}")) {
             correlationId = UUID.randomUUID().toString();
         }
 

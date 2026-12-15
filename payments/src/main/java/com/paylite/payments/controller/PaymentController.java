@@ -1,25 +1,26 @@
 package com.paylite.payments.controller;
 
-import com.paylite.payments.dto.*;
-import com.paylite.payments.entity.PaymentStatus;
+import com.paylite.payments.exception.PaymentException;
+import com.paylite.payments.generated.api.PaymentsApi;
+import com.paylite.payments.generated.dto.*;
+import com.paylite.payments.mapper.PaymentDtoMapper;
 import com.paylite.payments.service.*;
 import com.paylite.security.context.MerchantContext;
 
-import jakarta.validation.Valid;
-import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import jakarta.servlet.http.HttpServletRequest;
 
-import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.math.BigDecimal;
-import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 
 @RestController
-@RequestMapping("/api/payments")
-public class PaymentController {
+public class PaymentController implements PaymentsApi {
 
     private final PaymentService paymentService;
     private final PaymentConfirmationService paymentConfirmationService;
@@ -27,6 +28,7 @@ public class PaymentController {
     private final PaymentHistoryService paymentHistoryService;
     private final PaymentRefundService paymentRefundService;
     private final MerchantContext merchantContext;
+    private final PaymentDtoMapper paymentDtoMapper;
 
     public PaymentController(
             PaymentService paymentService,
@@ -34,7 +36,8 @@ public class PaymentController {
             PaymentCancellationService paymentCancellationService,
             PaymentHistoryService paymentHistoryService,
             PaymentRefundService paymentRefundService,
-            MerchantContext merchantContext
+            MerchantContext merchantContext,
+            PaymentDtoMapper paymentDtoMapper
     ) {
         this.paymentService = paymentService;
         this.paymentConfirmationService = paymentConfirmationService;
@@ -42,132 +45,178 @@ public class PaymentController {
         this.paymentHistoryService = paymentHistoryService;
         this.paymentRefundService = paymentRefundService;
         this.merchantContext = merchantContext;
+        this.paymentDtoMapper = paymentDtoMapper;
     }
 
-    // Initiate a payment for the authenticated merchant.
-    @PostMapping
-    @ApiResponse(responseCode = "201", description = "Payment created")
+    @Override
     public ResponseEntity<CreatePaymentResponse> createPayment(
-            @Valid @RequestBody CreatePaymentRequest request,
-            @RequestHeader("Idempotency-Key") String idempotencyKey
+            String idempotencyKey,
+            CreatePaymentRequest createPaymentRequest,
+            String xCorrelationId
     ) {
         UUID merchantId = merchantContext.getMerchantId();
 
-        CreatePaymentResponse response = paymentService.createPayment(
+        var request = paymentDtoMapper.toCreateRequest(
+                createPaymentRequest
+        );
+
+        var response = paymentService.createPayment(
                 merchantId,
                 request,
                 idempotencyKey
         );
 
-        return ResponseEntity.status(HttpStatus.CREATED).body(response);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(paymentDtoMapper.toCreateResponse(response));
     }
 
-    // Confirm an existing merchant payment.
-    @PostMapping("/{paymentId}/confirm")
+    @Override
     public ResponseEntity<ConfirmPaymentResponse> confirmPayment(
-            @PathVariable UUID paymentId,
-            @Valid @RequestBody ConfirmPaymentRequest request,
-            @RequestHeader("Idempotency-Key") String idempotencyKey
+            UUID paymentId,
+            String idempotencyKey,
+            ConfirmPaymentRequest confirmPaymentRequest,
+            String xCorrelationId
     ) {
         UUID merchantId = merchantContext.getMerchantId();
 
-        ConfirmPaymentResponse response =
-                paymentConfirmationService.confirmPayment(
-                        merchantId,
-                        paymentId,
-                        request,
-                        idempotencyKey
-                );
+        var request = paymentDtoMapper.toConfirmRequest(
+                confirmPaymentRequest
+        );
 
-        return ResponseEntity.ok(response);
+        var response = paymentConfirmationService.confirmPayment(
+                merchantId,
+                paymentId,
+                request,
+                idempotencyKey
+        );
+
+        return ResponseEntity.ok(
+                paymentDtoMapper.toConfirmResponse(response)
+        );
     }
 
-    // Cancel an eligible merchant payment.
-    @PostMapping("/{paymentId}/cancel")
+    @Override
     public ResponseEntity<CancelPaymentResponse> cancelPayment(
-            @PathVariable UUID paymentId
+            UUID paymentId,
+            String xCorrelationId
     ) {
         UUID merchantId = merchantContext.getMerchantId();
 
-        CancelPaymentResponse response =
-                paymentCancellationService.cancelPayment(
-                        merchantId,
-                        paymentId
-                );
+        var response = paymentCancellationService.cancelPayment(
+                merchantId,
+                paymentId
+        );
 
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok(
+                paymentDtoMapper.toCancelResponse(response)
+        );
     }
 
-    // Retrieve an individual merchant payment.
-    @GetMapping("/{paymentId}")
+    @Override
     public ResponseEntity<PaymentHistoryResponse> getPayment(
-            @PathVariable UUID paymentId
+            UUID paymentId,
+            String xCorrelationId
     ) {
         UUID merchantId = merchantContext.getMerchantId();
 
+        var response = paymentHistoryService.getPayment(
+                merchantId,
+                paymentId
+        );
+
         return ResponseEntity.ok(
-                paymentHistoryService.getPayment(
-                        merchantId,
-                        paymentId
-                )
+                paymentDtoMapper.toHistoryResponse(response)
         );
     }
 
-    // Retrieve filtered, sorted and paginated merchant payment history.
-    @GetMapping
-    public ResponseEntity<PageResponse<PaymentHistoryResponse>> getPaymentHistory(
-            @RequestParam(required = false) PaymentStatus status,
-
-            @RequestParam(required = false)
-            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
-            Instant fromDate,
-
-            @RequestParam(required = false)
-            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME)
-            Instant toDate,
-
-            @RequestParam(required = false) BigDecimal minAmount,
-            @RequestParam(required = false) BigDecimal maxAmount,
-            @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size,
-            @RequestParam(defaultValue = "createdAt") String sortBy,
-            @RequestParam(defaultValue = "desc") String sortDirection
+    @Override
+    public ResponseEntity<PaymentHistoryPage> getPaymentHistory(
+            String xCorrelationId,
+            PaymentStatus status,
+            OffsetDateTime fromDate,
+            OffsetDateTime toDate,
+            BigDecimal minAmount,
+            BigDecimal maxAmount,
+            Integer page,
+            Integer size,
+            String sort,
+            String sortBy,
+            String sortDirection
     ) {
         UUID merchantId = merchantContext.getMerchantId();
 
-        return ResponseEntity.ok(
-                paymentHistoryService.getPaymentHistory(
-                        merchantId,
-                        status,
-                        fromDate,
-                        toDate,
-                        minAmount,
-                        maxAmount,
-                        page,
-                        size,
-                        sortBy,
-                        sortDirection
-                )
-        );
-    }
+        ServletRequestAttributes attributes =
+                (ServletRequestAttributes)
+                        RequestContextHolder.currentRequestAttributes();
 
-    // Process a full or partial refund for a captured payment.
-    @PostMapping("/{paymentId}/refund")
-    public ResponseEntity<RefundResponse> refundPayment(
-            @PathVariable UUID paymentId,
-            @Valid @RequestBody RefundRequest request,
-            @RequestHeader("Idempotency-Key") String idempotencyKey
-    ) {
-        UUID merchantId = merchantContext.getMerchantId();
+        HttpServletRequest request = attributes.getRequest();
 
-        RefundResponse response =
-                paymentRefundService.refundPayment(
-                        merchantId,
-                        paymentId,
-                        request,
-                        idempotencyKey
+        String[] sortValues = request.getParameterValues("sort");
+
+        if (sortValues != null && sortValues.length > 1) {
+            throw new PaymentException(
+                    HttpStatus.BAD_REQUEST,
+                    "INVALID_FILTER",
+                    "Only one sort parameter is allowed."
+            );
+        }
+
+        // Canonical sorting takes precedence over legacy parameters.
+        if (sort != null) {
+            String[] parts = sort.split(",", -1);
+
+            if (parts.length != 2) {
+                throw new PaymentException(
+                        HttpStatus.BAD_REQUEST,
+                        "INVALID_FILTER",
+                        "Sort must use field,direction format."
                 );
+            }
 
-        return ResponseEntity.ok(response);
+            sortBy = parts[0];
+            sortDirection = parts[1];
+        }
+
+        var response = paymentHistoryService.getPaymentHistory(
+                merchantId,
+                paymentDtoMapper.toDomainStatus(status),
+                paymentDtoMapper.toInstant(fromDate),
+                paymentDtoMapper.toInstant(toDate),
+                minAmount,
+                maxAmount,
+                page,
+                size,
+                sortBy,
+                sortDirection
+        );
+
+        return ResponseEntity.ok(
+                paymentDtoMapper.toHistoryPage(response)
+        );
+    }
+
+    @Override
+    public ResponseEntity<RefundResponse> refundPayment(
+            UUID paymentId,
+            String idempotencyKey,
+            RefundRequest refundRequest,
+            String xCorrelationId
+    ) {
+        UUID merchantId = merchantContext.getMerchantId();
+
+        var request = paymentDtoMapper.toRefundRequest(
+                refundRequest
+        );
+
+        var response = paymentRefundService.refundPayment(
+                merchantId,
+                paymentId,
+                request,
+                idempotencyKey
+        );
+
+        return ResponseEntity.ok(
+                paymentDtoMapper.toRefundResponse(response)
+        );
     }
 }
