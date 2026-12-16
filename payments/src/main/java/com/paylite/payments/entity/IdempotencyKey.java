@@ -16,7 +16,7 @@ public class IdempotencyKey {
 
     @Column(name = "merchant_id", nullable = false, updatable = false)
     private UUID merchantId;
-
+    //incoming idempotency key
     @Column(name = "idempotency_key", nullable = false)
     private String key;
 
@@ -26,7 +26,7 @@ public class IdempotencyKey {
 
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "payment_id", nullable = false)
-    private Payment payment;
+    private Payment payment;//navigation property
 
     @Column(name = "request_fingerprint", length = 64)
     private String requestFingerprint;

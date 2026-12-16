@@ -85,9 +85,9 @@ public class IdempotencyService {
                 operation,
                 requestFingerprint
         )
-                .filter(IdempotencyKey::isCompleted)
+                .filter(IdempotencyKey::isCompleted)//method ref
                 .map(idempotencyRecord -> {
-
+                    //Refund rejected by the ledger
                     if (operation == IdempotencyOperation.REFUND
                             && Integer.valueOf(422).equals(
                             idempotencyRecord.getHttpStatus()
@@ -103,7 +103,8 @@ public class IdempotencyService {
                                 error.path("detail").asText()
                         );
                     }
-
+                    //json to response type
+                    //Serialization
                     return objectMapper.readValue(
                             idempotencyRecord.getResponseBody(),
                             responseType
