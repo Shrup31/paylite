@@ -20,6 +20,11 @@ public interface PaymentClient {
             String expiryYear,
             String cvv,
             String upiId) {
+
+        @Override
+        public String toString() {
+            return "PaymentRequest[invoiceId=" + invoiceId + ", method=" + method + "]";
+        }
     }
 
     record PaymentResult(UUID paymentId, PaymentStatus status, String code) {

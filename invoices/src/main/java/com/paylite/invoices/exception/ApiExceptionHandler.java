@@ -2,6 +2,7 @@ package com.paylite.invoices.exception;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
+import org.slf4j.MDC;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -33,7 +34,7 @@ public class ApiExceptionHandler {
                 errors.putIfAbsent(error.getField(), error.getDefaultMessage()));
         ProblemDetail detail = createProblem(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
                 "One or more request fields are invalid", request.getRequestURI());
-        detail.setProperty("errors", errors);
+        detail.setProperty("fieldErrors", errors);
         return ResponseEntity.badRequest().body(detail);
     }
 
@@ -67,8 +68,10 @@ public class ApiExceptionHandler {
         ProblemDetail detail = ProblemDetail.forStatusAndDetail(status, message);
         detail.setType(URI.create("about:blank"));
         detail.setTitle(status.getReasonPhrase());
-        detail.setInstance(URI.create(path));
+        detail.setInstance(URI.create(path.replaceAll(
+                "(/api/public/payment-links/)[^/?]+", "$1redacted")));
         detail.setProperty("code", code);
+        detail.setProperty("correlationId", MDC.get("correlationId"));
         return detail;
     }
 }

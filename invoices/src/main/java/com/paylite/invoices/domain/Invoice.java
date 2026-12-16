@@ -67,6 +67,9 @@ public class Invoice {
     @Column(name = "last_payment_failure_code", length = 80)
     private String lastPaymentFailureCode;
 
+    @Column(name = "payment_outcome_unresolved", nullable = false)
+    private boolean paymentOutcomeUnresolved;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -134,11 +137,23 @@ public class Invoice {
         status = status.pay();
         this.paymentId = paymentId;
         this.lastPaymentFailureCode = null;
+        this.paymentOutcomeUnresolved = false;
         touch();
     }
 
     public void recordPaymentFailure(String failureCode) {
         this.lastPaymentFailureCode = failureCode;
+        this.paymentOutcomeUnresolved = false;
+        touch();
+    }
+
+    public void markPaymentOutcomeUnresolved() {
+        this.paymentOutcomeUnresolved = true;
+        touch();
+    }
+
+    public void resolvePaymentOutcome() {
+        this.paymentOutcomeUnresolved = false;
         touch();
     }
 
@@ -223,6 +238,10 @@ public class Invoice {
 
     public String getLastPaymentFailureCode() {
         return lastPaymentFailureCode;
+    }
+
+    public boolean isPaymentOutcomeUnresolved() {
+        return paymentOutcomeUnresolved;
     }
 
     public Instant getCreatedAt() {

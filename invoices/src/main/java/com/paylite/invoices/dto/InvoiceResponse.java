@@ -10,6 +10,7 @@ import java.util.UUID;
 
 public record InvoiceResponse(
         UUID id,
+        String invoiceNumber,
         String customerName,
         String customerEmail,
         String currency,

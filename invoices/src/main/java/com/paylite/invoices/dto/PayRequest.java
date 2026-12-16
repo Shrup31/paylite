@@ -27,4 +27,9 @@ public record PayRequest(
         }
         return false;
     }
+
+    @Override
+    public String toString() {
+        return "PayRequest[method=" + method + "]";
+    }
 }

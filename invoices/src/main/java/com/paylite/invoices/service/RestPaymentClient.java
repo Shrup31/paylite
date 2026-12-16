@@ -9,6 +9,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
 import org.slf4j.MDC;
 
 import java.util.UUID;
@@ -61,6 +62,30 @@ public class RestPaymentClient implements PaymentClient {
                     result.status(),
                     result.code());
 
+        } catch (RestClientResponseException exception) {
+            int status = exception.getStatusCode().value();
+            if (status == 400) {
+                throw new ApiException(
+                        HttpStatus.BAD_REQUEST,
+                        "PAYMENT_REQUEST_INVALID",
+                        "Payment request is invalid");
+            }
+            if (status == 409) {
+                throw new ApiException(
+                        HttpStatus.CONFLICT,
+                        "PAYMENT_OPERATION_CONFLICT",
+                        "Payment conflicts with an existing operation");
+            }
+            if (status == 401 || status == 403) {
+                throw new ApiException(
+                        HttpStatus.SERVICE_UNAVAILABLE,
+                        "PAYMENT_SERVICE_AUTH_REJECTED",
+                        "Payment service could not authenticate the request");
+            }
+            throw new ApiException(
+                    HttpStatus.SERVICE_UNAVAILABLE,
+                    "PAYMENT_SERVICE_UNAVAILABLE",
+                    "Payment service could not complete the request");
         } catch (RestClientException exception) {
             throw new ApiException(
                     HttpStatus.SERVICE_UNAVAILABLE,
