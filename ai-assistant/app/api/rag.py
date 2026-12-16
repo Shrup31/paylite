@@ -4,6 +4,9 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 
+from app.auth.auth_context import AuthContext
+from app.auth.dependencies import get_current_auth_context
+
 from app.llm.llm_client import (
     LLMConnectionError,
     LLMError,
@@ -80,6 +83,7 @@ def query_policies(
 @router.post("/search", response_model=RAGRetrievalResult)
 def search_policies(
     payload: RAGQueryRequest,
+    _: AuthContext = Depends(get_current_auth_context),
     service: QueryService = Depends(get_query_service),
 ) -> RAGRetrievalResult:
     """Return source excerpts even when the language model is offline."""

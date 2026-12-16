@@ -332,7 +332,12 @@ async def test_concurrent_users_isolate_jwts_and_never_expose_token_to_llm(tmp_p
         def chat_structured(self, messages, schema_model, **kwargs):
             for msg in messages:
                 captured_prompts.append(str(msg.get("content", "")))
-            if any("Invoked get_balance" in str(m.get("content", "")) or "available_balance" in str(m.get("content", "")) for m in messages):
+            if any(
+                m.get("role") == "tool"
+                or "Invoked get_balance" in str(m.get("content", ""))
+                or "available_balance" in str(m.get("content", ""))
+                for m in messages
+            ):
                 return AgentDecision(action="final_response", response="Balance retrieved.")
             return AgentDecision(action="tool_call", tool_name="get_balance", arguments={"currency": "INR"})
 

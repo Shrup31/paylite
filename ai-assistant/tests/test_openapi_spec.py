@@ -55,6 +55,7 @@ def test_live_fastapi_openapi_routes_and_schemas() -> None:
     assert live_routes == {
         "/health": {"get"},
         "/api/v1/rag/query": {"post"},
+        "/api/v1/rag/search": {"post"},
         "/api/v1/chat": {"post"},
         "/api/v1/chat/history/{conversation_id}": {"get"},
     }

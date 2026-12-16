@@ -7,7 +7,7 @@ from typing import Any, Literal
 from urllib.parse import urlparse
 from urllib.request import url2pathname
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, PrivateAttr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parents[2]
@@ -15,6 +15,12 @@ BASE_DIR = Path(__file__).resolve().parents[2]
 
 class Settings(BaseSettings):
     """Centralized application settings loaded from environment variables."""
+
+    _explicit_init_fields: frozenset[str] = PrivateAttr(default_factory=frozenset)
+
+    def __init__(self, **data: Any) -> None:
+        super().__init__(**data)
+        self._explicit_init_fields = frozenset(data.keys())
 
     model_config = SettingsConfigDict(
         env_file=str(BASE_DIR / ".env"),
@@ -97,6 +103,7 @@ class Settings(BaseSettings):
     payments_api_url: str = Field(default="http://localhost:8082")
     ledger_api_url: str = Field(default="http://localhost:8083")
     invoices_api_url: str = Field(default="http://localhost:8086")
+    backend_api_timeout: float = Field(default=10.0, gt=0.0)
 
     @field_validator(
         "min_similarity_score",
@@ -182,14 +189,39 @@ class Settings(BaseSettings):
     @property
     def resolved_jwt_public_key_path(self) -> Path | None:
         """Absolute path to Module 1's SPKI RSA public PEM file, if configured."""
+        alias_explicit = (
+            "paylite_jwt_public_key_location" in self._explicit_init_fields
+            and "jwt_public_key_path" not in self._explicit_init_fields
+        )
+        if alias_explicit:
+            alias = self.paylite_jwt_public_key_location.strip()
+            return self.resolve_path(self._normalize_public_key_location(alias)) if alias else None
+
         configured = self.jwt_public_key_path
         if configured is None:
-            alias = os.getenv("PAYLITE_JWT_PUBLIC_KEY_LOCATION", "").strip()
+            alias = (
+                self.paylite_jwt_public_key_location
+                or os.getenv("PAYLITE_JWT_PUBLIC_KEY_LOCATION", "")
+            ).strip()
             if alias:
                 configured = self._normalize_public_key_location(alias)
         if configured is None:
             return None
         return self.resolve_path(configured)
+
+    @property
+    def resolved_jwt_issuer(self) -> str:
+        """Return effective JWT issuer (`JWT_ISSUER`, falling back to `PAYLITE_JWT_ISSUER`)."""
+        if self.jwt_issuer != "paylite-merchant-access":
+            return self.jwt_issuer
+        return self.paylite_jwt_issuer.strip() or self.jwt_issuer
+
+    @property
+    def resolved_jwt_audience(self) -> str:
+        """Return effective JWT audience (`JWT_AUDIENCE`, falling back to `PAYLITE_JWT_AUDIENCE`)."""
+        if self.jwt_audience != "paylite-api":
+            return self.jwt_audience
+        return self.paylite_jwt_audience.strip() or self.jwt_audience
 
     @property
     def normalized_jwt_public_key_pem(self) -> str | None:

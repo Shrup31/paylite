@@ -8,7 +8,8 @@ from fastapi.testclient import TestClient
 from app.agent.agent import PayLiteAgent
 from app.agent.conversation_manager import InMemoryConversationManager
 from app.agent.tool_selector import AgentDecision, FinalAgentResponse
-from app.auth.auth_context import StaticAuthContextProvider
+from app.auth.auth_context import RequestScopedAuthContextProvider, StaticAuthContextProvider
+from app.auth.jwt_handler import JWTVerifier
 from app.clients.ledger_client import MockLedgerClient
 from app.clients.payment_client import MockPaymentClient
 from app.config.settings import Settings
@@ -278,18 +279,28 @@ def test_chat_api_empty_final_synthesis_and_malformed_llm_return_502_not_fake_20
             FinalAgentResponse(response="", cited_sources=[]),
         ]
     )
-    app_empty, _, _ = _make_chat_app(tmp_path / "empty_final", llm_empty_final)
+    app_empty, kp_empty, _ = _make_chat_app(tmp_path / "empty_final", llm_empty_final)
+    empty_headers = {"Authorization": f"Bearer {issue_test_jwt(kp_empty, merchant_id=MERCHANT_1_ID)}"}
     with TestClient(app_empty, base_url="http://127.0.0.1:8000") as client:
-        resp = client.post("/api/v1/chat", json={"message": "what is settlement chargers?"})
+        resp = client.post(
+            "/api/v1/chat",
+            json={"message": "what is settlement chargers?"},
+            headers=empty_headers,
+        )
         assert resp.status_code == 502
 
     # Malformed LLM response returns HTTP 502 without leaking internal error text.
-    app_bad_llm, _, _ = _make_chat_app(
+    app_bad_llm, kp_bad, _ = _make_chat_app(
         tmp_path / "bad_llm",
         MockOllamaAgentClient(exc=LLMResponseError("secret internal parse stacktrace")),
     )
+    bad_headers = {"Authorization": f"Bearer {issue_test_jwt(kp_bad, merchant_id=MERCHANT_1_ID)}"}
     with TestClient(app_bad_llm, base_url="http://127.0.0.1:8000") as client:
-        resp = client.post("/api/v1/chat", json={"message": "What is my balance?"})
+        resp = client.post(
+            "/api/v1/chat",
+            json={"message": "What is my balance?"},
+            headers=bad_headers,
+        )
         assert resp.status_code == 502
         assert "secret internal" not in resp.text
 
@@ -318,6 +329,7 @@ def test_merchant_jwt_chat_and_history_isolation(tmp_path: Path) -> None:
 
     query = StubQueryService()
     query.llm_client = MockOllamaAgentClient(decisions=[
+        AgentDecision(action="tool_call", tool_name="get_balance", arguments={"currency": "INR"}),
         AgentDecision(action="tool_call", tool_name="get_balance", arguments={"currency": "INR"}),
         AgentDecision(action="final_response", response="Balance checked."),
     ])

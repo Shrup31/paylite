@@ -287,3 +287,60 @@ def test_bearer_authentication_dependency_responses(tmp_path: Path) -> None:
         unconf_client.get("/protected", headers={"Authorization": f"Bearer {valid}"}).status_code
         == 503
     )
+
+
+def test_invalid_pem_and_paylite_public_key_location_compatibility(tmp_path: Path) -> None:
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    from app.auth import (
+        JWTAuthenticationError as ExportedJWTAuthError,
+        JWTConfigurationError as ExportedJWTConfigError,
+        JWTVerifier as ExportedJWTVerifier,
+        load_rsa_public_key as exported_load_key,
+        load_rsa_public_key_from_pem,
+        verify_access_token as exported_verify,
+    )
+
+    assert ExportedJWTAuthError is JWTAuthenticationError
+    assert ExportedJWTConfigError is JWTConfigurationError
+    assert ExportedJWTVerifier is JWTVerifier
+    assert exported_load_key is load_rsa_public_key
+    assert exported_verify is verify_access_token
+
+    # Invalid PEM format -> JWTConfigurationError
+    with pytest.raises(JWTConfigurationError):
+        load_rsa_public_key_from_pem("not-a-valid-pem")
+
+    bad_pem_path = tmp_path / "bad.pem"
+    bad_pem_path.write_text("-----BEGIN PUBLIC KEY-----\ninvalid\n-----END PUBLIC KEY-----", encoding="utf-8")
+    with pytest.raises(JWTConfigurationError):
+        load_rsa_public_key(bad_pem_path)
+
+    # Non-RSA key (EC) -> JWTConfigurationError
+    ec_priv = ec.generate_private_key(ec.SECP256R1())
+    ec_pub_pem = ec_priv.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo,
+    ).decode("utf-8")
+    with pytest.raises(JWTConfigurationError):
+        load_rsa_public_key_from_pem(ec_pub_pem)
+
+    # Undersized RSA key (< 2048 bits) -> JWTConfigurationError
+    small_rsa = generate_rsa_keypair(key_size=1024)
+    with pytest.raises(JWTConfigurationError):
+        load_rsa_public_key_from_pem(small_rsa.public_pem)
+
+    # PAYLITE_JWT_PUBLIC_KEY_LOCATION file URI compatibility
+    keypair = generate_rsa_keypair()
+    pub_pem_path = write_public_pem(tmp_path / "module1-public.pem", keypair)
+    tok = issue_test_jwt(keypair, iat=int(time.time()), exp=int(time.time()) + 300)
+    from app.auth.auth_context import DEV_TEST_USER_ID
+
+    compat_settings = Settings(paylite_jwt_public_key_location=pub_pem_path.as_uri())
+    verified = verify_access_token(tok, settings=compat_settings)
+    assert verified.user_id == DEV_TEST_USER_ID
+    assert verified.role == "MERCHANT_ADMIN"
+
+    bad_compat = Settings(paylite_jwt_public_key_location=(tmp_path / "does-not-exist.pem").as_uri())
+    with pytest.raises(JWTConfigurationError):
+        JWTVerifier.from_settings(bad_compat)

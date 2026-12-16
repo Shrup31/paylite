@@ -411,6 +411,11 @@ class PayLiteAgent:
 
             if not tool_result.success and tool_result.error_code in _TERMINAL_FAILURE_CODES:
                 denied_msg = tool_result.message or "Operation could not be completed."
+                citations = self._resolve_citations(
+                    cited_sources=[],
+                    policy_evidence_map=policy_evidence_map,
+                    fallback_citations=fallback_citations,
+                )
                 self._record_turn(
                     conversation.conversation_id,
                     auth,
@@ -422,7 +427,7 @@ class PayLiteAgent:
                     success=False,
                     message=denied_msg,
                     tool_calls=tool_calls_summary,
-                    citations=collected_citations,
+                    citations=citations,
                     pending_refund=active_pending_summary,
                     error_code=tool_result.error_code,
                 )
