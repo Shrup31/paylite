@@ -6,6 +6,7 @@ import logging
 import time
 from typing import Iterator
 
+from app.auth.authorization import authorize_tool_execution
 from app.clients.base import resolve_correlation_id
 from app.clients.exceptions import PayLiteClientError
 from app.llm.llm_client import LLMError
@@ -46,7 +47,7 @@ def execute_search_policies(query: str, deps: MCPDependencies) -> SearchPolicies
 
     try:
         auth = deps.auth_provider.get_current_auth_context()
-        auth.require_permission("POLICY_READ")
+        authorize_tool_execution(auth, "search_policies")
 
         if not isinstance(query, str) or not query.strip():
             raise InvalidToolInputError("Query must be a non-empty policy question.")

@@ -8,8 +8,18 @@ from app.agent.conversation_manager import (
     ConversationNotFoundError,
     InvalidConversationError,
 )
-from app.auth.auth_context import PermissionDeniedError
-from app.clients.exceptions import MerchantAccessDeniedError
+from app.auth.auth_context import (
+    AuthContext,
+    AuthenticationRequiredError,
+    PermissionDeniedError,
+)
+from app.auth.dependencies import get_current_auth_context
+from app.clients.exceptions import (
+    DownstreamBadResponseError,
+    DownstreamServiceUnavailableError,
+    DownstreamTimeoutError,
+    MerchantAccessDeniedError,
+)
 from app.llm.llm_client import (
     LLMConnectionError,
     LLMError,
@@ -50,11 +60,18 @@ def get_chat_service(request: Request) -> ChatService:
 )
 async def chat(
     payload: ChatRequest,
+    current_auth: AuthContext = Depends(get_current_auth_context),
     service: ChatService = Depends(get_chat_service),
 ) -> ChatResponse:
-    """Execute a merchant conversational turn with MCP tool orchestration."""
+    """Execute an authenticated merchant conversational turn with MCP tool orchestration."""
     try:
-        return await service.process_message(payload)
+        return await service.process_message(payload, auth=current_auth)
+    except AuthenticationRequiredError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=exc.detail,
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
     except InvalidConversationError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -80,7 +97,13 @@ async def chat(
         logger.error("LLM timeout during chat turn: %s", exc, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
-            detail="AI language model timed out. Please try again.",
+            detail="Upstream service timed out. Please try again.",
+        ) from exc
+    except DownstreamBadResponseError as exc:
+        logger.error("Invalid downstream response during chat turn: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Downstream PayLite service returned an unexpected response.",
         ) from exc
     except (LLMResponseError, LLMError) as exc:
         logger.error("LLM error during chat turn: %s", exc, exc_info=True)
@@ -116,15 +139,22 @@ async def chat(
 @router.get(
     "/history/{conversation_id}",
     response_model=ChatHistoryResponse,
-    summary="Retrieve conversation history for the current merchant",
+    summary="Retrieve conversation history for the authenticated merchant",
 )
 def get_chat_history(
     conversation_id: str,
+    current_auth: AuthContext = Depends(get_current_auth_context),
     service: ChatService = Depends(get_chat_service),
 ) -> ChatHistoryResponse:
-    """Fetch bounded conversation history after verifying merchant ownership."""
+    """Fetch bounded conversation history after verifying caller ownership."""
     try:
-        return service.get_history(conversation_id)
+        return service.get_history(conversation_id, auth=current_auth)
+    except AuthenticationRequiredError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=exc.detail,
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
     except InvalidConversationError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

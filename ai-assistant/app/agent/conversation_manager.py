@@ -66,7 +66,8 @@ class ConversationRecord(BaseModel):
     """Merchant-owned conversation history and pending confirmation state."""
 
     conversation_id: UUID
-    merchant_id: UUID
+    merchant_id: UUID | None = None
+    owner_user_id: UUID | None = None
     messages: list[ConversationMessage] = Field(default_factory=list)
     pending_refund: PendingRefundState | None = None
     created_at: datetime = Field(default_factory=_utc_now)
@@ -142,7 +143,14 @@ class InMemoryConversationManager(ConversationManager):
         record = self._conversations.get(conversation_uuid)
         if record is None:
             raise ConversationNotFoundError(conversation_uuid)
-        if record.merchant_id != auth.merchant_id:
+        if record.merchant_id is None:
+            if auth.merchant_id is not None or (
+                record.owner_user_id is not None and record.owner_user_id != auth.user_id
+            ):
+                raise MerchantAccessDeniedError(
+                    "Access denied: conversation belongs to a different user."
+                )
+        elif auth.merchant_id is None or record.merchant_id != auth.merchant_id:
             raise MerchantAccessDeniedError(
                 "Access denied: conversation belongs to a different merchant."
             )
@@ -161,6 +169,7 @@ class InMemoryConversationManager(ConversationManager):
                 created = ConversationRecord(
                     conversation_id=uuid4(),
                     merchant_id=auth.merchant_id,
+                    owner_user_id=auth.user_id,
                     created_at=now,
                     updated_at=now,
                 )

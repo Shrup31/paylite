@@ -3,6 +3,7 @@
 import logging
 import time
 
+from app.auth.authorization import authorize_tool_execution
 from app.clients.base import resolve_correlation_id
 from app.clients.exceptions import PayLiteClientError
 from app.mcp.dependencies import MCPDependencies
@@ -26,7 +27,7 @@ def execute_get_payment_status(
 
     try:
         auth = deps.auth_provider.get_current_auth_context()
-        auth.require_permission("PAYMENT_READ")
+        authorize_tool_execution(auth, "get_payment_status")
 
         record = deps.payment_client.get_payment_status(
             payment_id,

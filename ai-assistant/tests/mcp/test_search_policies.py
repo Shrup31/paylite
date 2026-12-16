@@ -1,6 +1,6 @@
 """Tests for the `search_policies` MCP tool."""
 
-from app.auth.auth_context import StaticAuthContextProvider
+from app.auth.auth_context import RequestScopedAuthContextProvider, StaticAuthContextProvider
 from app.llm.llm_client import LLMConnectionError
 from app.mcp.dependencies import MCPDependencies
 from app.mcp.tools.search_policies import (
@@ -81,13 +81,27 @@ def test_search_policies_handles_rag_failure_and_empty_input(mcp_deps: MCPDepend
     assert "localhost" not in (err_res.message or "")
 
 
-def test_search_policies_requires_permission(mcp_deps: MCPDependencies) -> None:
-    mcp_deps.auth_provider = StaticAuthContextProvider(
-        make_auth_context(permissions=["PAYMENT_READ"])
+def test_search_policies_requires_authentication_not_payment_permissions(
+    mcp_deps: MCPDependencies,
+) -> None:
+    mcp_deps.auth_provider = RequestScopedAuthContextProvider()
+    unauth_res = execute_search_policies("What is the refund policy?", mcp_deps)
+    assert unauth_res.success is False
+    assert unauth_res.error_code == "AUTHENTICATION_REQUIRED"
+
+    mcp_deps._query_service = StubQueryService(
+        response=RAGQueryResponse(
+            question="What is the refund policy?",
+            answer="Approved refunds are processed within 5 to 7 business days.",
+            citations=[],
+            retrieval=RetrievalSummary(retrieved_chunks=2, reranked_chunks=1),
+            status=QueryStatus.SUCCESS,
+        )
     )
+    mcp_deps.auth_provider = StaticAuthContextProvider(make_auth_context(permissions=[]))
     res = execute_search_policies("What is the refund policy?", mcp_deps)
-    assert res.success is False
-    assert res.error_code == "PERMISSION_DENIED"
+    assert res.success is True
+    assert "5 to 7 business days" in res.answer
 
 
 def test_search_policies_handles_long_valid_query(mcp_deps: MCPDependencies) -> None:

@@ -25,11 +25,11 @@ class ChatService:
         *,
         agent: PayLiteAgent,
         conversation_manager: ConversationManager,
-        auth_provider: AuthContextProvider,
+        auth_provider: AuthContextProvider | None = None,
     ) -> None:
         self.agent = agent
         self.conversation_manager = conversation_manager
-        self.auth_provider = auth_provider
+        self.auth_provider = auth_provider or RequestScopedAuthContextProvider()
 
     async def process_message(self, request: ChatRequest) -> ChatResponse:
         """Process a merchant chat turn using the trusted AuthContext and PayLiteAgent."""
@@ -37,12 +37,14 @@ class ChatService:
         auth = self.auth_provider.get_current_auth_context()
         conversation = self.conversation_manager.get_or_create(
             request.conversation_id,
-            auth,
+            resolved_auth,
         )
 
         logger.info(
-            "Processing chat message for merchant=%s conversation=%s.",
-            auth.merchant_id,
+            "Processing chat message for user=%s merchant=%s role=%s conversation=%s.",
+            resolved_auth.user_id,
+            resolved_auth.merchant_id,
+            resolved_auth.role,
             conversation.conversation_id,
         )
         result = await self.agent.run(
@@ -74,10 +76,15 @@ class ChatService:
             pending_refund=result.pending_refund,
         )
 
-    def get_history(self, conversation_id: str) -> ChatHistoryResponse:
-        """Return bounded conversation history owned by the authenticated merchant."""
-        auth = self.auth_provider.get_current_auth_context()
-        record = self.conversation_manager.get_history(conversation_id, auth)
+    def get_history(
+        self,
+        conversation_id: str,
+        *,
+        auth: AuthContext | None = None,
+    ) -> ChatHistoryResponse:
+        """Return bounded conversation history owned by the authenticated caller."""
+        resolved_auth = auth or self.auth_provider.get_current_auth_context()
+        record = self.conversation_manager.get_history(conversation_id, resolved_auth)
         return ChatHistoryResponse(
             success=True,
             conversation_id=record.conversation_id,
@@ -94,3 +101,25 @@ class ChatService:
             ],
             has_pending_refund=record.pending_refund is not None,
         )
+
+    @staticmethod
+    def _raise_if_denied_or_downstream_fault(
+        error_code: str | None,
+        message: str,
+    ) -> None:
+        if error_code == "AUTHENTICATION_REQUIRED":
+            raise AuthenticationRequiredError(message)
+        if error_code == "PERMISSION_DENIED":
+            exc = PermissionDeniedError("REQUIRED_PERMISSION")
+            exc.detail = message or exc.detail
+            raise exc
+        if error_code == "MERCHANT_SCOPE_REQUIRED":
+            raise MerchantScopeError(message)
+        if error_code == "MERCHANT_ACCESS_DENIED":
+            raise MerchantAccessDeniedError(message)
+        if error_code == "DOWNSTREAM_TIMEOUT":
+            raise DownstreamTimeoutError(message)
+        if error_code == "DOWNSTREAM_UNAVAILABLE":
+            raise DownstreamServiceUnavailableError(message)
+        if error_code == "DOWNSTREAM_INVALID_RESPONSE":
+            raise DownstreamBadResponseError(message)

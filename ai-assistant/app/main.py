@@ -13,6 +13,9 @@ from app.agent.agent import PayLiteAgent
 from app.agent.conversation_manager import InMemoryConversationManager
 from app.api.chat import get_chat_service, router as chat_router
 from app.api.rag import router as rag_router
+from app.auth.auth_context import RequestScopedAuthContextProvider
+from app.auth.jwt_handler import JWTConfigurationError, JWTVerifier
+from app.clients.base import correlation_id_scope
 from app.config.settings import Settings, get_settings
 from app.llm.llm_client import OllamaClient
 from app.mcp.client import MCPClientError, PayLiteMCPClient
@@ -31,13 +34,43 @@ def create_app(
     query_service: QueryService | None = None,
     mcp_dependencies: MCPDependencies | None = None,
     chat_service: ChatService | None = None,
+    jwt_verifier: JWTVerifier | None = None,
 ) -> FastAPI:
     """Construct and configure the PayLite AI Assistant FastAPI application."""
     resolved_settings = settings or get_settings()
-    deps = mcp_dependencies or MCPDependencies(
-        settings=resolved_settings,
-        query_service=query_service,
-    )
+    if mcp_dependencies is not None:
+        deps = mcp_dependencies
+        if not isinstance(deps.auth_provider, RequestScopedAuthContextProvider):
+            deps.auth_provider = RequestScopedAuthContextProvider(fallback=deps.auth_provider)
+    else:
+        deps = MCPDependencies(
+            settings=resolved_settings,
+            query_service=query_service,
+            auth_provider=RequestScopedAuthContextProvider(),
+        )
+
+    resolved_jwt_verifier = jwt_verifier
+    if resolved_jwt_verifier is None:
+        has_key_config = (
+            resolved_settings.resolved_jwt_public_key_path is not None
+            or resolved_settings.normalized_jwt_public_key_pem is not None
+        )
+        if has_key_config:
+            resolved_jwt_verifier = JWTVerifier.from_settings(resolved_settings)
+        elif (
+            resolved_settings.app_env.strip().lower() == "production"
+            or resolved_settings.require_jwt_on_startup
+        ):
+            raise JWTConfigurationError(
+                "JWT authentication is required on startup, but neither JWT_PUBLIC_KEY_PATH "
+                "nor JWT_PUBLIC_KEY is configured."
+            )
+        else:
+            logger.warning(
+                "JWT public key is not configured (set JWT_PUBLIC_KEY_PATH or JWT_PUBLIC_KEY); "
+                "protected chat endpoints will return HTTP 503 until configured."
+            )
+
     mcp_server = create_mcp_server(deps=deps)
     mcp_http_app = mcp_server.streamable_http_app(
         streamable_http_path="/",
@@ -85,6 +118,8 @@ def create_app(
                 auth_provider=deps.auth_provider,
             )
 
+        application.state.settings = resolved_settings
+        application.state.jwt_verifier = resolved_jwt_verifier
         application.state.query_service = service
         application.state.mcp_dependencies = deps
         application.state.mcp_server = mcp_server
@@ -117,6 +152,16 @@ def create_app(
         debug=resolved_settings.debug,
         lifespan=lifespan,
     )
+    application.state.settings = resolved_settings
+    application.state.jwt_verifier = resolved_jwt_verifier
+
+    @application.middleware("http")
+    async def correlation_id_middleware(request: Request, call_next):
+        """Preserve or generate `X-Correlation-Id` per request and echo it in response headers."""
+        with correlation_id_scope(request.headers.get("X-Correlation-Id")) as corr_id:
+            response = await call_next(request)
+            response.headers["X-Correlation-Id"] = corr_id
+            return response
 
     @application.get("/health", tags=["Health"])
     def health() -> dict[str, str]:
