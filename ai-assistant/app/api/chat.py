@@ -93,8 +93,14 @@ async def chat(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="AI language model service is currently unavailable.",
         ) from exc
-    except LLMTimeoutError as exc:
-        logger.error("LLM timeout during chat turn: %s", exc, exc_info=True)
+    except DownstreamServiceUnavailableError as exc:
+        logger.error("Downstream PayLite service unavailable during chat turn: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Downstream PayLite service is temporarily unavailable.",
+        ) from exc
+    except (LLMTimeoutError, DownstreamTimeoutError) as exc:
+        logger.error("Timeout during chat turn: %s", exc, exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_504_GATEWAY_TIMEOUT,
             detail="Upstream service timed out. Please try again.",
