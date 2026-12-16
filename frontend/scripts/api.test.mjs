@@ -123,3 +123,18 @@ test("JWT claims decode without modifying permissions", () => {
     ".signature";
   assert.deepEqual(api.claimsOf(jwt), claims);
 });
+test("invoice PDFs use authenticated binary responses and reject HTML", async () => {
+  api.setSession(tokens);
+  globalThis.fetch = async (url, config) => {
+    assert.equal(url, "/gateway/invoices/api/invoices/123/pdf");
+    assert.equal(config.headers.Authorization, "Bearer access");
+    return new Response("%PDF", {
+      headers: { "Content-Type": "application/pdf" },
+    });
+  };
+  const download = () =>
+    api.request("invoices", "/api/invoices/123/pdf", { pdf: true });
+  assert.equal(await (await download()).text(), "%PDF");
+  globalThis.fetch = async () => new Response("<html></html>");
+  await assert.rejects(download, /did not return a PDF/);
+});

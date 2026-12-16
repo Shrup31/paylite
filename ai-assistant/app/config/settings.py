@@ -21,6 +21,9 @@ class Settings(BaseSettings):
 
     app_name: str = Field(default="PayLite AI Assistant")
     app_env: str = Field(default="development")
+    paylite_jwt_public_key_location: str = ""
+    paylite_jwt_issuer: str = "paylite-merchant-access"
+    paylite_jwt_audience: str = "paylite-api"
     debug: bool = Field(default=True)
     host: str = Field(default="127.0.0.1")
     port: int = Field(default=8000)
@@ -82,7 +85,7 @@ class Settings(BaseSettings):
     mock_backend_path: Path = Field(default=Path("../tools"))
     payments_api_url: str = Field(default="http://localhost:8082")
     ledger_api_url: str = Field(default="http://localhost:8083")
-    invoices_api_url: str = Field(default="http://localhost:8084")
+    invoices_api_url: str = Field(default="http://localhost:8086")
 
     @field_validator(
         "min_similarity_score",

@@ -113,6 +113,24 @@ tags:
 
 
 paths:
+  /api/v1/rag/search:
+    post:
+      operationId: searchPolicies
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RAGQueryRequest'
+      responses:
+        '200':
+          description: Ranked policy excerpts with source citations
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicySearchResponse'
 
   /health:
     get:
@@ -963,6 +981,21 @@ components:
         status:
           type: string
 
+
+    PolicySearchResponse:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/ChatCitation'
+              - type: object
+                required: [text]
+                properties:
+                  text:
+                    type: string
 
     ChatCitation:
       type: object

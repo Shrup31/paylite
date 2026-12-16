@@ -257,3 +257,50 @@ def test_chat_api_empty_final_synthesis_and_malformed_llm_return_502_not_fake_20
         resp = client.post("/api/v1/chat", json={"message": "What is my balance?"})
         assert resp.status_code == 502
         assert "secret internal" not in resp.text
+
+
+def test_merchant_jwt_chat_and_history_isolation(tmp_path: Path) -> None:
+    import time
+    from uuid import uuid4
+
+    import jwt
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public_key = tmp_path / "public key.pem"
+    public_key.write_bytes(key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    ))
+
+    def headers(merchant, **overrides):
+        now = int(time.time())
+        claims = dict(iss="paylite-merchant-access", aud=["paylite-api"], iat=now,
+                      exp=now + 300, merchantId=str(merchant), userId=str(uuid4()),
+                      role="MERCHANT_ADMIN", permissions=["ASSISTANT_USE", "LEDGER_READ"])
+        token = jwt.encode({**claims, **overrides}, key, algorithm="RS256")
+        return {"Authorization": f"Bearer {token}"}
+
+    query = StubQueryService()
+    query.llm_client = MockOllamaAgentClient(decisions=[
+        AgentDecision(action="tool_call", tool_name="get_balance", arguments={"currency": "INR"}),
+        AgentDecision(action="final_response", response="Balance checked."),
+    ])
+    settings = Settings(paylite_jwt_public_key_location=public_key.as_uri())
+    app = create_app(settings=settings, query_service=query, warmup=False)
+    with TestClient(app) as client:
+        path = "/api/v1/chat"
+        body = {"message": "Check my balance"}
+        assert client.post(path, json=body).status_code == 401
+        assert client.post("/api/v1/rag/search", json={"question": "refunds"}).status_code == 401
+        for override in (dict(exp=1), dict(aud="wrong"), dict(iss="wrong")):
+            assert client.post(path, json=body, headers=headers(MERCHANT_1_ID, **override)).status_code == 401
+        denied = headers(MERCHANT_1_ID, permissions=[])
+        assert client.post(path, json=body, headers=denied).status_code == 403
+        owner = headers(MERCHANT_2_ID)
+        response = client.post(path, json=body, headers=owner)
+        assert response.status_code == 200, response.text
+        assert response.json()["tool_calls"][0]["tool_name"] == "get_balance"
+        history = path + "/history/" + response.json()["conversation_id"]
+        assert client.get(history, headers=owner).json()["merchant_id"] == str(MERCHANT_2_ID)
+        assert client.get(history, headers=headers(MERCHANT_1_ID)).status_code == 403

@@ -57,7 +57,7 @@ class InvoiceServiceTest {
                         LocalDate.now().plusDays(3))
                 .items(List.of(new InvoiceItem("Service", 1, new BigDecimal("100.00"))))
                 .totals(new BigDecimal("0.18"), new BigDecimal("100.00"), new BigDecimal("18.00"),
-                        new BigDecimal("118.00"))
+                        new BigDecimal("118.0000"))
                 .build();
         invoice.send();
         invoiceId = invoice.getId();
@@ -79,7 +79,7 @@ class InvoiceServiceTest {
         assertThat(invoice.getLastPaymentFailureCode()).isEqualTo("CARD_DECLINED");
         verify(paymentClient).pay(argThat(request -> request.invoiceId().equals(invoiceId)
                 && request.invoiceNumber().equals(invoice.getInvoiceNumber())
-                && request.amount().compareTo(new BigDecimal("118.00")) == 0));
+                && request.amount().equals(new BigDecimal("118.00"))));
         assertThat(invoice.isPaymentOutcomeUnresolved()).isFalse();
     }
 

@@ -72,8 +72,16 @@ export function Invoices() {
           {(d) => (
             <>
               <Table
-                headers={["Customer", "Total", "Due date", "Status", ""]}
+                headers={[
+                  "Invoice",
+                  "Customer",
+                  "Total",
+                  "Due date",
+                  "Status",
+                  "",
+                ]}
                 rows={d.content.map((i) => [
+                  i.invoiceNumber,
                   i.customerName,
                   money(i.total, i.currency),
                   i.dueDate,
@@ -267,7 +275,9 @@ export function InvoiceDetail() {
       ),
     [invoiceId],
   );
-  const [link, setLink] = useState(""),
+  const [link, setLink] = useState<{ invoiceId: string; url: string } | null>(
+      null,
+    ),
     [copyError, setCopyError] = useState<unknown>(null),
     [copied, setCopied] = useState(false);
   return (
@@ -282,6 +292,7 @@ export function InvoiceDetail() {
             <Panel title={i.customerName} aside={<Badge value={i.status} />}>
               <Facts
                 values={[
+                  ["Invoice number", i.invoiceNumber],
                   ["Invoice ID", i.id],
                   ["Email", i.customerEmail],
                   ["Due", i.dueDate],
@@ -306,6 +317,22 @@ export function InvoiceDetail() {
                 ])}
               />
               <div className="actions">
+                <Form
+                  label="Download PDF"
+                  onSubmit={async () => {
+                    const pdf = await request<Blob>(
+                      "invoices",
+                      base + "/" + id(i.id) + "/pdf",
+                      { pdf: true },
+                    );
+                    const url = URL.createObjectURL(pdf);
+                    const download = document.createElement("a");
+                    download.href = url;
+                    download.download = (i.invoiceNumber || i.id) + ".pdf";
+                    download.click();
+                    setTimeout(() => URL.revokeObjectURL(url), 30000);
+                  }}
+                />
                 {i.status === "DRAFT" && can("INVOICE_UPDATE") && (
                   <Link
                     className="secondary"
@@ -324,7 +351,10 @@ export function InvoiceDetail() {
                       >("invoices", base + "/" + id(i.id) + "/send", {
                         method: "POST",
                       });
-                      setLink(checkoutLink(result.paymentUrl));
+                      setLink({
+                        invoiceId: i.id,
+                        url: checkoutLink(result.paymentUrl),
+                      });
                     }}
                   />
                 )}
@@ -342,41 +372,42 @@ export function InvoiceDetail() {
                     />
                   )}
               </div>
-              {i.status === "SENT" && !link && (
+              {i.status === "SENT" && link?.invoiceId !== i.id && (
                 <p className="muted">
                   Keep the payment link returned when sending. This API does not
                   expose a link-retrieval endpoint.
                 </p>
               )}
             </Panel>
-            {link && (
-              <Panel title="Customer payment link">
-                <input aria-label="Payment link" readOnly value={link} />
-                <div className="actions">
-                  <button
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(link);
-                        setCopied(true);
-                      } catch (e) {
-                        setCopyError(e);
-                      }
-                    }}
-                  >
-                    {copied ? "Copied" : "Copy link"}
-                  </button>
-                  <a
-                    className="secondary"
-                    href={link}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Open checkout ↗
-                  </a>
-                </div>
-                <ErrorNote error={copyError} />
-              </Panel>
-            )}
+            {link?.invoiceId === i.id &&
+              ["SENT", "OVERDUE"].includes(i.status) && (
+                <Panel title="Customer payment link">
+                  <input aria-label="Payment link" readOnly value={link.url} />
+                  <div className="actions">
+                    <button
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(link.url);
+                          setCopied(true);
+                        } catch (e) {
+                          setCopyError(e);
+                        }
+                      }}
+                    >
+                      {copied ? "Copied" : "Copy link"}
+                    </button>
+                    <a
+                      className="secondary"
+                      href={link.url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Open checkout ↗
+                    </a>
+                  </div>
+                  <ErrorNote error={copyError} />
+                </Panel>
+              )}
           </>
         )}
       </Load>
