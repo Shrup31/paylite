@@ -11,7 +11,7 @@ from app.agent.conversation_manager import InMemoryConversationManager
 from app.api.chat import router as chat_router
 from app.api.rag import router as rag_router
 from app.auth.auth_context import RequestScopedAuthContextProvider
-from app.auth.jwt_handler import JWTVerifier
+from app.auth.jwt_handler import JWTConfigurationError, JWTVerifier
 from app.clients.base import correlation_id_scope
 from app.config.settings import Settings, get_settings
 from app.llm.llm_client import OllamaClient
@@ -47,11 +47,26 @@ def create_app(
         )
 
     resolved_jwt_verifier = jwt_verifier
-    if (
-        resolved_jwt_verifier is None
-        and resolved_settings.resolved_jwt_public_key_path is not None
-    ):
-        resolved_jwt_verifier = JWTVerifier.from_settings(resolved_settings)
+    if resolved_jwt_verifier is None:
+        has_key_config = (
+            resolved_settings.resolved_jwt_public_key_path is not None
+            or resolved_settings.normalized_jwt_public_key_pem is not None
+        )
+        if has_key_config:
+            resolved_jwt_verifier = JWTVerifier.from_settings(resolved_settings)
+        elif (
+            resolved_settings.app_env.strip().lower() == "production"
+            or resolved_settings.require_jwt_on_startup
+        ):
+            raise JWTConfigurationError(
+                "JWT authentication is required on startup, but neither JWT_PUBLIC_KEY_PATH "
+                "nor JWT_PUBLIC_KEY is configured."
+            )
+        else:
+            logger.warning(
+                "JWT public key is not configured (set JWT_PUBLIC_KEY_PATH or JWT_PUBLIC_KEY); "
+                "protected chat endpoints will return HTTP 503 until configured."
+            )
 
     mcp_server = create_mcp_server(deps=deps)
     mcp_http_app = mcp_server.streamable_http_app(

@@ -40,6 +40,7 @@ from app.auth.jwt_handler import (
     JWTConfigurationError,
     JWTVerifier,
     load_rsa_public_key,
+    load_rsa_public_key_from_pem,
     verify_access_token,
 )
 from app.auth.schemas import SUPPORTED_ROLES, AuthenticatedUser
@@ -77,6 +78,7 @@ __all__ = [
     "get_request_access_token",
     "get_request_auth_context",
     "load_rsa_public_key",
+    "load_rsa_public_key_from_pem",
     "request_auth_scope",
     "require_merchant_scope",
     "require_permission",

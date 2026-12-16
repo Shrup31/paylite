@@ -347,6 +347,17 @@ def test_rest_payment_client_module2_endpoints_headers_and_errors() -> None:
         with pytest.raises(IdempotencyConflictError):
             rest.create_refund(P1_CAPTURED_INR, ctx, Decimal("400.00"), "conflict-key", correlation_id="corr-p-5")
 
+        missing_id = UUID("00000000-0000-4000-8000-000000000404")
+        with pytest.raises(PaymentNotFoundError):
+            rest.get_payment_status(missing_id, ctx, correlation_id="corr-p-404")
+
+    def forbidden_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, json={"code": "ACCESS_DENIED", "detail": "Forbidden"})
+
+    with httpx.Client(transport=httpx.MockTransport(forbidden_handler)) as f_http:
+        with pytest.raises(MerchantAccessDeniedError):
+            RestPaymentClient("http://localhost:8082", http_client=f_http).get_payment_status(P1_CAPTURED_INR, ctx)
+
     # Timeout, 503, and invalid JSON handling
     def timeout_handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("slow", request=request)

@@ -79,6 +79,36 @@ def _contains_iso_control(text: str) -> bool:
     return False
 
 
+def load_rsa_public_key_from_pem(pem_text: str) -> RSAPublicKey:
+    """Parse and validate an SPKI RSA public PEM string (>= 2048 bits). Never loads private keys."""
+    if not isinstance(pem_text, str) or not pem_text.strip():
+        raise JWTConfigurationError("Configured JWT public key PEM is empty.")
+
+    normalized = pem_text.strip()
+    if "\\n" in normalized:
+        normalized = normalized.replace("\\r\\n", "\n").replace("\\n", "\n")
+
+    if "PRIVATE KEY" in normalized:
+        raise JWTConfigurationError(
+            "JWT public key configuration must reference an SPKI public key, not a private key."
+        )
+
+    try:
+        key = load_pem_public_key(normalized.encode("utf-8"))
+    except Exception as exc:
+        raise JWTConfigurationError(
+            "Configured JWT public key is not a valid PEM public key."
+        ) from exc
+
+    if not isinstance(key, RSAPublicKey):
+        raise JWTConfigurationError("Configured JWT public key must be an RSA key.")
+    if key.key_size < _MIN_RSA_KEY_BITS:
+        raise JWTConfigurationError(
+            f"Configured RSA public key size ({key.key_size} bits) is below {_MIN_RSA_KEY_BITS} bits."
+        )
+    return key
+
+
 def load_rsa_public_key(public_key_path: Path | str) -> RSAPublicKey:
     """Load and validate an SPKI RSA public PEM key (>= 2048 bits). Never loads private keys."""
     path = Path(public_key_path)
@@ -92,25 +122,7 @@ def load_rsa_public_key(public_key_path: Path | str) -> RSAPublicKey:
     except OSError as exc:
         raise JWTConfigurationError("Unable to read configured JWT public key file.") from exc
 
-    if "PRIVATE KEY" in pem_text:
-        raise JWTConfigurationError(
-            "JWT_PUBLIC_KEY_PATH must reference an SPKI public key, not a private key."
-        )
-
-    try:
-        key = load_pem_public_key(pem_text.encode("utf-8"))
-    except Exception as exc:
-        raise JWTConfigurationError(
-            "Configured JWT public key is not a valid PEM public key."
-        ) from exc
-
-    if not isinstance(key, RSAPublicKey):
-        raise JWTConfigurationError("Configured JWT public key must be an RSA key.")
-    if key.key_size < _MIN_RSA_KEY_BITS:
-        raise JWTConfigurationError(
-            f"Configured RSA public key size ({key.key_size} bits) is below {_MIN_RSA_KEY_BITS} bits."
-        )
-    return key
+    return load_rsa_public_key_from_pem(pem_text)
 
 
 class JWTVerifier:
@@ -153,14 +165,19 @@ class JWTVerifier:
         *,
         clock: Callable[[], int] | None = None,
     ) -> "JWTVerifier":
-        """Build a `JWTVerifier` from application settings."""
+        """Build a `JWTVerifier` from application settings (`JWT_PUBLIC_KEY_PATH` or `JWT_PUBLIC_KEY`)."""
         cfg = settings or get_settings()
         key_path = cfg.resolved_jwt_public_key_path
-        if key_path is None:
+        inline_pem = cfg.normalized_jwt_public_key_pem
+        if key_path is not None:
+            public_key = load_rsa_public_key(key_path)
+        elif inline_pem is not None:
+            public_key = load_rsa_public_key_from_pem(inline_pem)
+        else:
             raise JWTConfigurationError(
-                "JWT_PUBLIC_KEY_PATH is not configured. Configure Module 1's SPKI public PEM path."
+                "JWT public key is not configured. Set JWT_PUBLIC_KEY_PATH (or JWT_PUBLIC_KEY) "
+                "to Module 1's SPKI RSA public PEM."
             )
-        public_key = load_rsa_public_key(key_path)
         return cls(
             public_key=public_key,
             algorithm=cfg.jwt_algorithm,

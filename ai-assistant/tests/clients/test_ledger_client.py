@@ -10,6 +10,7 @@ import pytest
 
 from app.clients.base import MerchantContext
 from app.clients.exceptions import (
+    DownstreamBadResponseError,
     DownstreamServiceUnavailableError,
     DownstreamTimeoutError,
     InvalidClientRequestError,
@@ -248,3 +249,20 @@ def test_rest_ledger_client_discovers_multi_currency_accounts_and_balance() -> N
     with httpx.Client(transport=httpx.MockTransport(down_handler)) as d_http:
         with pytest.raises(DownstreamServiceUnavailableError):
             RestLedgerClient("http://localhost:8083", http_client=d_http).get_balance(ctx, "INR")
+
+    def empty_accounts_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"content": [], "page": 0, "size": 100, "totalElements": 0, "totalPages": 0},
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(empty_accounts_handler)) as empty_http:
+        with pytest.raises(LedgerAccountNotFoundError):
+            RestLedgerClient("http://localhost:8083", http_client=empty_http).get_balance(ctx, "INR")
+
+    def bad_json_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"{not-valid-json")
+
+    with httpx.Client(transport=httpx.MockTransport(bad_json_handler)) as bad_http:
+        with pytest.raises(DownstreamBadResponseError):
+            RestLedgerClient("http://localhost:8083", http_client=bad_http).get_balance(ctx, "INR")

@@ -1,10 +1,13 @@
 """Integration tests for JWT-protected FastAPI Chat API, correlation IDs, and downstream propagation."""
 
+import asyncio
 from pathlib import Path
 import shutil
 import time
+from uuid import UUID
 
 from fastapi.testclient import TestClient
+import httpx
 import pytest
 
 from app.agent.agent import PayLiteAgent
@@ -315,3 +318,78 @@ def test_chat_maps_downstream_timeout_unavailable_and_bad_response(tmp_path: Pat
             )
             assert resp.status_code == expected_status
             assert "X-Correlation-Id" in resp.headers
+
+
+@pytest.mark.asyncio
+async def test_concurrent_users_isolate_jwts_and_never_expose_token_to_llm(tmp_path: Path) -> None:
+    from app.schemas.chat import ChatRequest
+    from tests.mcp_helpers import MERCHANT_2_ID
+
+    captured_prompts: list[str] = []
+    observed_downstream_auth: list[tuple[str, str]] = []
+
+    class PromptCapturingLLM:
+        def chat_structured(self, messages, schema_model, **kwargs):
+            for msg in messages:
+                captured_prompts.append(str(msg.get("content", "")))
+            if any("Invoked get_balance" in str(m.get("content", "")) or "available_balance" in str(m.get("content", "")) for m in messages):
+                return AgentDecision(action="final_response", response="Balance retrieved.")
+            return AgentDecision(action="tool_call", tool_name="get_balance", arguments={"currency": "INR"})
+
+        def close(self) -> None:
+            pass
+
+    app, keypair, deps = _build_secure_chat_app(tmp_path, PromptCapturingLLM())
+    real_ledger = deps.ledger_client
+
+    class ConcurrentLedgerSpy:
+        def get_balance(self, merchant_id, currency="INR", *, correlation_id=None):
+            headers = RestLedgerClient("http://localhost:8083")._build_headers(
+                merchant_id,
+                correlation_id=correlation_id,
+            )
+            observed_downstream_auth.append((str(merchant_id.merchant_id), headers["Authorization"]))
+            return real_ledger.get_balance(merchant_id, currency=currency, correlation_id=correlation_id)
+
+    deps.ledger_client = ConcurrentLedgerSpy()
+
+    tok_a = issue_test_jwt(
+        keypair,
+        user_id=UUID("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1"),
+        merchant_id=MERCHANT_1_ID,
+        role="MERCHANT_ADMIN",
+    )
+    tok_b = issue_test_jwt(
+        keypair,
+        user_id=UUID("bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1"),
+        merchant_id=MERCHANT_2_ID,
+        role="MERCHANT_ADMIN",
+    )
+
+    transport = httpx.ASGITransport(app=app)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8000") as ac:
+            res_a, res_b = await asyncio.gather(
+                ac.post(
+                    "/api/v1/chat",
+                    json={"message": "What is my balance?"},
+                    headers={"Authorization": f"Bearer {tok_a}"},
+                ),
+                ac.post(
+                    "/api/v1/chat",
+                    json={"message": "What is my balance?"},
+                    headers={"Authorization": f"Bearer {tok_b}"},
+                ),
+            )
+
+    assert res_a.status_code == 200
+    assert res_b.status_code == 200
+    assert (str(MERCHANT_1_ID), f"Bearer {tok_a}") in observed_downstream_auth
+    assert (str(MERCHANT_2_ID), f"Bearer {tok_b}") in observed_downstream_auth
+    assert not any((str(MERCHANT_1_ID), f"Bearer {tok_b}") == item for item in observed_downstream_auth)
+    assert not any((str(MERCHANT_2_ID), f"Bearer {tok_a}") == item for item in observed_downstream_auth)
+    joined_prompts = "\n".join(captured_prompts)
+    assert tok_a not in joined_prompts
+    assert tok_b not in joined_prompts
+    assert tok_a not in res_a.text
+    assert tok_b not in res_b.text

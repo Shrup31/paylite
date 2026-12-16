@@ -1,8 +1,11 @@
 """Application configuration settings for PayLite AI Assistant."""
 
 from functools import lru_cache
+import os
 from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import urlparse
+from urllib.request import url2pathname
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -71,9 +74,11 @@ class Settings(BaseSettings):
 
     # JWT Authentication (Module 1 Merchant Access integration)
     jwt_public_key_path: Path | None = Field(default=None)
+    jwt_public_key: str | None = Field(default=None, repr=False)
     jwt_algorithm: Literal["RS256"] = Field(default="RS256")
     jwt_issuer: str = Field(default="paylite-merchant-access")
     jwt_audience: str = Field(default="paylite-api")
+    require_jwt_on_startup: bool = Field(default=False)
 
     # Backend client selection & module URLs
     payment_backend: Literal["mock", "rest"] = Field(default="mock")
@@ -92,14 +97,35 @@ class Settings(BaseSettings):
         "min_rerank_score",
         "max_context_characters",
         "jwt_public_key_path",
+        "jwt_public_key",
         mode="before",
     )
     @classmethod
     def _empty_string_to_none(cls, value: Any) -> Any:
-        """Convert blank environment variable strings into None for optional numeric fields."""
-        if isinstance(value, str) and value.strip() == "":
-            return None
+        """Convert blank environment variable strings into None for optional fields."""
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped:
+                return None
+            return stripped
         return value
+
+    @field_validator("jwt_public_key_path", mode="before")
+    @classmethod
+    def _normalize_public_key_location(cls, value: Any) -> Any:
+        """Accept local file paths as well as Module 1 `file://` URIs."""
+        if value is None:
+            return None
+        if isinstance(value, Path):
+            return value
+        raw = str(value).strip().strip("\"'")
+        if not raw:
+            return None
+        if raw.lower().startswith("file:"):
+            parsed = urlparse(raw)
+            uri_path = url2pathname(parsed.path or raw[5:])
+            return Path(uri_path)
+        return Path(raw)
 
     @field_validator("jwt_issuer", "jwt_audience", mode="before")
     @classmethod
@@ -150,9 +176,24 @@ class Settings(BaseSettings):
     @property
     def resolved_jwt_public_key_path(self) -> Path | None:
         """Absolute path to Module 1's SPKI RSA public PEM file, if configured."""
-        if self.jwt_public_key_path is None:
+        configured = self.jwt_public_key_path
+        if configured is None:
+            alias = os.getenv("PAYLITE_JWT_PUBLIC_KEY_LOCATION", "").strip()
+            if alias:
+                configured = self._normalize_public_key_location(alias)
+        if configured is None:
             return None
-        return self.resolve_path(self.jwt_public_key_path)
+        return self.resolve_path(configured)
+
+    @property
+    def normalized_jwt_public_key_pem(self) -> str | None:
+        """Return inline PEM string with escaped newlines normalized, if configured."""
+        if not self.jwt_public_key:
+            return None
+        pem = self.jwt_public_key.strip().strip("\"'")
+        if "\\n" in pem:
+            pem = pem.replace("\\r\\n", "\n").replace("\\n", "\n")
+        return pem or None
 
 
 @lru_cache(maxsize=1)

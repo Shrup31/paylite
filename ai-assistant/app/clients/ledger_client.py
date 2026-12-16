@@ -202,7 +202,16 @@ class RestLedgerClient(LedgerClient):
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
-        self._http_client = http_client
+        self._owns_http_client = http_client is None
+        self._http_client = http_client or httpx.Client(
+            timeout=timeout,
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+        )
+
+    def close(self) -> None:
+        """Close the owned pooled HTTP client if created by this instance."""
+        if self._owns_http_client and self._http_client is not None:
+            self._http_client.close()
 
     @staticmethod
     def _build_headers(

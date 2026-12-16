@@ -55,3 +55,7 @@ class MCPDependencies:
         """Release owned resources on shutdown."""
         if self._owns_query_service and self._query_service is not None:
             self._query_service.close()
+        for client in (self.payment_client, self.ledger_client):
+            close_fn = getattr(client, "close", None)
+            if callable(close_fn):
+                close_fn()

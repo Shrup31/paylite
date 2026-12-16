@@ -202,6 +202,32 @@ def test_load_rsa_public_key_rejects_missing_and_private_keys(tmp_path: Path) ->
     verified = verify_access_token(tok, settings=settings)
     assert verified.role == "MERCHANT_ADMIN"
 
+    # Module 1 file:/// URI format works cleanly
+    uri_settings = Settings(jwt_public_key_path=pub_pem_path.as_uri())
+    assert verify_access_token(tok, settings=uri_settings).role == "MERCHANT_ADMIN"
+
+    # Inline PEM string with escaped \n characters works cleanly
+    escaped_pem = keypair.public_pem.replace("\n", "\\n")
+    inline_settings = Settings(jwt_public_key=escaped_pem)
+    assert verify_access_token(tok, settings=inline_settings).role == "MERCHANT_ADMIN"
+
+    # Startup validation fails fast in production or when REQUIRE_JWT_ON_STARTUP=true
+    from app.main import create_app
+    from tests.mcp_helpers import StubQueryService
+
+    with pytest.raises(JWTConfigurationError):
+        create_app(
+            settings=Settings(require_jwt_on_startup=True, jwt_public_key_path=None, jwt_public_key=None),
+            warmup=False,
+            query_service=StubQueryService(),
+        )
+    with pytest.raises(JWTConfigurationError):
+        create_app(
+            settings=Settings(app_env="production", jwt_public_key_path=None, jwt_public_key=None),
+            warmup=False,
+            query_service=StubQueryService(),
+        )
+
 
 def test_bearer_authentication_dependency_responses(tmp_path: Path) -> None:
     keypair = generate_rsa_keypair()
