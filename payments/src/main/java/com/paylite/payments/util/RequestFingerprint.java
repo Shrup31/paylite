@@ -3,10 +3,10 @@ package com.paylite.payments.util;
 import com.paylite.payments.dto.CreatePaymentRequest;
 
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
+import java.nio.charset.StandardCharsets;//converts strings into bytes
+import java.security.MessageDigest;//for cryptographical hash generation
+import java.security.NoSuchAlgorithmException;//handles unavailable hasing algo
+import java.util.HexFormat;//converts binary hash to hexa decimal text
 import java.util.UUID;
 
 /**
@@ -15,7 +15,7 @@ import java.util.UUID;
 public final class RequestFingerprint {
 
     private RequestFingerprint() {
-        // Prevent instantiation of the utility class.
+        // Prevent instantiation of the utility class from outside class
     }
 
     /**
@@ -55,6 +55,7 @@ public final class RequestFingerprint {
     /**
      * Ensures equivalent monetary values produce the same hash.
      */
+    //canonicalization
     private static String normalizeAmount(BigDecimal amount) {
         return amount.stripTrailingZeros().toPlainString();
     }

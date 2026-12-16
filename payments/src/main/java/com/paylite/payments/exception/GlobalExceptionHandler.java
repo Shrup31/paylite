@@ -1,5 +1,7 @@
 package com.paylite.payments.exception;
 
+import jakarta.validation.ConstraintViolationException;
+
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
@@ -16,6 +18,8 @@ import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+
+import java.net.URI;
 
 @Order(Ordered.HIGHEST_PRECEDENCE)
 @RestControllerAdvice
@@ -45,6 +49,24 @@ public class GlobalExceptionHandler {
                 HttpStatus.BAD_REQUEST,
                 "VALIDATION_FAILED",
                 "One or more request fields are invalid."
+        );
+    }
+
+    // Handles request parameter validation failures.
+    @ExceptionHandler(ConstraintViolationException.class)
+    public ProblemDetail handleConstraintViolation(
+            ConstraintViolationException exception
+    ) {
+        boolean historyRequest = exception.getConstraintViolations()
+                .stream()
+                .anyMatch(violation -> violation.getPropertyPath()
+                        .toString()
+                        .startsWith("getPaymentHistory."));
+
+        return createProblem(
+                HttpStatus.BAD_REQUEST,
+                historyRequest ? "INVALID_FILTER" : "VALIDATION_FAILED",
+                "One or more request parameters are invalid."
         );
     }
 
@@ -89,7 +111,6 @@ public class GlobalExceptionHandler {
     public ProblemDetail handleUnexpectedException(
             Exception exception
     ) {
-
         if (exception instanceof ErrorResponse error) {
             return createProblem(
                     error.getStatusCode(),
@@ -116,9 +137,10 @@ public class GlobalExceptionHandler {
             String code,
             String detail
     ) {
-
         ProblemDetail problem =
                 ProblemDetail.forStatusAndDetail(status, detail);
+
+        problem.setType(URI.create("about:blank"));
 
         problem.setProperty("code", code);
         problem.setProperty(

@@ -48,7 +48,10 @@ public class RefundExecutionService {
     }
 
     // Executes a reserved refund in an independent transaction.
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional(
+            propagation = Propagation.REQUIRES_NEW,
+            noRollbackFor = DefinitiveRefundRejection.class
+    )
     public RefundResponse executeRefund(
             UUID merchantId,
             UUID paymentId,
@@ -67,7 +70,10 @@ public class RefundExecutionService {
                         "Payment not found."
                 ));
 
-        amount = amount.setScale(2, RoundingMode.UNNECESSARY);
+        amount = amount.setScale(
+                2,
+                RoundingMode.UNNECESSARY
+        );
 
         String fingerprint =
                 RequestFingerprint.forRefund(paymentId, amount);
@@ -142,15 +148,36 @@ public class RefundExecutionService {
         // Reuse the reservation identifier for every Ledger retry.
         UUID refundId = operation.getId();
 
-        UUID ledgerReference = ledgerClient.refund(
-                refundId,
-                paymentId,
-                merchantId,
-                payment.getCurrency(),
-                amount,
-                fee,
-                net
-        );
+        UUID ledgerReference;
+
+        try {
+            ledgerReference = ledgerClient.refund(
+                    refundId,
+                    paymentId,
+                    merchantId,
+                    payment.getCurrency(),
+                    amount,
+                    fee,
+                    net
+            );
+
+        } catch (PaymentException exception) {
+
+            if (exception.getStatus().value() == 422
+                    && "INSUFFICIENT_BALANCE".equals(
+                    exception.getCode()
+            )) {
+
+                idempotencyService.completeRefundRejection(
+                        operation,
+                        exception
+                );
+
+                throw new DefinitiveRefundRejection(exception);
+            }
+
+            throw exception;
+        }
 
         Instant createdAt = Instant.now(clock);
 
@@ -173,6 +200,7 @@ public class RefundExecutionService {
         );
 
         refundRepository.save(refund);
+
         payment.setUpdatedAt(createdAt);
         paymentRepository.save(payment);
 
@@ -197,5 +225,20 @@ public class RefundExecutionService {
         );
 
         return response;
+    }
+
+    // Commits only a persisted definitive rejection before returning its error.
+    private static final class DefinitiveRefundRejection
+            extends PaymentException {
+
+        private DefinitiveRefundRejection(
+                PaymentException exception
+        ) {
+            super(
+                    exception.getStatus(),
+                    exception.getCode(),
+                    exception.getMessage()
+            );
+        }
     }
 }

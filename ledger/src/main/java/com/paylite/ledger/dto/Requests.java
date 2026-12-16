@@ -21,7 +21,7 @@ public final class Requests {
 
     public record RefundRequest(@NotNull UUID merchantId, @NotNull Currency currency,
                                 @NotNull @DecimalMin("0.01") @Digits(integer = 15, fraction = 2) BigDecimal amount,
-                                @NotNull @DecimalMin("0.00") @Digits(integer = 15, fraction = 2) BigDecimal fee,
+                                @NotNull @DecimalMin("0.00") @DecimalMax("0.00") @Digits(integer = 15, fraction = 2) BigDecimal fee,
                                 @NotNull @DecimalMin("0.01") @Digits(integer = 15, fraction = 2) BigDecimal net,
                                 @Size(max = 255) String description) {
     }

@@ -34,6 +34,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.LocalDate;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -149,6 +150,10 @@ public class InvoiceService {
     @Transactional
     public InvoiceResponse cancel(UUID merchantId, UUID invoiceId) {
         Invoice invoice = findOwnedForUpdate(merchantId, invoiceId);
+        if (invoice.isPaymentOutcomeUnresolved()) {
+            throw new ApiException(HttpStatus.CONFLICT, "PAYMENT_OUTCOME_UNRESOLVED",
+                    "Invoice cannot be cancelled while its payment outcome is unresolved");
+        }
         invoice.cancel();
         eventRepository.save(new InvoiceEvent(invoice.getId(), "CANCELLED", null));
         return toResponse(invoice);
@@ -161,7 +166,7 @@ public class InvoiceService {
         return toPublicResponse(invoice);
     }
 
-    @Transactional
+    @Transactional(noRollbackFor = ApiException.class)
     public PaymentResultResponse pay(String token, PayRequest request) {
         PaymentLink link = findLink(token);
         Invoice invoice = invoiceRepository.findByIdForUpdate(link.getInvoiceId())
@@ -177,10 +182,32 @@ public class InvoiceService {
             throw new ApiException(HttpStatus.CONFLICT, "PAYMENT_LINK_NOT_PAYABLE",
                     "This invoice is not currently payable");
         }
-        PaymentClient.PaymentResult result = paymentClient.pay(new PaymentClient.PaymentRequest(
-                invoice.getId(), invoice.getMerchantId(), invoice.getTotal(), invoice.getCurrency(),
-                request.method(), request.cardNumber(), request.expiryMonth(), request.expiryYear(), request.cvv(),
-                request.upiId()));
+        boolean alreadyUnresolved = invoice.isPaymentOutcomeUnresolved();
+        invoice.markPaymentOutcomeUnresolved();
+        PaymentClient.PaymentResult result;
+        try {
+            result = paymentClient.pay(new PaymentClient.PaymentRequest(
+                    invoice.getId(),
+                    invoice.getMerchantId(),
+                    invoice.getInvoiceNumber(),
+                    invoice.getTotal().setScale(InvoicePricingCalculator.MONEY_SCALE),
+                    invoice.getCurrency(),
+                    request.method(),
+                    request.cardNumber(),
+                    request.expiryMonth(),
+                    request.expiryYear(),
+                    request.cvv(),
+                    request.upiId()));
+        } catch (ApiException exception) {
+            boolean authenticationNotConfigured =
+                    "PAYMENT_SERVICE_AUTH_NOT_CONFIGURED".equals(exception.getCode())
+                            || "PAYMENT_SERVICE_AUTH_REJECTED".equals(exception.getCode());
+            if (!alreadyUnresolved
+                    && (exception.getStatus() != HttpStatus.SERVICE_UNAVAILABLE || authenticationNotConfigured)) {
+                invoice.resolvePaymentOutcome();
+            }
+            throw exception;
+        }
         if (result.status() == PaymentClient.PaymentStatus.CAPTURED) {
             invoice.markPaid(result.paymentId());
             eventRepository.save(new InvoiceEvent(invoice.getId(), "PAID", result.paymentId().toString()));
@@ -229,7 +256,8 @@ public class InvoiceService {
                 .map(item -> new InvoiceResponse.InvoiceItemResponse(item.getItemName(), item.getQuantity(),
                         item.getUnitPrice(), item.getLineTotal()))
                 .toList();
-        return new InvoiceResponse(invoice.getId(), invoice.getCustomerName(), invoice.getCustomerEmail(),
+        return new InvoiceResponse(invoice.getId(), invoice.getInvoiceNumber(), invoice.getCustomerName(),
+                invoice.getCustomerEmail(),
                 invoice.getCurrency(), invoice.getDueDate(), invoice.getStatus(), invoice.getSubtotal(),
                 invoice.getTaxRate(), invoice.getTaxAmount(), invoice.getTotal(), rupeeAmount.amount(),
                 rupeeAmount.warning(), invoice.getLastPaymentFailureCode(), invoice.getPaymentId(),
@@ -253,7 +281,18 @@ public class InvoiceService {
         return (root, query, builder) -> {
             List<Predicate> predicates = new ArrayList<>();
             predicates.add(builder.equal(root.get("merchantId"), merchantId));
-            if (status != null) {
+            LocalDate today = LocalDate.now(Clock.systemUTC());
+            if (status == InvoiceStatus.OVERDUE) {
+                predicates.add(builder.or(
+                        builder.equal(root.get("status"), InvoiceStatus.OVERDUE),
+                        builder.and(
+                                builder.equal(root.get("status"), InvoiceStatus.SENT),
+                                builder.lessThan(root.get("dueDate"), today))));
+            } else if (status == InvoiceStatus.SENT) {
+                predicates.add(builder.and(
+                        builder.equal(root.get("status"), InvoiceStatus.SENT),
+                        builder.greaterThanOrEqualTo(root.get("dueDate"), today)));
+            } else if (status != null) {
                 predicates.add(builder.equal(root.get("status"), status));
             }
             if (customer != null && !customer.isBlank()) {

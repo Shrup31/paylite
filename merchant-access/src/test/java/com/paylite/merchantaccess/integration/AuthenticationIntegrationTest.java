@@ -101,7 +101,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = TestJwtKeys.class)
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
-@Import(AuthenticationIntegrationTest.Fixtures.class)
+@Import({AuthenticationIntegrationTest.Fixtures.class, OpenApiContract.class})
 @ExtendWith(OutputCaptureExtension.class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class AuthenticationIntegrationTest {
@@ -514,6 +514,23 @@ class AuthenticationIntegrationTest {
         assertThat(revocations.revokeForMerchant(user.getMerchant().getId())).isEqualTo(1);
         assertThat(token(second.refreshToken()).isRevoked()).isTrue();
         assertThat(token(unrelated.refreshToken()).isRevoked()).isFalse();
+    }
+
+    @Test
+    void allTokenExchangesIgnoreAnInvalidBearerAndPreserveExactCredentials() throws Exception {
+        var user = fixture(RoleType.MERCHANT_ADMIN, MerchantStatus.ACTIVE, true);
+        var loggedIn = pair(exchangeWithInvalidBearer("login", Map.of(
+                "email", " ".repeat(260) + user.getEmail(), "password", PASSWORD)));
+        var refreshed = pair(exchangeWithInvalidBearer("refresh", Map.of("refreshToken", loggedIn.refreshToken())));
+        exchangeWithInvalidBearer("logout", Map.of("refreshToken", refreshed.refreshToken()))
+                .andExpect(status().isNoContent());
+        problem(exchange("refresh", refreshed.refreshToken(), correlation()), 401, "INVALID_REFRESH_TOKEN");
+    }
+
+    private ResultActions exchangeWithInvalidBearer(String operation, Map<String, String> body) throws Exception {
+        return mvc.perform(post(AUTH + operation).header(HttpHeaders.AUTHORIZATION, "Bearer invalid")
+                .accept(MediaType.APPLICATION_JSON).contentType(MediaType.APPLICATION_JSON)
+                .content(json.writeValueAsBytes(body)));
     }
 
     @Test

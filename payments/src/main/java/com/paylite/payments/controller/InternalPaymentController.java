@@ -1,87 +1,112 @@
 package com.paylite.payments.controller;
 
-import com.paylite.payments.dto.*;
 import com.paylite.payments.exception.PaymentException;
+import com.paylite.payments.generated.api.InternalPaymentsApi;
+import com.paylite.payments.generated.dto.CreatePaymentResponse;
+import com.paylite.payments.generated.dto.InvoiceInitiateRequest;
+import com.paylite.payments.generated.dto.InvoicePaymentRequest;
+import com.paylite.payments.generated.dto.InvoicePaymentResponse;
+import com.paylite.payments.mapper.PaymentDtoMapper;
 import com.paylite.payments.service.InvoicePaymentService;
 
-import jakarta.validation.Valid;
-import io.swagger.v3.oas.annotations.responses.ApiResponse;
-import io.swagger.v3.oas.annotations.security.SecurityRequirement;
-import io.swagger.v3.oas.annotations.Parameter;
+import jakarta.servlet.http.HttpServletRequest;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.RestController;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.UUID;
 
 @RestController
-@SecurityRequirement(name = "internalToken")
-@RequestMapping("/api/internal/payments/invoice")
-public class InternalPaymentController {
+public class InternalPaymentController implements InternalPaymentsApi {
 
     private final InvoicePaymentService invoicePaymentService;
+    private final PaymentDtoMapper paymentDtoMapper;
+    private final HttpServletRequest httpServletRequest;
     private final String internalToken;
 
     public InternalPaymentController(
             InvoicePaymentService invoicePaymentService,
-            @Value("${paylite.internal.token:}")
-            String internalToken
+            PaymentDtoMapper paymentDtoMapper,
+            HttpServletRequest httpServletRequest,
+            @Value("${paylite.internal.token:}") String internalToken
     ) {
         this.invoicePaymentService = invoicePaymentService;
+        this.paymentDtoMapper = paymentDtoMapper;
+        this.httpServletRequest = httpServletRequest;
         this.internalToken = internalToken;
     }
 
-    @PostMapping("/initiate")
-    @ApiResponse(responseCode = "201", description = "Payment created")
-    public ResponseEntity<CreatePaymentResponse> initiate(
-            @Parameter(hidden = true) @RequestHeader(value = "X-Internal-Token",
-                    required = false) String token,
-            @RequestHeader("Idempotency-Key") String key,
-            @Valid @RequestBody InvoiceInitiateRequest request
+    @Override
+    public ResponseEntity<CreatePaymentResponse> initiateInvoicePayment(
+            String idempotencyKey,
+            InvoiceInitiateRequest invoiceInitiateRequest,
+            String xCorrelationId
     ) {
-        validateToken(token);
+        validateToken();
+
+        var request = paymentDtoMapper.toInvoiceInitiateRequest(
+                invoiceInitiateRequest
+        );
+
+        var response = invoicePaymentService.initiate(
+                request, idempotencyKey
+        );
 
         return ResponseEntity.status(HttpStatus.CREATED)
-                .body(invoicePaymentService.initiate(request, key));
+                .body(paymentDtoMapper.toCreateResponse(response));
     }
 
-    @PostMapping("/{paymentId}/confirm")
-    public ResponseEntity<InvoicePaymentResponse> confirm(
-            @Parameter(hidden = true) @RequestHeader(value = "X-Internal-Token",
-                    required = false) String token,
-            @RequestHeader("Idempotency-Key") String key,
-            @PathVariable UUID paymentId,
-            @Valid @RequestBody InvoicePaymentRequest request
+    @Override
+    public ResponseEntity<InvoicePaymentResponse> confirmInvoicePayment(
+            UUID paymentId,
+            String idempotencyKey,
+            InvoicePaymentRequest invoicePaymentRequest,
+            String xCorrelationId
     ) {
-        validateToken(token);
+        validateToken();
+
+        var request = paymentDtoMapper.toInvoicePaymentRequest(
+                invoicePaymentRequest
+        );
+
+        var response = invoicePaymentService.confirm(
+                paymentId, request, idempotencyKey
+        );
 
         return ResponseEntity.ok(
-                invoicePaymentService.confirm(
-                        paymentId, request, key
-                )
+                paymentDtoMapper.toInvoicePaymentResponse(response)
         );
     }
 
-    @PostMapping("/confirm")
-    public ResponseEntity<InvoicePaymentResponse> pay(
-            @Parameter(hidden = true) @RequestHeader(value = "X-Internal-Token",
-                    required = false) String token,
-            @RequestHeader("Idempotency-Key") String key,
-            @Valid @RequestBody InvoicePaymentRequest request
+    @Override
+    public ResponseEntity<InvoicePaymentResponse> payInvoice(
+            String idempotencyKey,
+            InvoicePaymentRequest invoicePaymentRequest,
+            String xCorrelationId
     ) {
-        validateToken(token);
+        validateToken();
+
+        var request = paymentDtoMapper.toInvoicePaymentRequest(
+                invoicePaymentRequest
+        );
+
+        var response = invoicePaymentService.pay(
+                request, idempotencyKey
+        );
 
         return ResponseEntity.ok(
-                invoicePaymentService.pay(request, key)
+                paymentDtoMapper.toInvoicePaymentResponse(response)
         );
     }
 
-    // Reject internal requests without a valid shared token.
-    private void validateToken(String token) {
+    // Rejects internal requests without a valid shared token.
+    private void validateToken() {
+        String token = httpServletRequest.getHeader("X-Internal-Token");
+
         if (internalToken.isBlank()
                 || token == null
                 || !MessageDigest.isEqual(

@@ -1,0 +1,1199 @@
+
+openapi: 3.0.3
+
+info:
+  title: PayLite AI Assistant API
+  version: 1.2.0
+  description: |
+    Module 5 (AI Assistant) REST API for PayLite.
+
+    Provides grounded policy RAG queries and JWT-authenticated merchant
+    conversational assistance backed by Ollama (Qwen3 4B), FAISS/ChromaDB
+    RAG, and PayLite MCP tools integrating with:
+
+      - Module 1: Merchant Access
+      - Module 2: Payments
+      - Module 3: Wallet and Ledger
+
+    Authentication uses Module 1 RS256 access JWTs verified locally
+    against Module 1's configured SPKI RSA public key.
+
+    Expected JWT claims:
+      iss = paylite-merchant-access
+      aud = paylite-api
+
+    Module 5 does not expose login, refresh, logout, or invoice endpoints.
+
+    ERROR HANDLING:
+      All errors use RFC 7807 Problem Details.
+      Content type: application/problem+json.
+
+      Request validation failures return HTTP 400.
+      Domain-level errors return HTTP 422 where applicable.
+      Refund conflicts return HTTP 409.
+      Unexpected internal errors return HTTP 500.
+
+    CORRELATION:
+      X-Correlation-Id is propagated to downstream services.
+      A UUID4 is generated if the incoming identifier is missing or invalid.
+      Correlation identifiers are opaque strings and are not required
+      to be UUIDs.
+
+    REFUND SAFETY:
+      Refund execution requires explicit two-step merchant confirmation.
+
+      Definitive rejection and uncertain execution must be distinguished.
+
+      A definitive HTTP 422 INSUFFICIENT_BALANCE means the refund was
+      not executed. A subsequent attempt requires fresh merchant
+      confirmation and a new idempotency key.
+
+      An uncertain downstream outcome requires preservation of the
+      original idempotency key and exact original request payload.
+      The same key and payload must be used for retry or reconciliation.
+
+    MONEY:
+      Monetary values are represented as JSON numbers.
+      Monetary values must have at most two decimal places.
+      Python implementations must use Decimal, never float,
+      for monetary calculations.
+
+    DOWNSTREAM INTEGRATION:
+      Module 2 and Module 3 integrations must follow their approved
+      OpenAPI contracts. Module 5 must not invent or bypass downstream
+      authorization, merchant isolation, pagination, or sorting rules.
+
+  x-integration-test-scenarios:
+    correlation:
+      - missing correlation ID generates a UUID4
+      - malformed correlation ID generates a UUID4
+      - valid non-UUID correlation ID is accepted and propagated
+      - generated correlation ID is returned in response headers
+
+    refunds:
+      - refund requires explicit merchant confirmation
+      - insufficient balance returns 422 INSUFFICIENT_BALANCE
+      - definitive insufficient-balance rejection requires fresh confirmation
+      - a subsequent attempt after definitive rejection uses a new idempotency key
+      - uncertain timeout preserves the original idempotency key
+      - uncertain timeout preserves the exact original request payload
+      - retry with the same key and payload does not duplicate a refund
+      - same idempotency key with a different payload returns 409
+      - REFUND_AMOUNT_EXCEEDED returns 409
+      - successful refund cannot be executed twice
+
+    money:
+      - JSON monetary values are numeric
+      - monetary values with more than two decimal places are rejected
+      - monetary calculations use Decimal
+
+    downstream:
+      - original Bearer JWT is forwarded
+      - X-Correlation-Id is forwarded
+      - merchant isolation is preserved
+      - downstream permission failures are propagated
+      - Module 2 canonical sorting and pagination are respected
+      - Module 3 account discovery precedes balance lookup
+      - Module 3 page, size and sort parameters are respected
+      - downstream error responses are mapped to ProblemDetails
+
+servers:
+  - url: http://127.0.0.1:8000
+    description: Local PayLite AI Assistant service
+
+tags:
+  - name: Health
+    description: Service liveness check.
+
+  - name: RAG
+    description: Grounded PayLite policy retrieval and answer generation.
+
+  - name: Chat
+    description: Authenticated conversational AI agent and merchant conversation history.
+
+
+paths:
+  /api/v1/rag/search:
+    post:
+      operationId: searchPolicies
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RAGQueryRequest'
+      responses:
+        '200':
+          description: Ranked policy excerpts with source citations
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PolicySearchResponse'
+
+  /health:
+    get:
+      tags:
+        - Health
+      operationId: healthCheck
+      summary: Check AI Assistant service liveness
+      description: Public lightweight health endpoint.
+      security: []
+
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+
+      responses:
+        '200':
+          description: Service is running.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                status: ok
+                service: PayLite AI Assistant
+
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+
+  /api/v1/rag/query:
+    post:
+      tags:
+        - RAG
+      operationId: queryPolicies
+      summary: Query PayLite policy documents using dense RAG
+
+      description: |
+        Executes:
+
+          1. Query normalization.
+          2. BGE dense retrieval via FAISS.
+          3. Metadata lookup from ChromaDB.
+          4. Cross-Encoder reranking.
+          5. Ollama grounded answer generation.
+          6. Citation validation.
+
+        This endpoint does not require merchant authentication.
+
+        AUTHORITATIVE PAYLITE FEE POLICY:
+
+          CARD transaction processing fee: 2%.
+          UPI transaction processing fee: 0.5%.
+          Refund processing fee: 0%.
+          Original transaction processing fees are non-refundable.
+
+        Generated answers must be grounded in the indexed policy documents.
+        The knowledge base must be verified to contain these exact rules.
+
+      security: []
+
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RAGQueryRequest'
+            example:
+              question: What are PayLite's CARD, UPI and refund processing fees?
+
+      responses:
+        '200':
+          description: Policy query processed successfully.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RAGQueryResponse'
+              example:
+                question: What are PayLite's transaction fees?
+                answer: |
+                  PayLite charges:
+                  - CARD transactions: 2%.
+                  - UPI transactions: 0.5%.
+                  - Refund processing fee: 0%.
+
+                  Original transaction processing fees are non-refundable.
+                citations:
+                  - source: PayLite_Fees_and_Charges_Policy.md
+                    page_number: null
+                    chunk_id: d53b283990989d2c_c0004
+                    source_reference: 1
+                retrieval:
+                  retrieved_chunks: 10
+                  reranked_chunks: 5
+                status: SUCCESS
+
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+
+        '502':
+          $ref: '#/components/responses/BadGatewayError'
+
+        '503':
+          $ref: '#/components/responses/ServiceUnavailableError'
+
+        '504':
+          $ref: '#/components/responses/GatewayTimeoutError'
+
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+
+  /api/v1/chat:
+    post:
+      tags:
+        - Chat
+      operationId: chat
+      summary: Send a natural-language message to the PayLite AI Assistant
+
+      description: |
+        Verifies the Module 1 RS256 access JWT and enforces merchant-scoped
+        conversation isolation.
+
+        Invokes the AI agent loop with registered MCP tools:
+
+          - search_policies
+          - get_payment_status
+          - list_recent_payments
+          - get_balance
+          - create_refund
+
+        DOWNSTREAM AUTHENTICATION:
+
+        The original caller Bearer JWT must be forwarded to downstream
+        PayLite REST services.
+
+        X-Correlation-Id must also be forwarded.
+
+        Module 5 must not create a new downstream identity or replace
+        the caller's merchant identity with an arbitrary user-supplied ID.
+
+        MODULE 2 - PAYMENTS:
+
+        Payment lookup, payment history and refund execution must use
+        the actual approved Module 2 Payments API contract.
+
+        Preserve the downstream endpoint mappings, authorization
+        permissions, canonical sorting, pagination, and error codes.
+
+        The Module 2 API contract is authoritative for its endpoint paths.
+
+        MODULE 3 - LEDGER:
+
+        Merchant account discovery must occur before balance lookup.
+
+        Account discovery:
+          GET /api/v1/ledger/accounts
+
+        Account balance:
+          GET /api/v1/ledger/accounts/{id}/balance
+
+        Account discovery must respect the downstream page, size and
+        sort parameters.
+
+        Ordinary authenticated users must only access accounts belonging
+        to their authenticated merchant.
+
+        Balance lookup must use the account-owner authorization rules
+        defined by Module 3.
+
+        Module 5 must never calculate merchant balances using payment data.
+
+        REFUND CONFIRMATION:
+
+        Refund execution requires two steps:
+
+          1. Merchant requests a refund.
+          2. Module 5 creates a server-side pending refund confirmation.
+          3. Merchant explicitly confirms the refund.
+          4. Module 5 executes the confirmed refund through the
+             appropriate downstream service.
+
+        Confirmation must remain bound to the authenticated merchant
+        and original refund details.
+
+        Definitive rejection:
+
+        A downstream HTTP 422 INSUFFICIENT_BALANCE indicates that
+        the refund was definitively rejected and was not executed.
+
+        The pending attempt must be marked as rejected.
+
+        A subsequent attempt requires:
+          - Fresh merchant confirmation.
+          - A new idempotency key.
+          - A new refund execution attempt.
+
+        Uncertain execution:
+
+        A timeout, connection interruption, or other uncertain
+        downstream outcome must not be treated as a definitive rejection.
+
+        Module 5 must preserve:
+          - Original idempotency key.
+          - Exact original request payload.
+          - Original merchant identity.
+          - Original refund execution context.
+
+        Retry or reconciliation must use the same original key and
+        identical payload.
+
+        Module 5 must never issue a new key simply because a downstream
+        response was not received.
+
+        IDEMPOTENCY:
+
+        Reusing an idempotency key with a different payload returns
+        HTTP 409 IDEMPOTENCY_CONFLICT.
+
+        A completed refund must not be executed again.
+
+        PLATFORM ADMIN:
+
+        PLATFORM_ADMIN tokens with null merchantId cannot execute
+        merchant-scoped operations. Such requests return HTTP 403.
+
+        MONEY:
+
+        Monetary response values are numeric JSON values.
+        Python Decimal must be used for money calculations.
+
+      security:
+        - bearerAuth: []
+
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+
+        - $ref: '#/components/parameters/IdempotencyKey'
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChatRequest'
+
+            examples:
+
+              balanceQuery:
+                summary: Query merchant balance
+                value:
+                  message: What is my current balance?
+                  conversation_id: null
+
+              policyQuestion:
+                summary: Policy question via agent
+                value:
+                  message: What is PayLite's refund policy?
+
+              refundRequest:
+                summary: Initiate two-step refund
+                value:
+                  message: Refund 400.00 INR for payment a1000000-0000-4000-8000-000000000001
+                  conversation_id: 2c8a3b42-9c5d-4f6a-9a13-8f3e4f9b7c12
+
+      responses:
+
+        '200':
+          description: Agent completed the conversational turn.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatResponse'
+
+              examples:
+
+                balanceResult:
+                  summary: Successful balance retrieval
+                  value:
+                    success: true
+                    conversation_id: 2c8a3b42-9c5d-4f6a-9a13-8f3e4f9b7c12
+                    message: Your available INR balance is 2128.00.
+                    tool_calls:
+                      - tool_name: get_balance
+                        status: success
+                    citations: []
+                    pending_refund: null
+
+                refundConfirmationRequired:
+                  summary: Refund awaiting explicit merchant confirmation
+                  value:
+                    success: true
+                    conversation_id: 2c8a3b42-9c5d-4f6a-9a13-8f3e4f9b7c12
+                    message: Please confirm if you want to refund 400.00 INR for payment a1000000-0000-4000-8000-000000000001.
+                    tool_calls:
+                      - tool_name: create_refund
+                        status: confirmation_required
+                    citations: []
+                    pending_refund:
+                      payment_id: a1000000-0000-4000-8000-000000000001
+                      amount: 400.00
+                      currency: INR
+                      refund_type: PARTIAL
+                      expires_at: '2026-12-15T09:05:00Z'
+
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+        '409':
+          description: |
+            Refund conflict, including REFUND_AMOUNT_EXCEEDED,
+            idempotency conflict, or an incompatible existing operation.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              examples:
+
+                refundAmountExceeded:
+                  summary: Requested refund exceeds refundable amount
+                  value:
+                    type: https://paylite.dev/problems/refund-amount-exceeded
+                    title: Refund Amount Exceeded
+                    status: 409
+                    detail: Requested refund exceeds the remaining refundable amount for this payment.
+                    code: REFUND_AMOUNT_EXCEEDED
+                    correlationId: 6f1f8d62-3e7b-4f24-b7d2-6f5b8c2e7d91
+
+                idempotencyConflict:
+                  summary: Idempotency key reused with different payload
+                  value:
+                    type: https://paylite.dev/problems/idempotency-conflict
+                    title: Idempotency Conflict
+                    status: 409
+                    detail: The idempotency key was previously used with a different request payload.
+                    code: IDEMPOTENCY_CONFLICT
+                    correlationId: 6f1f8d62-3e7b-4f24-b7d2-6f5b8c2e7d91
+
+        '422':
+          description: Definitive domain-level rejection.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/problem+json:
+              schema:
+                $ref: '#/components/schemas/ProblemDetails'
+              example:
+                type: https://paylite.dev/problems/insufficient-balance
+                title: Insufficient Balance
+                status: 422
+                detail: Merchant does not have sufficient available balance to process this refund.
+                code: INSUFFICIENT_BALANCE
+                correlationId: 6f1f8d62-3e7b-4f24-b7d2-6f5b8c2e7d91
+
+        '502':
+          $ref: '#/components/responses/BadGatewayError'
+
+        '503':
+          $ref: '#/components/responses/ServiceUnavailableError'
+
+        '504':
+          $ref: '#/components/responses/GatewayTimeoutError'
+
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+
+  /api/v1/chat/history/{conversation_id}:
+    get:
+      tags:
+        - Chat
+      operationId: getChatHistory
+      summary: Retrieve conversation history for the authenticated caller
+
+      description: |
+        Returns bounded message history for a conversation owned by
+        the verified authenticated merchant.
+
+        Platform admin policy chats with null merchant scope follow
+        the existing owner-user isolation policy.
+
+        A merchant cannot retrieve another merchant's conversations.
+
+      security:
+        - bearerAuth: []
+
+      parameters:
+        - name: conversation_id
+          in: path
+          required: true
+          description: UUID of the conversation to retrieve.
+          schema:
+            type: string
+            format: uuid
+
+        - $ref: '#/components/parameters/CorrelationId'
+
+      responses:
+
+        '200':
+          description: Conversation history returned.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChatHistoryResponse'
+              example:
+                success: true
+                conversation_id: 2c8a3b42-9c5d-4f6a-9a13-8f3e4f9b7c12
+                merchant_id: 11111111-1111-4111-8111-111111111111
+                messages:
+                  - role: user
+                    content: What is my current balance?
+                    tool_name: null
+                    tool_status: null
+                    timestamp: '2026-12-15T09:00:00Z'
+
+                  - role: tool
+                    content: Invoked get_balance (success)
+                    tool_name: get_balance
+                    tool_status: success
+                    timestamp: '2026-12-15T09:00:01Z'
+
+                  - role: assistant
+                    content: Your available INR balance is 2128.00.
+                    tool_name: null
+                    tool_status: null
+                    timestamp: '2026-12-15T09:00:02Z'
+
+                has_pending_refund: false
+
+        '400':
+          $ref: '#/components/responses/BadRequestError'
+
+        '401':
+          $ref: '#/components/responses/UnauthorizedError'
+
+        '403':
+          $ref: '#/components/responses/ForbiddenError'
+
+        '404':
+          $ref: '#/components/responses/NotFoundError'
+
+        '503':
+          $ref: '#/components/responses/ServiceUnavailableError'
+
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+
+components:
+
+  securitySchemes:
+
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        RS256 access JWT issued by Module 1.
+
+        Expected issuer: paylite-merchant-access
+        Expected audience: paylite-api
+
+        Required claims:
+          - userId
+          - merchantId (nullable only for PLATFORM_ADMIN)
+          - role
+          - permissions
+          - iss
+          - aud
+          - iat
+          - exp
+
+
+  parameters:
+
+    CorrelationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      description: |
+        Optional caller-provided correlation identifier.
+
+        The identifier is treated as an opaque string.
+
+        Missing, empty, malformed, or invalid values must not cause
+        automatic request validation failure.
+
+        If the identifier is missing or invalid, the service generates
+        a UUID4.
+
+        A valid supplied identifier is preserved and propagated to
+        downstream services.
+
+        The accepted or generated identifier is returned in the
+        X-Correlation-Id response header.
+
+      schema:
+        type: string
+        example: merchant-request-2026-001
+
+
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        Idempotency identifier for refund execution.
+
+        Required by the refund execution implementation when a refund
+        is confirmed.
+
+        For an uncertain execution outcome, the same key and exact
+        original payload must be reused.
+
+        For a definitive HTTP 422 INSUFFICIENT_BALANCE rejection,
+        a subsequent attempt requires fresh merchant confirmation
+        and a new idempotency key.
+
+        Reusing a key with a different payload must return HTTP 409.
+
+        A completed refund must not be executed again.
+
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 128
+
+
+  headers:
+
+    CorrelationId:
+      description: Accepted or generated correlation identifier.
+      schema:
+        type: string
+        example: merchant-request-2026-001
+
+
+  responses:
+
+    BadRequestError:
+      description: |
+        Malformed JSON, missing required fields, invalid request
+        payload, or path/query parameter validation failure.
+
+        Request validation failures return HTTP 400.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: https://paylite.dev/problems/bad-request
+            title: Bad Request
+            status: 400
+            detail: The request payload failed validation.
+            code: VALIDATION_ERROR
+            correlationId: merchant-request-2026-001
+
+
+    UnauthorizedError:
+      description: Missing, malformed, expired, or unverified Bearer JWT.
+      headers:
+        WWW-Authenticate:
+          description: Bearer authentication challenge.
+          schema:
+            type: string
+            example: Bearer
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: https://paylite.dev/problems/unauthorized
+            title: Unauthorized
+            status: 401
+            detail: Invalid or expired authentication token.
+            code: UNAUTHORIZED
+            correlationId: merchant-request-2026-001
+
+
+    ForbiddenError:
+      description: |
+        Missing required permission grant, missing merchant scope,
+        or cross-merchant access denied.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: https://paylite.dev/problems/forbidden
+            title: Forbidden
+            status: 403
+            detail: Permission REFUND_CREATE is required for this operation.
+            code: FORBIDDEN
+            correlationId: merchant-request-2026-001
+
+
+    NotFoundError:
+      description: Requested conversation or resource was not found.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: https://paylite.dev/problems/not-found
+            title: Not Found
+            status: 404
+            detail: Requested conversation was not found.
+            code: RESOURCE_NOT_FOUND
+            correlationId: merchant-request-2026-001
+
+
+    BadGatewayError:
+      description: |
+        LLM, retrieval pipeline, MCP execution, or downstream PayLite
+        service returned an invalid or unexpected response.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: https://paylite.dev/problems/bad-gateway
+            title: Bad Gateway
+            status: 502
+            detail: Downstream PayLite service returned an unexpected response.
+            code: DOWNSTREAM_ERROR
+            correlationId: merchant-request-2026-001
+
+
+    ServiceUnavailableError:
+      description: |
+        Chat/RAG/auth service not initialized, or Ollama, MCP,
+        or downstream service unavailable.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: https://paylite.dev/problems/service-unavailable
+            title: Service Unavailable
+            status: 503
+            detail: PayLite AI Assistant is temporarily unavailable.
+            code: SERVICE_UNAVAILABLE
+            correlationId: merchant-request-2026-001
+
+
+    GatewayTimeoutError:
+      description: |
+        LLM or downstream PayLite HTTP request timed out.
+
+        For uncertain refund execution, preserve the original
+        idempotency key and exact original payload.
+
+        Do not interpret a timeout as a definitive refund rejection.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: https://paylite.dev/problems/gateway-timeout
+            title: Gateway Timeout
+            status: 504
+            detail: Upstream service timed out. The refund outcome is uncertain. Retry or reconcile using the original idempotency key and payload.
+            code: GATEWAY_TIMEOUT
+            correlationId: merchant-request-2026-001
+
+
+    InternalServerError:
+      description: Unexpected internal application error.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: https://paylite.dev/problems/internal-server-error
+            title: Internal Server Error
+            status: 500
+            detail: An unexpected internal error occurred while processing the request.
+            code: INTERNAL_SERVER_ERROR
+            correlationId: merchant-request-2026-001
+
+
+  schemas:
+
+    HealthResponse:
+      type: object
+      required:
+        - status
+        - service
+      properties:
+        status:
+          type: string
+          example: ok
+        service:
+          type: string
+          example: PayLite AI Assistant
+
+
+    QueryStatus:
+      type: string
+      enum:
+        - SUCCESS
+        - INSUFFICIENT_CONTEXT
+        - ERROR
+
+
+    RAGQueryRequest:
+      type: object
+      required:
+        - question
+      properties:
+        question:
+          type: string
+          minLength: 1
+          description: Non-empty natural-language PayLite policy question.
+
+
+    Citation:
+      type: object
+      required:
+        - source
+        - chunk_id
+        - source_reference
+      properties:
+        source:
+          type: string
+        page_number:
+          type: integer
+          minimum: 1
+          nullable: true
+        chunk_id:
+          type: string
+        source_reference:
+          type: integer
+          minimum: 1
+
+
+    RetrievalSummary:
+      type: object
+      required:
+        - retrieved_chunks
+        - reranked_chunks
+      properties:
+        retrieved_chunks:
+          type: integer
+          minimum: 0
+        reranked_chunks:
+          type: integer
+          minimum: 0
+
+
+    RAGQueryResponse:
+      type: object
+      required:
+        - question
+        - answer
+        - citations
+        - retrieval
+        - status
+      properties:
+        question:
+          type: string
+        answer:
+          type: string
+        citations:
+          type: array
+          items:
+            $ref: '#/components/schemas/Citation'
+        retrieval:
+          $ref: '#/components/schemas/RetrievalSummary'
+        status:
+          $ref: '#/components/schemas/QueryStatus'
+
+
+    ChatRequest:
+      type: object
+      required:
+        - message
+      properties:
+        message:
+          type: string
+          minLength: 1
+          description: Non-empty merchant natural-language message.
+        conversation_id:
+          type: string
+          format: uuid
+          nullable: true
+          description: Optional existing conversation UUID to continue.
+
+
+    ToolCallSummary:
+      type: object
+      required:
+        - tool_name
+        - status
+      properties:
+        tool_name:
+          type: string
+        status:
+          type: string
+
+
+    PolicySearchResponse:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/ChatCitation'
+              - type: object
+                required: [text]
+                properties:
+                  text:
+                    type: string
+
+    ChatCitation:
+      type: object
+      required:
+        - source
+        - chunk_id
+        - source_reference
+      properties:
+        source:
+          type: string
+        page_number:
+          type: integer
+          nullable: true
+        chunk_id:
+          type: string
+        source_reference:
+          type: integer
+          minimum: 1
+
+
+    PendingRefundSummary:
+      type: object
+      required:
+        - payment_id
+        - amount
+        - currency
+        - refund_type
+        - expires_at
+      properties:
+        payment_id:
+          type: string
+          format: uuid
+
+        amount:
+          type: number
+          minimum: 0.01
+          multipleOf: 0.01
+          description: |
+            Refund amount represented as a JSON number.
+
+            Implementation must use Python Decimal.
+          example: 400.00
+
+        currency:
+          type: string
+          example: INR
+
+        refund_type:
+          type: string
+          enum:
+            - FULL
+            - PARTIAL
+
+        expires_at:
+          type: string
+          format: date-time
+
+
+    ChatResponse:
+      type: object
+      required:
+        - success
+        - conversation_id
+        - message
+        - tool_calls
+        - citations
+      properties:
+        success:
+          type: boolean
+          default: true
+
+        conversation_id:
+          type: string
+          format: uuid
+
+        message:
+          type: string
+
+        tool_calls:
+          type: array
+          items:
+            $ref: '#/components/schemas/ToolCallSummary'
+
+        citations:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChatCitation'
+
+        pending_refund:
+          allOf:
+            - $ref: '#/components/schemas/PendingRefundSummary'
+          nullable: true
+
+
+    ChatHistoryMessage:
+      type: object
+      required:
+        - role
+        - content
+        - timestamp
+      properties:
+        role:
+          type: string
+
+        content:
+          type: string
+
+        tool_name:
+          type: string
+          nullable: true
+
+        tool_status:
+          type: string
+          nullable: true
+
+        timestamp:
+          type: string
+          format: date-time
+
+
+    ChatHistoryResponse:
+      type: object
+      required:
+        - success
+        - conversation_id
+        - messages
+        - has_pending_refund
+      properties:
+        success:
+          type: boolean
+          default: true
+
+        conversation_id:
+          type: string
+          format: uuid
+
+        merchant_id:
+          type: string
+          format: uuid
+          nullable: true
+
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChatHistoryMessage'
+
+        has_pending_refund:
+          type: boolean
+          default: false
+
+
+    ProblemDetails:
+      type: object
+      description: |
+        Standardized RFC 7807 Problem Details response.
+
+        All application errors use application/problem+json.
+
+        code and correlationId are PayLite-specific extensions.
+
+        correlationId is an opaque string and is not restricted
+        to UUID format.
+      required:
+        - type
+        - title
+        - status
+        - detail
+        - code
+        - correlationId
+      properties:
+
+        type:
+          type: string
+          format: uri
+          description: URI identifying the problem type.
+          example: https://paylite.dev/problems/insufficient-balance
+
+        title:
+          type: string
+          description: Short human-readable summary of the problem.
+          example: Insufficient Balance
+
+        status:
+          type: integer
+          description: HTTP status code.
+          example: 422
+
+        detail:
+          type: string
+          description: Human-readable explanation specific to this occurrence.
+          example: Merchant does not have sufficient available balance.
+
+        code:
+          type: string
+          description: Stable machine-readable PayLite error code.
+          example: INSUFFICIENT_BALANCE
+
+        correlationId:
+          type: string
+          description: Accepted or generated request correlation identifier.
+          example: merchant-request-2026-001

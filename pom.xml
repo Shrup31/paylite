@@ -9,7 +9,6 @@
     <groupId>com.paylite</groupId>
     <artifactId>paylite</artifactId>
     <version>0.0.1-SNAPSHOT</version>
-
     <!-- Aggregate independent Maven modules without creating an executable application. -->
     <packaging>pom</packaging>
 

@@ -7,12 +7,12 @@ import pytest
 
 from app.agent.agent import PayLiteAgent
 from app.agent.conversation_manager import InMemoryConversationManager
-from app.agent.tool_selector import AgentDecision
+from app.agent.tool_selector import AgentDecision, FinalAgentResponse
 from app.auth.auth_context import StaticAuthContextProvider
 from app.clients.ledger_client import MockLedgerClient
 from app.clients.payment_client import MockPaymentClient
 from app.config.settings import Settings
-from app.mcp.client import PayLiteMCPClient
+from app.mcp.client import MCPToolExecutionError, PayLiteMCPClient
 from app.mcp.dependencies import MCPDependencies
 from app.mcp.server import create_mcp_server
 from app.rag.schemas.query import (
@@ -27,13 +27,17 @@ ROOT_TOOLS = Path(__file__).resolve().parents[2] / "tools"
 
 
 class SequenceLLMClient:
-    """Mock OllamaClient returning scripted AgentDecision objects in sequence."""
+    """Mock OllamaClient returning scripted AgentDecision/FinalAgentResponse objects in sequence."""
 
-    def __init__(self, decisions: list[AgentDecision]) -> None:
+    def __init__(self, decisions: list[AgentDecision | FinalAgentResponse]) -> None:
         self._decisions = list(decisions)
         self.calls: int = 0
+        self.schemas: list[type] = []
+        self.last_messages: list[dict] = []
 
     def chat_structured(self, messages, schema_model, **kwargs):
+        self.schemas.append(schema_model)
+        self.last_messages = list(messages)
         idx = min(self.calls, len(self._decisions) - 1)
         self.calls += 1
         return self._decisions[idx]
@@ -247,3 +251,176 @@ async def test_agent_rejects_unknown_tools_malformed_args_and_loop_limit(agent_e
         assert res_limit.success is False
         assert res_limit.error_code == "MAX_TOOL_CALLS_REACHED"
         assert len(res_limit.tool_calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_agent_stops_duplicate_call_synthesizes_final_response_and_preserves_citations(
+    agent_env,
+) -> None:
+    mcp_client, conv_manager, auth = agent_env
+    async with mcp_client:
+        # LLM attempts to repeat equivalent search_policies call; agent stops duplicate and uses FinalAgentResponse.
+        llm = SequenceLLMClient(
+            [
+                AgentDecision(
+                    action="tool_call",
+                    tool_name="search_policies",
+                    arguments={"query": "refund policy"},
+                ),
+                AgentDecision(
+                    action="tool_call",
+                    tool_name="search_policies",
+                    arguments={"query": "  What is Refund Policy? "},
+                ),
+                FinalAgentResponse(
+                    response="Approved refunds take 5 to 7 business days.",
+                    cited_sources=[1],
+                ),
+            ]
+        )
+        agent = PayLiteAgent(llm_client=llm, mcp_client=mcp_client, conversation_manager=conv_manager)
+        conv = conv_manager.get_or_create(None, auth)
+        res = await agent.run(user_message="what is refund policy?", conversation=conv, auth=auth)
+
+        assert res.success is True
+        assert [t.tool_name for t in res.tool_calls] == ["search_policies"]
+        assert "5 to 7 business days" in res.message
+        assert len(res.citations) == 1
+        assert res.citations[0].source == "PayLite_Refund_Policy.md"
+        assert llm.schemas[-1] is FinalAgentResponse
+
+
+@pytest.mark.asyncio
+async def test_agent_allows_distinct_queries_and_preserves_prior_results_on_later_failure(
+    agent_env,
+) -> None:
+    mcp_client, conv_manager, auth = agent_env
+    async with mcp_client:
+        # Distinct queries are NOT blocked; later failing tool preserves earlier search_policies citations.
+        llm = SequenceLLMClient(
+            [
+                AgentDecision(
+                    action="tool_call",
+                    tool_name="search_policies",
+                    arguments={"query": "settlement charges"},
+                ),
+                AgentDecision(
+                    action="tool_call",
+                    tool_name="search_policies",
+                    arguments={"query": "refund policy"},
+                ),
+                AgentDecision(
+                    action="tool_call",
+                    tool_name="get_payment_status",
+                    arguments={"payment_id": "00000000-0000-4000-8000-000000000999"},
+                ),
+                FinalAgentResponse(
+                    response="Policy details retrieved, though payment status lookup failed (not found).",
+                    cited_sources=[1],
+                ),
+            ]
+        )
+        agent = PayLiteAgent(llm_client=llm, mcp_client=mcp_client, conversation_manager=conv_manager)
+        conv = conv_manager.get_or_create(None, auth)
+        res = await agent.run(
+            user_message="Tell me settlement charges, refund policy, and check missing payment.",
+            conversation=conv,
+            auth=auth,
+        )
+
+        assert res.success is False
+        assert [t.tool_name for t in res.tool_calls] == [
+            "search_policies",
+            "search_policies",
+            "get_payment_status",
+        ]
+        assert [t.status for t in res.tool_calls] == ["success", "success", "error"]
+        assert len(res.citations) == 1
+        assert "Policy details retrieved" in res.message
+
+
+@pytest.mark.asyncio
+async def test_agent_handles_mid_turn_tool_exception_and_empty_synthesis_failure(
+    agent_env,
+) -> None:
+    mcp_client, conv_manager, auth = agent_env
+
+    class FlakyMCPClient:
+        def __init__(self, inner) -> None:
+            self._inner = inner
+            self._calls = 0
+
+        async def list_tools(self, **kwargs):
+            return await self._inner.list_tools(**kwargs)
+
+        async def call_tool(self, name: str, arguments=None):
+            self._calls += 1
+            if self._calls == 2:
+                raise MCPToolExecutionError("Tool timed out")
+            return await self._inner.call_tool(name, arguments)
+
+    async with mcp_client:
+        flaky = FlakyMCPClient(mcp_client)
+        agent = PayLiteAgent(
+            llm_client=SequenceLLMClient(
+                [
+                    AgentDecision(
+                        action="tool_call",
+                        tool_name="search_policies",
+                        arguments={"query": "refund policy"},
+                    ),
+                    AgentDecision(
+                        action="tool_call",
+                        tool_name="get_balance",
+                        arguments={"currency": "INR"},
+                    ),
+                    FinalAgentResponse(
+                        response="Refunds take 5 to 7 business days; balance lookup timed out.",
+                        cited_sources=[1],
+                    ),
+                ]
+            ),
+            mcp_client=flaky,
+            conversation_manager=conv_manager,
+        )
+        res = await agent.run(
+            user_message="Refund policy and balance?",
+            conversation=conv_manager.get_or_create(None, auth),
+            auth=auth,
+        )
+        assert res.success is False
+        assert res.error_code == "MCP_TOOL_EXECUTION_ERROR"
+        assert [t.status for t in res.tool_calls] == ["success", "error"]
+        assert len(res.citations) == 1
+        assert "balance lookup timed out" in res.message
+
+        # Empty final synthesis fails cleanly instead of returning Operation could not be completed.
+        agent_empty = PayLiteAgent(
+            llm_client=SequenceLLMClient(
+                [
+                    AgentDecision(
+                        action="tool_call",
+                        tool_name="search_policies",
+                        arguments={"query": "settlement charges"},
+                    ),
+                    AgentDecision(
+                        action="tool_call",
+                        tool_name="search_policies",
+                        arguments={"query": "settlement charges"},
+                    ),
+                    FinalAgentResponse(response="   ", cited_sources=[]),
+                ]
+            ),
+            mcp_client=mcp_client,
+            conversation_manager=conv_manager,
+        )
+        conv_empty = conv_manager.get_or_create(None, auth)
+        res_empty = await agent_empty.run(
+            user_message="what is settlement charges?",
+            conversation=conv_empty,
+            auth=auth,
+        )
+        assert res_empty.success is False
+        assert res_empty.error_code == "FINAL_RESPONSE_GENERATION_FAILED"
+        assert "Operation could not be completed" not in res_empty.message
+        assert conv_manager.get_history(conv_empty.conversation_id, auth).messages == []

@@ -16,7 +16,7 @@ from app.rag.query_processor import QueryValidationError
 from app.rag.query_service import QueryService
 from app.rag.reranker import RerankerError
 from app.rag.retriever import RetrievalError
-from app.rag.schemas.query import RAGQueryRequest, RAGQueryResponse
+from app.rag.schemas.query import RAGQueryRequest, RAGQueryResponse, RAGRetrievalResult
 
 logger = logging.getLogger(__name__)
 
@@ -75,3 +75,17 @@ def query_policies(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Policy retrieval pipeline encountered an error.",
         ) from exc
+
+
+@router.post("/search", response_model=RAGRetrievalResult)
+def search_policies(
+    payload: RAGQueryRequest,
+    service: QueryService = Depends(get_query_service),
+) -> RAGRetrievalResult:
+    """Return source excerpts even when the language model is offline."""
+    try:
+        return service.retrieve_evidence(payload.question)
+    except QueryValidationError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (EmbeddingValidationError, RetrievalError, RerankerError) as exc:
+        raise HTTPException(503, "Policy search is unavailable.") from exc

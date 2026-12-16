@@ -57,12 +57,12 @@ class InvoiceServiceTest {
                         LocalDate.now().plusDays(3))
                 .items(List.of(new InvoiceItem("Service", 1, new BigDecimal("100.00"))))
                 .totals(new BigDecimal("0.18"), new BigDecimal("100.00"), new BigDecimal("18.00"),
-                        new BigDecimal("118.00"))
+                        new BigDecimal("118.0000"))
                 .build();
         invoice.send();
         invoiceId = invoice.getId();
-        when(invoiceRepository.findByIdForUpdate(invoiceId)).thenReturn(Optional.of(invoice));
-        when(paymentLinkRepository.findByTokenHash(anyString()))
+        lenient().when(invoiceRepository.findByIdForUpdate(invoiceId)).thenReturn(Optional.of(invoice));
+        lenient().when(paymentLinkRepository.findByTokenHash(anyString()))
                 .thenReturn(Optional.of(new PaymentLink(invoiceId, "hashed-token")));
     }
 
@@ -78,7 +78,9 @@ class InvoiceServiceTest {
         assertThat(invoice.getStatus()).isEqualTo(InvoiceStatus.SENT);
         assertThat(invoice.getLastPaymentFailureCode()).isEqualTo("CARD_DECLINED");
         verify(paymentClient).pay(argThat(request -> request.invoiceId().equals(invoiceId)
-                && request.amount().compareTo(new BigDecimal("118.00")) == 0));
+                && request.invoiceNumber().equals(invoice.getInvoiceNumber())
+                && request.amount().equals(new BigDecimal("118.00"))));
+        assertThat(invoice.isPaymentOutcomeUnresolved()).isFalse();
     }
 
     @Test
@@ -89,10 +91,56 @@ class InvoiceServiceTest {
         invoiceService.pay("A".repeat(43), cardRequest());
 
         assertThat(invoice.getStatus()).isEqualTo(InvoiceStatus.PAID);
+        assertThat(invoice.isPaymentOutcomeUnresolved()).isFalse();
         assertThatThrownBy(() -> invoiceService.pay("A".repeat(43), cardRequest()))
                 .isInstanceOf(ApiException.class)
                 .hasMessageContaining("already been paid");
         verify(paymentClient, times(1)).pay(any());
+    }
+
+    @Test
+    void uncertainPaymentOutcomePreventsCancellation() {
+        when(paymentClient.pay(any())).thenThrow(new ApiException(
+                org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                "PAYMENT_SERVICE_UNAVAILABLE",
+                "Payment service is unavailable"));
+
+        assertThatThrownBy(() -> invoiceService.pay("A".repeat(43), cardRequest()))
+                .isInstanceOf(ApiException.class);
+
+        assertThat(invoice.isPaymentOutcomeUnresolved()).isTrue();
+        when(invoiceRepository.findByIdAndMerchantIdForUpdate(invoiceId, merchantId))
+                .thenReturn(Optional.of(invoice));
+        assertThatThrownBy(() -> invoiceService.cancel(merchantId, invoiceId))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("payment outcome is unresolved");
+    }
+
+    @Test
+    void conflictOnRetryDoesNotClearEarlierUnresolvedPayment() {
+        invoice.markPaymentOutcomeUnresolved();
+        when(paymentClient.pay(any())).thenThrow(new ApiException(
+                org.springframework.http.HttpStatus.CONFLICT,
+                "PAYMENT_OPERATION_CONFLICT",
+                "Payment conflicts with an existing operation"));
+
+        assertThatThrownBy(() -> invoiceService.pay("A".repeat(43), cardRequest()))
+                .isInstanceOf(ApiException.class);
+
+        assertThat(invoice.isPaymentOutcomeUnresolved()).isTrue();
+    }
+
+    @Test
+    void paymentRequestToStringDoesNotExposePaymentCredentials() {
+        var request = new PaymentClient.PaymentRequest(invoiceId, merchantId, invoice.getInvoiceNumber(),
+                new BigDecimal("118.00"), "INR", "CARD", "4111111111111111", "12", "2030",
+                "123", null);
+
+        assertThat(request.toString())
+                .contains(invoiceId.toString(), "method=CARD")
+                .doesNotContain("4111111111111111", "2030", "123");
+        assertThat(cardRequest().toString()).contains("method=CARD")
+                .doesNotContain("4111111111111111", "2030", "123");
     }
 
     private PayRequest cardRequest() {

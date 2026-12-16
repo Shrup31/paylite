@@ -7,13 +7,12 @@ from fastapi.testclient import TestClient
 
 from app.agent.agent import PayLiteAgent
 from app.agent.conversation_manager import InMemoryConversationManager
-from app.agent.tool_selector import AgentDecision
-from app.auth.auth_context import RequestScopedAuthContextProvider
-from app.auth.jwt_handler import JWTVerifier
+from app.agent.tool_selector import AgentDecision, FinalAgentResponse
+from app.auth.auth_context import StaticAuthContextProvider
 from app.clients.ledger_client import MockLedgerClient
 from app.clients.payment_client import MockPaymentClient
 from app.config.settings import Settings
-from app.llm.llm_client import LLMConnectionError, LLMTimeoutError
+from app.llm.llm_client import LLMConnectionError, LLMResponseError, LLMTimeoutError
 from app.main import create_app
 from app.mcp.client import MCPConnectionError, PayLiteMCPClient
 from app.mcp.dependencies import MCPDependencies
@@ -258,3 +257,85 @@ def test_create_app_default_lifespan_wires_chat_and_mcp_client(tmp_path: Path) -
         resp = client.post("/api/v1/chat", json={"message": "Check my balance"}, headers=headers)
         assert resp.status_code == 200
         assert "2128.00" in resp.json()["message"]
+
+
+def test_chat_api_empty_final_synthesis_and_malformed_llm_return_502_not_fake_200(
+    tmp_path: Path,
+) -> None:
+    # Empty final synthesis must return HTTP 502 instead of HTTP 200 "Operation could not be completed."
+    llm_empty_final = MockOllamaAgentClient(
+        decisions=[
+            AgentDecision(
+                action="tool_call",
+                tool_name="search_policies",
+                arguments={"query": "settlement charges"},
+            ),
+            AgentDecision(
+                action="tool_call",
+                tool_name="search_policies",
+                arguments={"query": "settlement charges"},
+            ),
+            FinalAgentResponse(response="", cited_sources=[]),
+        ]
+    )
+    app_empty, _, _ = _make_chat_app(tmp_path / "empty_final", llm_empty_final)
+    with TestClient(app_empty, base_url="http://127.0.0.1:8000") as client:
+        resp = client.post("/api/v1/chat", json={"message": "what is settlement chargers?"})
+        assert resp.status_code == 502
+
+    # Malformed LLM response returns HTTP 502 without leaking internal error text.
+    app_bad_llm, _, _ = _make_chat_app(
+        tmp_path / "bad_llm",
+        MockOllamaAgentClient(exc=LLMResponseError("secret internal parse stacktrace")),
+    )
+    with TestClient(app_bad_llm, base_url="http://127.0.0.1:8000") as client:
+        resp = client.post("/api/v1/chat", json={"message": "What is my balance?"})
+        assert resp.status_code == 502
+        assert "secret internal" not in resp.text
+
+
+def test_merchant_jwt_chat_and_history_isolation(tmp_path: Path) -> None:
+    import time
+    from uuid import uuid4
+
+    import jwt
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    public_key = tmp_path / "public key.pem"
+    public_key.write_bytes(key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    ))
+
+    def headers(merchant, **overrides):
+        now = int(time.time())
+        claims = dict(iss="paylite-merchant-access", aud=["paylite-api"], iat=now,
+                      exp=now + 300, merchantId=str(merchant), userId=str(uuid4()),
+                      role="MERCHANT_ADMIN", permissions=["ASSISTANT_USE", "LEDGER_READ"])
+        token = jwt.encode({**claims, **overrides}, key, algorithm="RS256")
+        return {"Authorization": f"Bearer {token}"}
+
+    query = StubQueryService()
+    query.llm_client = MockOllamaAgentClient(decisions=[
+        AgentDecision(action="tool_call", tool_name="get_balance", arguments={"currency": "INR"}),
+        AgentDecision(action="final_response", response="Balance checked."),
+    ])
+    settings = Settings(paylite_jwt_public_key_location=public_key.as_uri())
+    app = create_app(settings=settings, query_service=query, warmup=False)
+    with TestClient(app) as client:
+        path = "/api/v1/chat"
+        body = {"message": "Check my balance"}
+        assert client.post(path, json=body).status_code == 401
+        assert client.post("/api/v1/rag/search", json={"question": "refunds"}).status_code == 401
+        for override in (dict(exp=1), dict(aud="wrong"), dict(iss="wrong")):
+            assert client.post(path, json=body, headers=headers(MERCHANT_1_ID, **override)).status_code == 401
+        denied = headers(MERCHANT_1_ID, permissions=[])
+        assert client.post(path, json=body, headers=denied).status_code == 403
+        owner = headers(MERCHANT_2_ID)
+        response = client.post(path, json=body, headers=owner)
+        assert response.status_code == 200, response.text
+        assert response.json()["tool_calls"][0]["tool_name"] == "get_balance"
+        history = path + "/history/" + response.json()["conversation_id"]
+        assert client.get(history, headers=owner).json()["merchant_id"] == str(MERCHANT_2_ID)
+        assert client.get(history, headers=headers(MERCHANT_1_ID)).status_code == 403

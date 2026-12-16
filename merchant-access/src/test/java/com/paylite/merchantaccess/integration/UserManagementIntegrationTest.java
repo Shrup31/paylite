@@ -38,6 +38,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -73,6 +74,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:p4_users;MODE=PostgreSQL;"
         + "DEFAULT_NULL_ORDERING=HIGH;LOCK_TIMEOUT=15000;INIT=CREATE SCHEMA IF NOT EXISTS MERCHANT_ACCESS")
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
+@Import(OpenApiContract.class)
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = TestJwtKeys.class)
 @ExtendWith(OutputCaptureExtension.class)
@@ -256,8 +258,9 @@ class UserManagementIntegrationTest {
         var page = payload(mvc.perform(authorize(get(USERS), first.bearer(), correlation()))
                 .andExpect(status().isOk()));
         assertThat(page.propertyStream().map(Map.Entry::getKey).toList())
-                .containsExactlyInAnyOrder("content", "page", "size", "totalElements", "totalPages");
-        assertThat(page.path("totalElements").asInt()).isEqualTo(2);
+                .containsExactlyInAnyOrder("content", "page", "size", "totalElements", "totalPages", "first", "last");
+        assertThat(page.path("totalElements").asLong()).isEqualTo(2L);
+        assertPageFlags(page, true, true);
         assertThat(page.path("content").valueStream().map(row -> row.path("userId").asText()).toList())
                 .containsExactlyInAnyOrder(first.actor().getId().toString(), staff.getId().toString());
         assertThat(page.path("content").valueStream().map(row -> row.path("enabled").asBoolean()).toList())
@@ -378,6 +381,44 @@ class UserManagementIntegrationTest {
         problem(mvc.perform(authorize(patch(TARGET, team.actor().getId()), team.bearer(), id)
                 .contentType(MediaType.APPLICATION_JSON).content(body)), 400, "VALIDATION_ERROR");
         assertThat(audits(id)).isEmpty();
+    }
+
+    @Test
+    void patchDistinguishesOmissionsFromExplicitNullAndPreservesLookupPrecedence() throws Exception {
+        Team team = team();
+        User target = account(team.merchant(), MERCHANT_STAFF);
+        var padded = " ".repeat(160) + "Revised name";
+        var edited = userView(perform(patch(TARGET, target.getId().toString().toUpperCase(java.util.Locale.ROOT)),
+                team.bearer(), Map.of("fullName", padded), correlation()), 200);
+        assertThat(edited.fullName()).isEqualTo("Revised name");
+        assertThat(edited.email()).isEqualTo(target.getEmail());
+        assertThat(edited.role()).isEqualTo(MERCHANT_STAFF);
+        for (String field : List.of("fullName", "email", "role")) {
+            String jsonBody = json.createObjectNode().putNull(field).toString();
+            problem(mvc.perform(authorize(patch(TARGET, target.getId()), team.bearer(), correlation())
+                    .contentType(MediaType.APPLICATION_JSON).content(jsonBody)), 400, "VALIDATION_ERROR");
+        }
+        for (String role : List.of("PLATFORM_ADMIN", "UNKNOWN")) {
+            problem(update(team.bearer(), UUID.randomUUID(), Map.of("role", role), correlation()), 404, "USER_NOT_FOUND");
+        }
+        for (int length : List.of(1, 73)) {
+            var request = createBody(email(), PLATFORM_ADMIN);
+            request.put("password", "x".repeat(length));
+            problem(perform(post(USERS), team.bearer(), request, correlation()), 403, "ROLE_ASSIGNMENT_FORBIDDEN");
+        }
+        assertThat(stored(target.getId()).getFullName()).isEqualTo("Revised name");
+    }
+
+    @Test
+    void rawPaginationAndBodylessDisableSurviveGeneratedBinding() throws Exception {
+        Team team = team();
+        for (String number : List.of("+1", " 1", "00000000001", "0x1")) {
+            problem(mvc.perform(authorize(get(USERS).queryParam("page", number), team.bearer(), correlation())),
+                    400, "VALIDATION_ERROR");
+        }
+        var target = account(team.merchant(), MERCHANT_STAFF);
+        mvc.perform(authorize(post(DISABLE, target.getId()).accept(MediaType.APPLICATION_JSON),
+                team.bearer(), correlation())).andExpect(status().isNoContent());
     }
 
     @Test
@@ -656,10 +697,17 @@ class UserManagementIntegrationTest {
         assertThat(defaults.path("size").asInt()).isEqualTo(20);
         assertThat(defaults.path("totalElements").asInt()).isEqualTo(3);
         assertThat(defaults.path("totalPages").asInt()).isOne();
+        assertPageFlags(defaults, true, true);
         assertThat(ids(defaults)).containsExactlyElementsOf(ids);
 
-        var first = page(team, Map.of("size", "2", "sort", "fullName,desc"));
+        var first = page(team, Map.of("page", "0", "size", "2", "sort", "fullName,desc"));
         var next = page(team, Map.of("size", "2", "page", "1", "sort", "fullName,desc"));
+        assertPageFlags(first, true, false);
+        assertPageFlags(next, false, true);
+        var middle = page(team, Map.of("page", "1", "size", "1", "sort", "fullName,desc"));
+        assertPageFlags(middle, false, false);
+        assertThat(ids(middle)).containsExactly(ids.get(1));
+        assertThat(middle.required("totalPages").intValue()).isEqualTo(3);
         assertThat(first.path("totalPages").asInt()).isEqualTo(2);
         assertThat(ids(first)).containsExactlyElementsOf(ids.subList(0, 2));
         assertThat(ids(next)).containsExactly(ids.getLast());
@@ -672,9 +720,43 @@ class UserManagementIntegrationTest {
         assertThat(ids(empty)).isEmpty();
         assertThat(empty.path("totalElements").asInt()).isEqualTo(3);
         assertThat(empty.path("totalPages").asInt()).isEqualTo(2);
+        assertPageFlags(empty, false, true);
         var huge = page(team, Map.of("page", "2147483647", "size", "100"));
         assertThat(ids(huge)).isEmpty();
         assertThat(huge.path("totalElements").asInt()).isEqualTo(3);
+        assertThat(huge.required("page").intValue()).isEqualTo(Integer.MAX_VALUE);
+        assertThat(huge.required("totalPages").intValue()).isOne();
+        assertPageFlags(huge, false, true);
+    }
+
+    private static void assertPageFlags(JsonNode page, boolean first, boolean last) {
+        assertThat(page.required("first").isBoolean()).isTrue();
+        assertThat(page.required("last").isBoolean()).isTrue();
+        assertThat(page.get("first").booleanValue()).isEqualTo(first);
+        assertThat(page.get("last").booleanValue()).isEqualTo(last);
+    }
+
+    @Test
+    void securityProblemsEchoOnlyTheEffectiveCorrelationId() throws Exception {
+        String staff = signed(UUID.randomUUID(), UUID.randomUUID(), MERCHANT_STAFF, List.of("PAYMENT_READ"));
+        String safe = "a".repeat(60) + "._-0";
+        for (int status : List.of(401, 403)) {
+            for (String input : List.of(safe, "", "unsafe id", "x".repeat(65))) {
+                var request = get(USERS);
+                if (status == 403) {
+                    request.header("Authorization", "Bearer " + staff);
+                }
+                if (!input.isEmpty()) {
+                    request.header(HEADER_NAME, input);
+                }
+                var response = problem(mvc.perform(request), status, status == 401 ? "INVALID_TOKEN" : "ACCESS_DENIED")
+                        .andReturn().getResponse();
+                String effective = response.getHeader(HEADER_NAME);
+                assertThat(effective).isEqualTo(input.equals(safe) ? safe : UUID.fromString(effective).toString());
+                assertThat(json.readTree(response.getContentAsByteArray()).required("correlationId").asText())
+                        .isEqualTo(effective);
+            }
+        }
     }
 
     @Test
@@ -708,11 +790,12 @@ class UserManagementIntegrationTest {
                     .contains("400", "401", "403", "500");
         }
         assertThat(list.at("/responses/200/content/application~1json/schema/$ref").asText()).endsWith("/UserPage");
-        assertThat(list.path("parameters").valueStream().map(parameter -> parameter.path("name").asText()).toList())
-                .containsExactlyInAnyOrder("page", "size", "sort");
+        assertThat(list.path("parameters").valueStream().map(parameter ->
+                OpenApiContract.resolve(docs, parameter).path("name").asText()).toList())
+                .containsExactlyInAnyOrder("X-Correlation-Id", "page", "size", "sort");
         assertThat(create.at("/responses/201/content/application~1json/schema/$ref").asText()).endsWith("/UserView");
         assertThat(update.at("/responses/200/content/application~1json/schema/$ref").asText()).endsWith("/UserView");
-        assertThat(update.at("/responses/403/description").asText()).contains("ROLE_ASSIGNMENT_FORBIDDEN");
+        assertThat(OpenApiContract.resolve(docs, update.at("/responses/403")).path("description").asText()).contains("ROLE_ASSIGNMENT_FORBIDDEN");
         assertThat(update.path("responses").has("404")).isTrue();
         assertThat(update.path("responses").has("409")).isTrue();
         assertThat(disable.path("responses").has("404")).isTrue();

@@ -3,13 +3,18 @@
 from app.auth.auth_context import RequestScopedAuthContextProvider, StaticAuthContextProvider
 from app.llm.llm_client import LLMConnectionError
 from app.mcp.dependencies import MCPDependencies
-from app.mcp.tools.search_policies import execute_search_policies
+from app.mcp.tools.search_policies import (
+    agent_retrieval_only_scope,
+    execute_search_policies,
+)
 from app.rag.query_service import INSUFFICIENT_CONTEXT_ANSWER
 from app.rag.schemas.query import (
     Citation,
     QueryStatus,
     RAGQueryResponse,
+    RAGRetrievalResult,
     RetrievalSummary,
+    RetrievedEvidence,
 )
 from tests.mcp_helpers import StubQueryService, make_auth_context
 
@@ -129,3 +134,86 @@ def test_search_policies_handles_long_valid_query(mcp_deps: MCPDependencies) -> 
     assert "5 to 7 business days" in res.answer
     assert len(res.sources) == 1
     assert stub.calls == [long_query]
+
+
+def test_search_policies_retrieval_only_scope_returns_evidence_and_no_evidence(
+    mcp_deps: MCPDependencies,
+) -> None:
+    class RetrievalCapableStub:
+        def __init__(self, retrieval_res: RAGRetrievalResult) -> None:
+            self._retrieval_res = retrieval_res
+            self.query_calls = 0
+            self.retrieve_calls: list[str] = []
+
+        def query(self, question: str) -> RAGQueryResponse:
+            self.query_calls += 1
+            raise AssertionError("query() should not be called in retrieval_only scope")
+
+        def retrieve_evidence(self, question: str) -> RAGRetrievalResult:
+            self.retrieve_calls.append(question)
+            return self._retrieval_res
+
+    stub_hit = RetrievalCapableStub(
+        RAGRetrievalResult(
+            question="settlement charges",
+            has_evidence=True,
+            results=[
+                RetrievedEvidence(
+                    text="Standard settlements have no separate PayLite platform settlement fee.",
+                    source="PayLite_Fees_and_Charges_Policy.md",
+                    chunk_id="d53b283990989d2c_c0005",
+                    citation="CIT-001",
+                    source_reference=1,
+                    page_number=None,
+                    page=None,
+                )
+            ],
+            citations=[
+                Citation(
+                    source="PayLite_Fees_and_Charges_Policy.md",
+                    page_number=None,
+                    chunk_id="d53b283990989d2c_c0005",
+                    source_reference=1,
+                )
+            ],
+            retrieval=RetrievalSummary(retrieved_chunks=10, reranked_chunks=5),
+            status=QueryStatus.SUCCESS,
+            timings_ms={"embed_ms": 12.0, "retrieve_ms": 2.0, "rerank_ms": 40.0},
+        )
+    )
+    mcp_deps._query_service = stub_hit
+
+    with agent_retrieval_only_scope(True):
+        res = execute_search_policies("settlement charges", mcp_deps)
+
+    assert stub_hit.query_calls == 0
+    assert stub_hit.retrieve_calls == ["settlement charges"]
+    assert res.success is True
+    assert res.has_evidence is True
+    assert res.query == "settlement charges"
+    assert len(res.results) == 1
+    assert res.results[0].citation == "CIT-001"
+    assert "no separate PayLite platform settlement fee" in res.results[0].text
+    assert res.metadata["retrieved_count"] == 10
+    assert res.metadata["reranked_count"] == 5
+
+    stub_empty = RetrievalCapableStub(
+        RAGRetrievalResult(
+            question="unsupported topic",
+            has_evidence=False,
+            results=[],
+            citations=[],
+            retrieval=RetrievalSummary(retrieved_chunks=0, reranked_chunks=0),
+            status=QueryStatus.INSUFFICIENT_CONTEXT,
+            timings_ms={"embed_ms": 10.0, "retrieve_ms": 1.0, "rerank_ms": 0.0},
+        )
+    )
+    mcp_deps._query_service = stub_empty
+
+    with agent_retrieval_only_scope(True):
+        empty_res = execute_search_policies("unsupported topic", mcp_deps)
+
+    assert empty_res.success is True
+    assert empty_res.has_evidence is False
+    assert empty_res.results == []
+    assert empty_res.message is not None

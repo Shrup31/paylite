@@ -7,6 +7,7 @@ import com.paylite.ledger.enums.Currency;
 import com.paylite.ledger.enums.EntryType;
 import com.paylite.ledger.enums.NormalBalance;
 import com.paylite.ledger.enums.TransactionType;
+import com.paylite.ledger.exception.LedgerException;
 import com.paylite.ledger.exception.UnbalancedTransactionException;
 import com.paylite.ledger.service.AccountService;
 import com.paylite.ledger.strategy.PostingTypes.PostingContext;
@@ -63,15 +64,15 @@ class CaptureStrategyTest {
     }
 
     @Test
-    void refund_credits_only_net_and_retains_platform_fee() {
+    void refund_credits_full_amount_and_retains_platform_fee() {
         UUID merchant = UUID.randomUUID();
         Account clearing = account(AccountType.CUSTOMER_CLEARING), payable = account(AccountType.MERCHANT_PAYABLE);
         when(accounts.platformAccount(AccountType.CUSTOMER_CLEARING, Currency.INR)).thenReturn(clearing);
         when(accounts.merchantAccount(merchant, Currency.INR)).thenReturn(payable);
-        PostingPlan plan = new RefundStrategy(accounts).plan(new PostingContext(merchant, Currency.INR, new BigDecimal("200.00"), new BigDecimal("4.00"), new BigDecimal("196.00"), null, "refund"));
+        PostingPlan plan = new RefundStrategy(accounts).plan(new PostingContext(merchant, Currency.INR, new BigDecimal("200.00"), BigDecimal.ZERO, new BigDecimal("200.00"), null, "refund"));
         assertThat(plan.lines()).containsExactlyInAnyOrder(
-                new PostingLine(payable.getId(), EntryType.DEBIT, new BigDecimal("196.00")),
-                new PostingLine(clearing.getId(), EntryType.CREDIT, new BigDecimal("196.00"))
+                new PostingLine(payable.getId(), EntryType.DEBIT, new BigDecimal("200.00")),
+                new PostingLine(clearing.getId(), EntryType.CREDIT, new BigDecimal("200.00"))
         );
     }
 
@@ -98,5 +99,20 @@ class CaptureStrategyTest {
         assertThat(factory.forType(TransactionType.REFUND)).isSameAs(refund);
         assertThat(factory.forType(TransactionType.PAYOUT)).isSameAs(payout);
         assertThatThrownBy(() -> factory.forType(TransactionType.REVERSAL)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void refundRejectsFeeMismatchAndExtraPrecisionBeforeResolvingAccounts() {
+        var strategy = new RefundStrategy(accounts);
+        var merchant = UUID.randomUUID();
+        var nine = new BigDecimal("9");
+        var extra = new BigDecimal("9.001");
+        for (var ctx : List.of(
+                new PostingContext(merchant, Currency.INR, BigDecimal.TEN, BigDecimal.ONE, nine, null, null),
+                new PostingContext(merchant, Currency.INR, BigDecimal.TEN, BigDecimal.ZERO, nine, null, null),
+                new PostingContext(merchant, Currency.INR, extra, BigDecimal.ZERO, extra, null, null))) {
+            assertThatThrownBy(() -> strategy.plan(ctx)).isInstanceOf(LedgerException.class);
+        }
+        verifyNoInteractions(accounts);
     }
 }

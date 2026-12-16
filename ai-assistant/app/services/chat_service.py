@@ -1,24 +1,12 @@
 """Chat orchestration service connecting AuthContext, conversations, and PayLiteAgent."""
 
 import logging
+import time
 
 from app.agent.agent import PayLiteAgent
 from app.agent.conversation_manager import ConversationManager
-from app.auth.auth_context import (
-    AuthContext,
-    AuthContextProvider,
-    AuthenticationRequiredError,
-    MerchantScopeError,
-    PermissionDeniedError,
-    RequestScopedAuthContextProvider,
-    request_auth_scope,
-)
-from app.clients.exceptions import (
-    DownstreamBadResponseError,
-    DownstreamServiceUnavailableError,
-    DownstreamTimeoutError,
-    MerchantAccessDeniedError,
-)
+from app.auth.auth_context import AuthContextProvider
+from app.llm.llm_client import LLMResponseError
 from app.schemas.chat import (
     ChatHistoryMessage,
     ChatHistoryResponse,
@@ -43,14 +31,10 @@ class ChatService:
         self.conversation_manager = conversation_manager
         self.auth_provider = auth_provider or RequestScopedAuthContextProvider()
 
-    async def process_message(
-        self,
-        request: ChatRequest,
-        *,
-        auth: AuthContext | None = None,
-    ) -> ChatResponse:
-        """Process a merchant chat turn using the verified `AuthContext` and `PayLiteAgent`."""
-        resolved_auth = auth or self.auth_provider.get_current_auth_context()
+    async def process_message(self, request: ChatRequest) -> ChatResponse:
+        """Process a merchant chat turn using the trusted AuthContext and PayLiteAgent."""
+        start = time.perf_counter()
+        auth = self.auth_provider.get_current_auth_context()
         conversation = self.conversation_manager.get_or_create(
             request.conversation_id,
             resolved_auth,
@@ -63,14 +47,25 @@ class ChatService:
             resolved_auth.role,
             conversation.conversation_id,
         )
-        with request_auth_scope(resolved_auth):
-            result = await self.agent.run(
-                user_message=request.message,
-                conversation=conversation,
-                auth=resolved_auth,
-            )
+        result = await self.agent.run(
+            user_message=request.message,
+            conversation=conversation,
+            auth=auth,
+        )
+        total_ms = (time.perf_counter() - start) * 1000.0
 
-        self._raise_if_denied_or_downstream_fault(result.error_code, result.message)
+        logger.info(
+            "Completed chat request in %.1fms (conversation=%s, success=%s, tools=%d, citations=%d, error_code=%s).",
+            total_ms,
+            conversation.conversation_id,
+            result.success,
+            len(result.tool_calls),
+            len(result.citations),
+            result.error_code,
+        )
+
+        if not result.success and result.error_code == "FINAL_RESPONSE_GENERATION_FAILED":
+            raise LLMResponseError("AI agent could not generate a valid final response.")
 
         return ChatResponse(
             success=result.success,

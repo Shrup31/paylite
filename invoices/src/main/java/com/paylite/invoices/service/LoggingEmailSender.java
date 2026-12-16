@@ -14,8 +14,6 @@ public class LoggingEmailSender implements EmailSender {
     @Override
     public void sendInvoice(String recipient, String customerName, BigDecimal total, String currency,
                             String paymentUrl) {
-        String redactedUrl = paymentUrl.replaceAll("(/pay/)[^/?]+", "$1[redacted]");
-        LOGGER.info("Development invoice email to={} customer={} total={} {} link={}",
-                recipient, customerName, total, currency, redactedUrl);
+        LOGGER.info("Development invoice email prepared; payment link redacted");
     }
 }

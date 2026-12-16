@@ -85,7 +85,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = TestJwtKeys.class)
-@Import(MerchantLifecycleIntegrationTest.Fixtures.class)
+@Import({MerchantLifecycleIntegrationTest.Fixtures.class, OpenApiContract.class})
 @ExtendWith(OutputCaptureExtension.class)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class MerchantLifecycleIntegrationTest {
@@ -497,13 +497,19 @@ class MerchantLifecycleIntegrationTest {
     @Test
     void generatedOpenApiDescribesBodylessBearerOperations() throws Exception {
         var response = mvc.perform(get("/v3/api-docs")).andExpect(status().isOk()).andReturn().getResponse();
-        var paths = json.readTree(response.getContentAsByteArray()).path("paths");
+        var docs = json.readTree(response.getContentAsByteArray());
+        var paths = docs.path("paths");
         for (String action : List.of("approve", "reject", "suspend", "reactivate")) {
             var operation = paths.path("/api/v1/platform/merchants/{merchantId}/" + action).path("post");
             assertThat(operation.path("security").get(0).has("bearerAuth")).isTrue();
             assertThat(operation.has("requestBody")).isFalse();
-            assertThat(operation.path("parameters").size()).isEqualTo(1);
-            assertThat(operation.path("parameters").get(0).path("schema").path("format").asText()).isEqualTo("uuid");
+            var parameters = operation.required("parameters").valueStream()
+                    .map(parameter -> OpenApiContract.resolve(docs, parameter)).toList();
+            assertThat(parameters).extracting(parameter -> parameter.path("name").asText())
+                    .containsExactlyInAnyOrder("merchantId", "X-Correlation-Id");
+            var id = parameters.stream().filter(param -> param.path("in").asText().equals("path"))
+                    .findFirst().orElseThrow();
+            assertThat(id.at("/schema/format").asText()).isEqualTo("uuid");
             for (String code : List.of("200", "400", "401", "403", "404", "409", "500")) {
                 assertThat(operation.path("responses").has(code)).as("OpenAPI response %s for %s", code, action)
                         .isTrue();

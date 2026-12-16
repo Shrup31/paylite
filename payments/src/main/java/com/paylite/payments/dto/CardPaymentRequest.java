@@ -43,4 +43,20 @@ public class CardPaymentRequest {
     public String getCvv() {
         return cvv;
     }
+
+    public void setNumber(String number) {
+        this.number = number;
+    }
+
+    public void setExpiryMonth(Integer expiryMonth) {
+        this.expiryMonth = expiryMonth;
+    }
+
+    public void setExpiryYear(Integer expiryYear) {
+        this.expiryYear = expiryYear;
+    }
+
+    public void setCvv(String cvv) {
+        this.cvv = cvv;
+    }
 }

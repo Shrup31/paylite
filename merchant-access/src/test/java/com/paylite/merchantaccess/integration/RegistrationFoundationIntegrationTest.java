@@ -24,6 +24,7 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.ContextConfiguration;
 import com.paylite.merchantaccess.support.TestJwtKeys;
@@ -57,6 +58,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest(properties = "spring.datasource.url=jdbc:h2:mem:registration_foundation_test;"
         + "MODE=PostgreSQL;DEFAULT_NULL_ORDERING=HIGH;INIT=CREATE SCHEMA IF NOT EXISTS MERCHANT_ACCESS")
 @AutoConfigureMockMvc(print = MockMvcPrint.NONE)
+@Import(OpenApiContract.class)
 @ActiveProfiles("test")
 @ContextConfiguration(initializers = TestJwtKeys.class)
 @ExtendWith(OutputCaptureExtension.class)
@@ -101,10 +103,10 @@ class RegistrationFoundationIntegrationTest {
         assertThat(responses.has("200")).isFalse();
         assertThat(responses.at("/201/content/application~1json/schema/$ref").asText())
                 .endsWith("/MerchantRegistrationResponse");
-        assertThat(responses.at("/400/description").asText()).contains("VALIDATION_ERROR");
-        assertThat(responses.at("/409/description").asText()).contains("MERCHANT_EMAIL_EXISTS", "USER_EMAIL_EXISTS");
+        assertThat(OpenApiContract.resolve(docs, responses.path("400")).path("description").asText()).contains("VALIDATION_ERROR");
+        assertThat(OpenApiContract.resolve(docs, responses.path("409")).path("description").asText()).contains("MERCHANT_EMAIL_EXISTS", "USER_EMAIL_EXISTS");
         for (String code : List.of("400", "401", "409", "415", "500")) {
-            assertThat(responses.path(code).at("/content/application~1problem+json/schema/$ref").asText())
+            assertThat(OpenApiContract.resolve(docs, responses.path(code)).at("/content/application~1problem+json/schema/$ref").asText())
                     .as(code).isEqualTo("#/components/schemas/ApiProblem");
         }
         var problem = docs.at("/components/schemas/ApiProblem");
@@ -113,18 +115,19 @@ class RegistrationFoundationIntegrationTest {
         assertThat(problem.at("/properties/fieldErrors/additionalProperties/type").asText()).isEqualTo("string");
         var health = paths.path("/api/health").path("get");
         assertThat(health.path("security").isEmpty()).isTrue();
-        assertThat(health.at("/responses/200/content/application~1json/schema/type").asText()).isEqualTo("object");
+        assertThat(OpenApiContract.resolve(docs, health.at("/responses/200/content/application~1json/schema"))
+                .path("type").asText()).isEqualTo("object");
         for (String action : List.of("login", "refresh", "logout")) {
             var operation = paths.path("/api/v1/auth/" + action).path("post");
             assertThat(operation.path("security").isEmpty()).isTrue();
             var auth = operation.path("responses");
-            assertThat(auth.at("/400/description").asText()).contains("VALIDATION_ERROR");
-            assertThat(auth.at("/415/description").asText()).contains("HTTP_415");
-            assertThat(auth.at("/500/description").asText()).contains("INTERNAL_SERVER_ERROR");
+            assertThat(OpenApiContract.resolve(docs, auth.path("400")).path("description").asText()).contains("VALIDATION_ERROR");
+            assertThat(OpenApiContract.resolve(docs, auth.path("415")).path("description").asText()).contains("HTTP_415");
+            assertThat(OpenApiContract.resolve(docs, auth.path("500")).path("description").asText()).contains("INTERNAL_SERVER_ERROR");
         }
-        assertThat(paths.path("/api/v1/auth/login").at("/post/responses/401/description").asText())
+        assertThat(OpenApiContract.resolve(docs, paths.path("/api/v1/auth/login").at("/post/responses/401")).path("description").asText())
                 .contains("INVALID_CREDENTIALS");
-        assertThat(paths.path("/api/v1/auth/refresh").at("/post/responses/401/description").asText())
+        assertThat(OpenApiContract.resolve(docs, paths.path("/api/v1/auth/refresh").at("/post/responses/401")).path("description").asText())
                 .contains("INVALID_REFRESH_TOKEN");
         assertThat(paths.path("/api/v1/auth/logout").at("/post/responses/204/content").isMissingNode()).isTrue();
     }
