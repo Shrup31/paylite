@@ -4,6 +4,22 @@
  */
 
 export interface paths {
+    "/api/v1/rag/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["searchPolicies"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/health": {
         parameters: {
             query?: never;
@@ -263,6 +279,11 @@ export interface components {
         ToolCallSummary: {
             tool_name: string;
             status: string;
+        };
+        PolicySearchResponse: {
+            results: (components["schemas"]["ChatCitation"] & {
+                text: string;
+            })[];
         };
         ChatCitation: {
             source: string;
@@ -592,6 +613,30 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    searchPolicies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RAGQueryRequest"];
+            };
+        };
+        responses: {
+            /** @description Ranked policy excerpts with source citations */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicySearchResponse"];
+                };
+            };
+        };
+    };
     healthCheck: {
         parameters: {
             query?: never;

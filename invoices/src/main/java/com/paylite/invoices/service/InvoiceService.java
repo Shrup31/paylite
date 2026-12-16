@@ -182,21 +182,6 @@ public class InvoiceService {
             throw new ApiException(HttpStatus.CONFLICT, "PAYMENT_LINK_NOT_PAYABLE",
                     "This invoice is not currently payable");
         }
-<<<<<<< Updated upstream
-        PaymentClient.PaymentResult result = paymentClient.pay(new PaymentClient.PaymentRequest(
-                invoice.getId(),
-                invoice.getMerchantId(),
-                invoice.getId().toString(),
-                invoice.getInvoiceNumber(),
-                invoice.getTotal(),
-                invoice.getCurrency(),
-                request.method(),
-                request.cardNumber(),
-                request.expiryMonth(),
-                request.expiryYear(),
-                request.cvv(),
-                request.upiId()));
-=======
         boolean alreadyUnresolved = invoice.isPaymentOutcomeUnresolved();
         invoice.markPaymentOutcomeUnresolved();
         PaymentClient.PaymentResult result;
@@ -205,7 +190,7 @@ public class InvoiceService {
                     invoice.getId(),
                     invoice.getMerchantId(),
                     invoice.getInvoiceNumber(),
-                    invoice.getTotal(),
+                    invoice.getTotal().setScale(InvoicePricingCalculator.MONEY_SCALE),
                     invoice.getCurrency(),
                     request.method(),
                     request.cardNumber(),
@@ -223,7 +208,6 @@ public class InvoiceService {
             }
             throw exception;
         }
->>>>>>> Stashed changes
         if (result.status() == PaymentClient.PaymentStatus.CAPTURED) {
             invoice.markPaid(result.paymentId());
             eventRepository.save(new InvoiceEvent(invoice.getId(), "PAID", result.paymentId().toString()));

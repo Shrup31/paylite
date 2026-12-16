@@ -12,7 +12,7 @@ info:
     is delegated to the Payments module.
 
 servers:
-  - url: http://localhost:8084
+  - url: http://localhost:8086
     description: Local Invoices service
 
 tags:
@@ -229,6 +229,22 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+
+  /api/invoices/{invoiceId}/pdf:
+    get:
+      operationId: downloadInvoicePdf
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/InvoiceId'
+      responses:
+        '200':
+          description: Merchant invoice PDF
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
 
   /api/invoices/{invoiceId}/send:
     parameters:
@@ -539,6 +555,7 @@ components:
       type: object
       required:
         - id
+        - invoiceNumber
         - customerName
         - customerEmail
         - currency
@@ -558,6 +575,8 @@ components:
         id:
           type: string
           format: uuid
+        invoiceNumber:
+          type: string
         customerName:
           type: string
         customerEmail:

@@ -4,11 +4,14 @@ from contextlib import asynccontextmanager
 import logging
 from typing import AsyncIterator
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException, Request
+
+from app.auth.auth_context import AuthContext, StaticAuthContextProvider
+from app.auth.jwt_handler import merchant_verifier
 
 from app.agent.agent import PayLiteAgent
 from app.agent.conversation_manager import InMemoryConversationManager
-from app.api.chat import router as chat_router
+from app.api.chat import get_chat_service, router as chat_router
 from app.api.rag import router as rag_router
 from app.config.settings import Settings, get_settings
 from app.llm.llm_client import OllamaClient
@@ -120,9 +123,44 @@ def create_app(
         """Lightweight liveness check endpoint."""
         return {"status": "ok", "service": resolved_settings.app_name}
 
-    application.include_router(rag_router)
-    application.include_router(chat_router)
-    application.mount("/mcp", mcp_http_app)
+    if resolved_settings.paylite_jwt_public_key_location:
+        verify = merchant_verifier(resolved_settings)
+        if resolved_settings.mcp_transport != "in_memory":
+            raise ValueError("Authenticated chat requires in-memory MCP.")
+
+        def merchant_chat(request: Request, auth: AuthContext = Depends(verify)) -> ChatService:
+            # Bind identity to this turn's tools, never to the shared MCP session.
+            shared = request.app.state.chat_service
+            provider = StaticAuthContextProvider(auth)
+            scoped = MCPDependencies(
+                settings=resolved_settings, auth_provider=provider,
+                query_service=request.app.state.query_service,
+                payment_client=deps.payment_client, ledger_client=deps.ledger_client,
+                confirmation_service=deps.confirmation_service,
+            )
+            client = PayLiteMCPClient.from_settings(
+                resolved_settings, server=create_mcp_server(deps=scoped)
+            )
+            agent = PayLiteAgent(
+                llm_client=shared.agent.llm_client, mcp_client=client,
+                conversation_manager=shared.conversation_manager,
+                max_tool_calls=resolved_settings.agent_max_tool_calls,
+                max_history_messages=resolved_settings.agent_max_history_messages,
+            )
+            return ChatService(agent=agent, conversation_manager=shared.conversation_manager,
+                               auth_provider=provider)
+
+        application.dependency_overrides[get_chat_service] = merchant_chat
+        application.include_router(rag_router, dependencies=[Depends(verify)])
+        application.include_router(chat_router)
+    else:
+        def demo_only(request: Request) -> None:
+            if request.headers.get("Authorization"):
+                raise HTTPException(503, "Configure the assistant's Merchant Access public key.")
+
+        application.include_router(rag_router, dependencies=[Depends(demo_only)])
+        application.mount("/mcp", mcp_http_app)
+        application.include_router(chat_router, dependencies=[Depends(demo_only)])
     return application
 
 

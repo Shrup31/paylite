@@ -1,9 +1,4 @@
-"""FastAPI router for PayLite AI Assistant conversational chat endpoints.
-
-NOTE: During this development phase, these endpoints use the temporary
-`DevAuthContextProvider` without JWT authentication. Do not expose to
-untrusted networks or production environments without enabling JWT verification.
-"""
+"""Merchant chat and history. The application factory binds authentication."""
 
 import logging
 

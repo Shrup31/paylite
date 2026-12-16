@@ -15,6 +15,7 @@ type Options = {
   query?: Record<string, string | number | undefined>;
   key?: string;
   public?: boolean;
+  pdf?: boolean;
 };
 export class ApiError extends Error {
   constructor(
@@ -51,7 +52,7 @@ async function raw<T>(
     if (v !== undefined && v !== "") q.set(k, String(v));
   });
   const headers: Record<string, string> = {
-    Accept: "application/json",
+    Accept: opts.pdf ? "application/pdf, application/json" : "application/json",
     "X-Correlation-Id": newKey(),
   };
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
@@ -60,7 +61,7 @@ async function raw<T>(
   const controller = new AbortController();
   const timer = setTimeout(
     () => controller.abort(),
-    service === "assistant" ? 90000 : 25000,
+    service === "assistant" ? 150000 : 25000,
   );
   try {
     const res = await fetch(
@@ -75,6 +76,14 @@ async function raw<T>(
         redirect: "error",
       },
     );
+    if (res.ok && opts.pdf) {
+      if (res.headers.get("content-type")?.split(";")[0] !== "application/pdf")
+        throw new ApiError(
+          res.status,
+          "The invoice service did not return a PDF.",
+        );
+      return (await res.blob()) as T;
+    }
     const data = await res.json().catch(() => null);
     if (!res.ok) {
       const code = typeof data?.code === "string" ? data.code : "";

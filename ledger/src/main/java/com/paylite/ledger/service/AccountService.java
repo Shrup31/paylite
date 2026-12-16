@@ -46,7 +46,7 @@ public class AccountService {
             creationLocks[i] = new Object();
         }
     }
-
+//Creates or retrieves a merchant payable account
     public Account createMerchantAccount(UUID m, Currency c) {
         Optional<Account> existing = accounts.findByMerchantIdAndCurrencyAndAccountType(m, c, AccountType.MERCHANT_PAYABLE);
         if (existing.isPresent()) {
@@ -66,26 +66,26 @@ public class AccountService {
             }
         }
     }
-
+//Retrieves an existing merchant account
     public Account merchantAccount(UUID m, Currency c) {
         return accounts.findByMerchantIdAndCurrencyAndAccountType(m, c, AccountType.MERCHANT_PAYABLE).orElseThrow(() -> new AccountNotFoundException("No " + c + " account for merchant " + m));
     }
-
+//	Retrieves clearing or fee income accounts
     public Account platformAccount(AccountType t, Currency c) {
         return accounts.findFirstByAccountTypeAndCurrency(t, c).orElseThrow(() -> new AccountNotFoundException("Platform account " + t + " " + c + " missing"));
     }
-
+//	Retrieves a platform bank account
     public Account bankAccount(BankName b, Currency c) {
         return accounts.findByAccountTypeAndAccountNameAndCurrency(AccountType.PLATFORM_BANK, b + " bank", c).orElseThrow(() -> new AccountNotFoundException("Bank account " + b + " " + c + " missing"));
     }
-
+//	Retrieves an account after ownership validation
     public Account getForUser(UUID id, CurrentUser u) {
         Account a = accounts.findById(id).orElseThrow(() -> new AccountNotFoundException("No account " + id));
         if (!u.isPlatformAdmin() && !u.ownsMerchant(a.getMerchantId()))
             throw new AccessDeniedException("Not your account");
         return a;
     }
-
+//Returns authorized paginated accounts
     public PageResponse<AccountResponse> list(CurrentUser u, Pageable p) {
         p.getSort().forEach(order -> {
             if (!ALLOWED_SORT_FIELDS.contains(order.getProperty())) {

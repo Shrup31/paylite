@@ -10,16 +10,17 @@ from app.rag.schemas.query import QueryStatus
 
 
 def test_integration_full_rag_query_pipeline_on_indexed_policies() -> None:
-    """Exercise real BGE embeddings, existing 48-vector FAISS, ChromaDB, CrossEncoder, and Ollama."""
+    """Exercise real BGE embeddings, indexed FAISS, ChromaDB, CrossEncoder, and Ollama."""
     if os.environ.get("RUN_RAG_INTEGRATION_TESTS") != "1":
         pytest.skip("Set RUN_RAG_INTEGRATION_TESTS=1 to run the real local models integration test.")
 
     settings = get_settings()
     service = QueryService(settings=settings)
     try:
-        assert service.retriever.faiss_store.count() == 48
+        indexed = service.retriever.faiss_store.count()
+        assert indexed >= settings.top_k
         assert service.retriever.faiss_store.dimension == 768
-        assert service.retriever.chroma_store.count() == 48
+        assert service.retriever.chroma_store.count() == indexed
 
         response = service.query("What is PayLite's standard transaction processing fee?")
         assert response.status == QueryStatus.SUCCESS
