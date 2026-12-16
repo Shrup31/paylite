@@ -22,7 +22,7 @@ spring:
     change-log: classpath:db/changelog/db.changelog-master.yaml
   h2:
     console:
-      enabled: true
+      enabled: false
       path: /h2-console
 
 paylite:
@@ -31,8 +31,10 @@ paylite:
 
   payment:
     mode: ${PAYLITE_PAYMENT_MODE:fake}
-    base-url: ${PAYLITE_PAYMENT_BASE_URL:http://localhost:8080}
+    base-url: ${PAYLITE_PAYMENT_BASE_URL:http://localhost:8082}
     internal-token: ${PAYLITE_INTERNAL_TOKEN:}
+    connect-timeout: PT3S
+    read-timeout: PT15S
 
   exchange:
     base-url: ${PAYLITE_EXCHANGE_BASE_URL:https://api.frankfurter.app}
@@ -42,6 +44,8 @@ paylite:
 
   security:
     public-key-location: ${PAYLITE_JWT_PUBLIC_KEY_LOCATION:}
+    issuer: ${PAYLITE_JWT_ISSUER:paylite-merchant-access}
+    audience: ${PAYLITE_JWT_AUDIENCE:paylite-api}
 
   public-base-url: ${PAYLITE_PUBLIC_BASE_URL:http://localhost:8086}
 

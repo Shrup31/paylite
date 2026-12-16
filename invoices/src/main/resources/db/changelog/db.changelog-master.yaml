@@ -243,3 +243,17 @@ databaseChangeLog:
             tableName: invoices
             columnNames: invoice_number
             constraintName: uk_invoices_invoice_number
+
+  - changeSet:
+      id: 003-add-payment-outcome-state
+      author: paylite
+      changes:
+        - addColumn:
+            tableName: invoices
+            columns:
+              - column:
+                  name: payment_outcome_unresolved
+                  type: BOOLEAN
+                  defaultValueBoolean: false
+                  constraints:
+                    nullable: false

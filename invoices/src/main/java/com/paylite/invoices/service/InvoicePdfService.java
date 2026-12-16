@@ -74,6 +74,7 @@ public class InvoicePdfService {
         List<PdfLine> lines = new ArrayList<>();
 
         add(lines, "PAYLITE - INVOICE", boldFont, 20);
+        add(lines, "Invoice Number: " + invoice.invoiceNumber(), regularFont, 10);
         add(lines, "Invoice ID: " + invoice.id(), regularFont, 10);
         add(lines, "Invoice Date: " + invoice.createdAt(), regularFont, 10);
         add(lines, "Due Date: " + invoice.dueDate(), regularFont, 10);

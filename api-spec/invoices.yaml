@@ -242,6 +242,35 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /api/invoices/{invoiceId}/pdf:
+    parameters:
+      - $ref: '#/components/parameters/InvoiceId'
+      - $ref: '#/components/parameters/CorrelationId'
+    get:
+      tags:
+        - Invoices
+      operationId: downloadInvoicePdf
+      summary: Download invoice PDF
+      security:
+        - bearerAuth: []
+      x-required-permission: INVOICE_READ
+      responses:
+        '200':
+          description: Invoice PDF
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
   /api/invoices/{invoiceId}/send:
     parameters:
       - $ref: '#/components/parameters/InvoiceId'
@@ -425,10 +454,10 @@ components:
       bearerFormat: JWT
       description: 'RS256-signed JWT issued by the Merchant Access module.
 
-        The token must contain a UUID merchantId claim and the required
-
-        permissions claim for merchant operations. Issuer, audience and
-
+        Merchant tokens must contain a UUID merchantId claim and the required
+        permissions claim for merchant operations. A platform administrator
+        token may authenticate but cannot access merchant invoices without a
+        merchant identity and the required permission. Issuer, audience and
         claim names must match the shared Module 1 trust configuration.
 
         '
@@ -585,6 +614,7 @@ components:
       type: object
       required:
         - id
+        - invoiceNumber
         - customerName
         - customerEmail
         - currency
@@ -604,6 +634,10 @@ components:
         id:
           type: string
           format: uuid
+        invoiceNumber:
+          type: string
+          maxLength: 40
+          example: INV-0123456789abcdef0123456789abcdef
         customerName:
           type: string
         customerEmail:
