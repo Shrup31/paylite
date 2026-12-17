@@ -65,7 +65,11 @@ def _build_secure_chat_app(tmp_path: Path, llm_client):
 
     keypair = generate_rsa_keypair()
     pub_pem = write_public_pem(tmp_path / "public.pem", keypair)
-    settings = Settings(mock_data_dir=tools_dir, jwt_public_key_path=pub_pem)
+    settings = Settings(
+        mock_data_dir=tools_dir,
+        jwt_public_key_path=pub_pem,
+        use_mock_backend=False,
+    )
     verifier = JWTVerifier.from_settings(settings)
 
     rag_stub = StubQueryService(

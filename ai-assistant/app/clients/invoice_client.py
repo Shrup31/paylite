@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import httpx
+
 from app.clients.base import (
     MerchantIdentity,
     build_downstream_auth_headers,
@@ -177,7 +179,7 @@ class MockInvoiceClient(InvoiceClient):
 class RestInvoiceClient(InvoiceClient):
     """Placeholder REST adapter for Module 4 (Invoices) pending Day 4 integration."""
 
-    def __init__(self, base_url: str, timeout: float = 10.0) -> None:
+    def __init__(self, base_url: str, timeout: float | httpx.Timeout = 10.0) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
 

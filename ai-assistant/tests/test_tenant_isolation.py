@@ -52,7 +52,11 @@ def _setup_isolation_env(tmp_path: Path):
 
     keypair = generate_rsa_keypair()
     pub_pem = write_public_pem(tmp_path / "public.pem", keypair)
-    settings = Settings(mock_data_dir=tools_dir, jwt_public_key_path=pub_pem)
+    settings = Settings(
+        mock_data_dir=tools_dir,
+        jwt_public_key_path=pub_pem,
+        use_mock_backend=False,
+    )
     verifier = JWTVerifier.from_settings(settings)
 
     llm = DynamicScriptedLLM()

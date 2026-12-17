@@ -21,6 +21,14 @@ class Settings(BaseSettings):
     def __init__(self, **data: Any) -> None:
         super().__init__(**data)
         self._explicit_init_fields = frozenset(data.keys())
+        if (
+            self.app_env.strip().lower() == "production"
+            and "use_mock_backend" in self._explicit_init_fields
+            and self.use_mock_backend
+        ):
+            raise ValueError(
+                "USE_MOCK_BACKEND=true is not permitted when APP_ENV=production."
+            )
 
     model_config = SettingsConfigDict(
         env_file=str(BASE_DIR / ".env"),
@@ -103,7 +111,12 @@ class Settings(BaseSettings):
     payments_api_url: str = Field(default="http://localhost:8082")
     ledger_api_url: str = Field(default="http://localhost:8083")
     invoices_api_url: str = Field(default="http://localhost:8086")
+    payment_service_base_url: str | None = Field(default=None)
+    ledger_service_base_url: str | None = Field(default=None)
+    invoice_service_base_url: str | None = Field(default=None)
     backend_api_timeout: float = Field(default=10.0, gt=0.0)
+    service_connect_timeout: float = Field(default=3.0, gt=0.0)
+    service_read_timeout: float | None = Field(default=None, gt=0.0)
 
     @field_validator(
         "min_similarity_score",
@@ -111,6 +124,10 @@ class Settings(BaseSettings):
         "max_context_characters",
         "jwt_public_key_path",
         "jwt_public_key",
+        "payment_service_base_url",
+        "ledger_service_base_url",
+        "invoice_service_base_url",
+        "service_read_timeout",
         mode="before",
     )
     @classmethod
@@ -121,6 +138,14 @@ class Settings(BaseSettings):
             if not stripped:
                 return None
             return stripped
+        return value
+
+    @field_validator("payment_backend", "ledger_backend", "invoice_backend", mode="before")
+    @classmethod
+    def _normalize_backend_mode(cls, value: Any) -> Any:
+        """Normalize backend selector strings and fail clearly on invalid modes."""
+        if isinstance(value, str):
+            return value.strip().lower()
         return value
 
     @field_validator("jwt_public_key_path", mode="before")
@@ -150,7 +175,7 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_bounds(self) -> "Settings":
-        """Validate chunking and retrieval bounds."""
+        """Validate chunking, retrieval, and backend REST URL bounds."""
         if self.chunk_overlap >= self.chunk_size:
             raise ValueError(
                 f"chunk_overlap ({self.chunk_overlap}) must be less than chunk_size ({self.chunk_size})."
@@ -159,7 +184,47 @@ class Settings(BaseSettings):
             raise ValueError(
                 f"rerank_top_k ({self.rerank_top_k}) cannot exceed top_k ({self.top_k})."
             )
+        for name, backend, url in (
+            ("PAYMENT_SERVICE_BASE_URL", self.payment_backend, self.resolved_payment_service_base_url),
+            ("LEDGER_SERVICE_BASE_URL", self.ledger_backend, self.resolved_ledger_service_base_url),
+            ("INVOICE_SERVICE_BASE_URL", self.invoice_backend, self.resolved_invoice_service_base_url),
+        ):
+            if backend == "rest":
+                parsed = urlparse(url.strip())
+                if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+                    raise ValueError(
+                        f"{name} must be a valid http(s) URL when backend is 'rest', got '{url}'."
+                    )
         return self
+
+    @property
+    def resolved_payment_service_base_url(self) -> str:
+        """Base URL for Module 2 (Payments) REST service."""
+        return (self.payment_service_base_url or self.payments_api_url).strip().rstrip("/")
+
+    @property
+    def resolved_ledger_service_base_url(self) -> str:
+        """Base URL for Module 3 (Ledger) REST service."""
+        return (self.ledger_service_base_url or self.ledger_api_url).strip().rstrip("/")
+
+    @property
+    def resolved_invoice_service_base_url(self) -> str:
+        """Base URL for Module 4 (Invoices) REST service."""
+        return (self.invoice_service_base_url or self.invoices_api_url).strip().rstrip("/")
+
+    @property
+    def resolved_service_connect_timeout(self) -> float:
+        """Connect timeout in seconds for downstream REST calls."""
+        return float(self.service_connect_timeout)
+
+    @property
+    def resolved_service_read_timeout(self) -> float:
+        """Read timeout in seconds for downstream REST calls."""
+        return float(
+            self.service_read_timeout
+            if self.service_read_timeout is not None
+            else self.backend_api_timeout
+        )
 
     def resolve_path(self, path: Path) -> Path:
         """Resolve a relative path against the ai-assistant project root."""
@@ -183,8 +248,33 @@ class Settings(BaseSettings):
     @property
     def resolved_mock_data_dir(self) -> Path:
         """Absolute path to root mock JSON data directory."""
-        configured = self.mock_data_dir or self.mock_backend_path
+        if (
+            "mock_backend_path" in self._explicit_init_fields
+            and "mock_data_dir" not in self._explicit_init_fields
+        ):
+            configured = self.mock_backend_path
+        else:
+            configured = self.mock_data_dir or self.mock_backend_path
         return self.resolve_path(configured)
+
+    @property
+    def all_backends_mock(self) -> bool:
+        """Return True when Payment, Ledger, and Invoice backends are all set to 'mock'."""
+        return (
+            self.payment_backend == "mock"
+            and self.ledger_backend == "mock"
+            and self.invoice_backend == "mock"
+        )
+
+    @property
+    def is_dev_mock_auth_enabled(self) -> bool:
+        """Return True only when explicitly allowed to run in local mock development auth mode."""
+        return (
+            self.app_env.strip().lower() != "production"
+            and not self.require_jwt_on_startup
+            and self.use_mock_backend
+            and self.all_backends_mock
+        )
 
     @property
     def resolved_jwt_public_key_path(self) -> Path | None:

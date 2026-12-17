@@ -50,7 +50,11 @@ def _make_chat_app(tmp_path: Path, llm_client, *, mcp_client_override=None):
 
     keypair = generate_rsa_keypair()
     pub_pem = write_public_pem(tmp_path / "public.pem", keypair)
-    settings = Settings(mock_data_dir=tools_dir, jwt_public_key_path=pub_pem)
+    settings = Settings(
+        mock_data_dir=tools_dir,
+        jwt_public_key_path=pub_pem,
+        use_mock_backend=False,
+    )
     verifier = JWTVerifier.from_settings(settings)
 
     auth_provider = RequestScopedAuthContextProvider()
@@ -227,6 +231,7 @@ def test_create_app_default_lifespan_wires_chat_and_mcp_client(tmp_path: Path) -
         mock_data_dir=tools_dir,
         mcp_transport="in_memory",
         jwt_public_key_path=pub_pem,
+        use_mock_backend=False,
     )
     deps = MCPDependencies(
         settings=settings,
@@ -333,7 +338,10 @@ def test_merchant_jwt_chat_and_history_isolation(tmp_path: Path) -> None:
         AgentDecision(action="tool_call", tool_name="get_balance", arguments={"currency": "INR"}),
         AgentDecision(action="final_response", response="Balance checked."),
     ])
-    settings = Settings(paylite_jwt_public_key_location=public_key.as_uri())
+    settings = Settings(
+        paylite_jwt_public_key_location=public_key.as_uri(),
+        use_mock_backend=False,
+    )
     app = create_app(settings=settings, query_service=query, warmup=False)
     with TestClient(app) as client:
         path = "/api/v1/chat"

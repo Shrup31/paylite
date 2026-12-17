@@ -453,7 +453,7 @@ class RestPaymentClient(PaymentClient):
     def __init__(
         self,
         base_url: str,
-        timeout: float = 10.0,
+        timeout: float | httpx.Timeout = 10.0,
         *,
         http_client: httpx.Client | None = None,
     ) -> None:
@@ -531,6 +531,7 @@ class RestPaymentClient(PaymentClient):
             path=f"/api/payments/{target_payment_id}",
             headers=headers,
             correlation_id=corr_id,
+            downstream_service="payments",
             not_found_error_factory=lambda detail, cid: PaymentNotFoundError(
                 detail or f"Payment '{target_payment_id}' was not found.",
                 correlation_id=cid,
@@ -586,6 +587,7 @@ class RestPaymentClient(PaymentClient):
             headers=headers,
             params=params,
             correlation_id=corr_id,
+            downstream_service="payments",
         )
 
         raw_content = payload.get("content")
@@ -688,6 +690,7 @@ class RestPaymentClient(PaymentClient):
             headers=headers,
             content=body,
             correlation_id=corr_id,
+            downstream_service="payments",
             not_found_error_factory=lambda detail, cid: PaymentNotFoundError(
                 detail or f"Payment '{target_payment_id}' was not found.",
                 correlation_id=cid,

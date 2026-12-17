@@ -5,11 +5,13 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
 import json
+import logging
 import math
 import os
 from pathlib import Path
 import re
 import threading
+import time
 from typing import Any, TypeVar
 from uuid import UUID, uuid4
 
@@ -38,6 +40,7 @@ _REQUEST_CORRELATION_ID: ContextVar[str | None] = ContextVar(
     "paylite_request_correlation_id",
     default=None,
 )
+logger = logging.getLogger(__name__)
 
 
 class MerchantContext(BaseModel):
@@ -150,17 +153,19 @@ def request_downstream_json(
     *,
     http_client: httpx.Client | None,
     base_url: str,
-    timeout: float,
+    timeout: float | httpx.Timeout,
     method: str,
     path: str,
     headers: dict[str, str],
     params: dict[str, Any] | None = None,
     content: str | bytes | None = None,
     correlation_id: str,
+    downstream_service: str = "downstream",
     not_found_error_factory: Any = None,
 ) -> dict[str, Any]:
     """Execute a synchronous downstream REST JSON request with PayLite error normalization."""
     url = f"{base_url.rstrip('/')}{path}"
+    start = time.perf_counter()
     try:
         if http_client is not None:
             response = http_client.request(
@@ -181,9 +186,40 @@ def request_downstream_json(
                     content=content,
                 )
     except httpx.TimeoutException as exc:
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        logger.warning(
+            "[%s] Downstream REST timeout service=%s method=%s path=%s error=%s duration_ms=%.1f",
+            correlation_id,
+            downstream_service,
+            method,
+            path,
+            type(exc).__name__,
+            elapsed_ms,
+        )
         raise DownstreamTimeoutError(correlation_id=correlation_id) from exc
     except httpx.RequestError as exc:
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        logger.warning(
+            "[%s] Downstream REST error service=%s method=%s path=%s error=%s duration_ms=%.1f",
+            correlation_id,
+            downstream_service,
+            method,
+            path,
+            type(exc).__name__,
+            elapsed_ms,
+        )
         raise DownstreamServiceUnavailableError(correlation_id=correlation_id) from exc
+
+    elapsed_ms = (time.perf_counter() - start) * 1000.0
+    logger.info(
+        "[%s] Downstream REST call service=%s method=%s path=%s status=%d duration_ms=%.1f",
+        correlation_id,
+        downstream_service,
+        method,
+        path,
+        response.status_code,
+        elapsed_ms,
+    )
 
     if 200 <= response.status_code < 300:
         try:
