@@ -143,7 +143,7 @@ export function Chat() {
       />
       <Panel title="Merchant assistant">
         <div className="warning">
-          Payment and balance tools use simulated data. Use only test details.
+          Check the payment and amount before confirming a refund.
           Search policies to read source excerpts without the language model.
         </div>
         <div className="chat-log" aria-live="polite">
@@ -209,7 +209,7 @@ export function Chat() {
                 className="primary"
                 disabled={busy || Date.parse(pending.expires_at) <= Date.now()}
                 onClick={() => {
-                  if (window.confirm("Confirm this exact simulated refund?"))
+                  if (window.confirm("Submit this refund for the selected payment?"))
                     void send("Confirm");
                 }}
               >

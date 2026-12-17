@@ -37,7 +37,7 @@ Keep your existing backend launch configuration and module READMEs. Commands bel
 2. Ledger: set its public key location to the same public key, and `PAYLITE_LEDGER_INTERNAL_TOKEN` to a securely generated shared value known only to Ledger and Payments. Run `cd ledger && ./mvnw spring-boot:run` on 8083.
 3. Payments: set the same public key location; run on port 8082 (e.g. `SERVER_PORT=8082`). Configure `PAYLITE_LEDGER_MODE=real`, `PAYLITE_LEDGER_BASE_URL=http://127.0.0.1:8083`, and `PAYLITE_LEDGER_SERVICE_TOKEN` to match Ledger's internal token. Also configure a separate `PAYLITE_INTERNAL_TOKEN` for the Invoices caller. Run `cd payments && mvn spring-boot:run`.
 4. Configure Invoices with the same public key and `PAYLITE_INTERNAL_TOKEN` as Payments. Set `PAYLITE_PAYMENT_MODE=rest`, `PAYLITE_PAYMENT_BASE_URL=http://127.0.0.1:8082`, and `PAYLITE_PUBLIC_BASE_URL=http://127.0.0.1:5173`. Run `cd invoices && mvn spring-boot:run` on port 8086.
-5. In `ai-assistant/`, use Python 3.12 and install `pip install -r requirements.txt`. Set `PAYLITE_JWT_PUBLIC_KEY_LOCATION` to the Merchant Access public key URI. Keep the mock finance clients and `MCP_TRANSPORT=in_memory`. Follow the assistant README to cache the embedding and reranking models, then run `python -m scripts.ingest_documents` and `python -m uvicorn app.main:app --host 127.0.0.1 --port 8000`. Search policies works with the index alone. Send requires Ollama with the configured model.
+5. In `ai-assistant/`, use Python 3.12 and install `pip install -r requirements.txt`. Set `PAYLITE_JWT_PUBLIC_KEY_LOCATION` to the Merchant Access public key URI. Use the [assistant REST configuration](../ai-assistant/README.md#switching-from-mock-to-real-java-rest-apis) with `MCP_TRANSPORT=in_memory`. Follow the assistant README to cache the embedding and reranking models, then run `python -m scripts.ingest_documents` and `python -m uvicorn app.main:app --host 127.0.0.1 --port 8000`. Search policies works with the index alone. Send requires Ollama with the configured model.
 6. Start the frontend as above.
 
 ## Demo sequence
@@ -47,7 +47,7 @@ Keep your existing backend launch configuration and module READMEs. Commands bel
 * Sign out and sign in as merchant admin. Create a test payment of INR 1000, choose the success card and confirm. Review the payment details. With working REST integration, inspect the merchant balance and statement. Fee amounts are displayed from backend data, not calculated locally.
 * Create and send an invoice; copy/open its payment link, submit a simulator card or UPI scenario on the public checkout. Refresh invoice history after payment.
 * Try a declined test payment and eligible refund. Platform admin can inspect trial balance, create payout and reverse a transaction.
-* Run the assistant in local mock-only mode; ask a policy question and inspect citations. A pending refund shows explicit confirm/cancel controls, and restored conversations with unavailable refund details cannot be confirmed through the UI.
+* Ask the assistant for recent payments and compare them with the Payments page. A pending refund shows explicit confirm/cancel controls, and restored conversations with unavailable refund details cannot be confirmed through the UI.
 * Test a staff account: Team, Ledger and admin links should be absent according to the actual seeded permissions.
 
 ## Screens and API coverage
