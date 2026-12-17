@@ -1,169 +1,169 @@
 <?xml version="1.0" encoding="UTF-8"?>
 
 <project xmlns="http://maven.apache.org/POM/4.0.0"
-         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
-         xsi:schemaLocation="
+  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+  xsi:schemaLocation="
          http://maven.apache.org/POM/4.0.0
          https://maven.apache.org/xsd/maven-4.0.0.xsd">
 
-	<modelVersion>4.0.0</modelVersion>
+  <modelVersion>4.0.0</modelVersion>
 
-	<parent>
-		<groupId>org.springframework.boot</groupId>
-		<artifactId>spring-boot-starter-parent</artifactId>
-		<version>3.5.16</version>
-		<relativePath/>
-	</parent>
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>3.5.16</version>
+    <relativePath/>
+  </parent>
 
-	<groupId>com.paylite</groupId>
-	<artifactId>merchant-access</artifactId>
-	<version>0.0.1-SNAPSHOT</version>
+  <groupId>com.paylite</groupId>
+  <artifactId>merchant-access</artifactId>
+  <version>0.0.1-SNAPSHOT</version>
 
-	<name>merchant-access</name>
-	<description>PayLite Merchant Access Module</description>
+  <name>merchant-access</name>
+  <description>PayLite Merchant Access Module</description>
 
-	<properties>
-		<java.version>21</java.version>
-		<springdoc.version>2.10.1</springdoc.version>
-	</properties>
+  <properties>
+    <java.version>25</java.version>
+    <springdoc.version>2.10.1</springdoc.version>
+  </properties>
 
-	<dependencies>
+  <dependencies>
 
-		<!-- REST APIs -->
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-web</artifactId>
-		</dependency>
+    <!-- REST APIs -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-web</artifactId>
+    </dependency>
 
-		<!-- JPA and Hibernate -->
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-data-jpa</artifactId>
-		</dependency>
+    <!-- JPA and Hibernate -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-data-jpa</artifactId>
+    </dependency>
 
-		<!-- Bean Validation -->
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-validation</artifactId>
-		</dependency>
+    <!-- Bean Validation -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-validation</artifactId>
+    </dependency>
 
-		<!-- Spring Security and BCrypt -->
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-security</artifactId>
-		</dependency>
-		<dependency>
-			<groupId>org.springframework.security</groupId>
-			<artifactId>spring-security-oauth2-resource-server</artifactId>
-		</dependency>
-		<dependency>
-			<groupId>org.springframework.security</groupId>
-			<artifactId>spring-security-oauth2-jose</artifactId>
-		</dependency>
+    <!-- Spring Security and BCrypt -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-security</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.security</groupId>
+      <artifactId>spring-security-oauth2-resource-server</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.security</groupId>
+      <artifactId>spring-security-oauth2-jose</artifactId>
+    </dependency>
 
-		<!-- H2 Database -->
-		<dependency>
-			<groupId>com.h2database</groupId>
-			<artifactId>h2</artifactId>
-			<scope>runtime</scope>
-		</dependency>
+    <!-- H2 Database -->
+    <dependency>
+      <groupId>com.h2database</groupId>
+      <artifactId>h2</artifactId>
+      <scope>runtime</scope>
+    </dependency>
 
-		<!-- Liquibase -->
-		<dependency>
-			<groupId>org.liquibase</groupId>
-			<artifactId>liquibase-core</artifactId>
-		</dependency>
+    <!-- Liquibase -->
+    <dependency>
+      <groupId>org.liquibase</groupId>
+      <artifactId>liquibase-core</artifactId>
+    </dependency>
 
-		<!-- Swagger UI -->
-		<dependency>
-			<groupId>org.springdoc</groupId>
-			<artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
-			<version>${springdoc.version}</version>
-		</dependency>
+    <!-- Swagger UI -->
+    <dependency>
+      <groupId>org.springdoc</groupId>
+      <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+      <version>${springdoc.version}</version>
+    </dependency>
 
-		<!-- JUnit, Mockito and MockMvc -->
-		<dependency>
-			<groupId>org.springframework.boot</groupId>
-			<artifactId>spring-boot-starter-test</artifactId>
-			<scope>test</scope>
-		</dependency>
+    <!-- JUnit, Mockito and MockMvc -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
 
-		<!-- Spring Security testing -->
-		<dependency>
-			<groupId>org.springframework.security</groupId>
-			<artifactId>spring-security-test</artifactId>
-			<scope>test</scope>
-		</dependency>
+    <!-- Spring Security testing -->
+    <dependency>
+      <groupId>org.springframework.security</groupId>
+      <artifactId>spring-security-test</artifactId>
+      <scope>test</scope>
+    </dependency>
 
-	</dependencies>
+  </dependencies>
 
-	<build>
+  <build>
 
-		<resources>
-			<resource>
-				<directory>src/main/resources</directory>
-			</resource>
-			<resource>
-				<directory>${project.basedir}/../api-spec</directory>
-				<includes>
-					<include>merchant-access-api-v1.yaml</include>
-				</includes>
-			</resource>
-		</resources>
+    <resources>
+      <resource>
+        <directory>src/main/resources</directory>
+      </resource>
+      <resource>
+        <directory>${project.basedir}/../api-spec</directory>
+        <includes>
+          <include>merchant-access-api-v1.yaml</include>
+        </includes>
+      </resource>
+    </resources>
 
-		<plugins>
+    <plugins>
 
-			<plugin>
-				<groupId>com.backbase.oss</groupId>
-				<artifactId>boat-maven-plugin</artifactId>
-				<version>0.19.3</version>
-				<executions>
-					<execution>
-						<id>merchant-access-contract</id>
-						<phase>generate-sources</phase>
-						<goals>
-							<goal>generate-spring-boot-embedded</goal>
-						</goals>
-						<configuration>
-							<inputSpec>${project.basedir}/../api-spec/merchant-access-api-v1.yaml</inputSpec>
-							<output>${project.build.directory}/generated-sources/openapi</output>
-							<apiPackage>com.paylite.merchantaccess.generated.api</apiPackage>
-							<modelPackage>com.paylite.merchantaccess.generated.dto</modelPackage>
-							<addCompileSourceRoot>true</addCompileSourceRoot>
-							<generateApis>true</generateApis>
-							<generateModels>true</generateModels>
-							<skipIfSpecIsUnchanged>false</skipIfSpecIsUnchanged>
-							<templateDirectory>${project.basedir}/src/main/boat</templateDirectory>
-							<!-- Defer assignment checks until after actor and target lookup. -->
-							<schemaMappings>
-								<schemaMapping>UserRoleInput=String</schemaMapping>
-							</schemaMappings>
-							<configOptions>
-								<documentationProvider>none</documentationProvider>
-								<annotationLibrary>none</annotationLibrary>
-								<useSpringBuiltInValidation>true</useSpringBuiltInValidation>
-								<useSpringBoot3>true</useSpringBoot3>
-								<useJakartaEe>true</useJakartaEe>
-								<interfaceOnly>true</interfaceOnly>
-								<skipDefaultInterface>true</skipDefaultInterface>
-								<useTags>true</useTags>
-								<useResponseEntity>true</useResponseEntity>
-								<dateLibrary>java8</dateLibrary>
-								<openApiNullable>false</openApiNullable>
-								<hideGenerationTimestamp>true</hideGenerationTimestamp>
-							</configOptions>
-						</configuration>
-					</execution>
-				</executions>
-			</plugin>
+      <plugin>
+        <groupId>com.backbase.oss</groupId>
+        <artifactId>boat-maven-plugin</artifactId>
+        <version>0.19.3</version>
+        <executions>
+          <execution>
+            <id>merchant-access-contract</id>
+            <phase>generate-sources</phase>
+            <goals>
+              <goal>generate-spring-boot-embedded</goal>
+            </goals>
+            <configuration>
+              <inputSpec>${project.basedir}/../api-spec/merchant-access-api-v1.yaml</inputSpec>
+              <output>${project.build.directory}/generated-sources/openapi</output>
+              <apiPackage>com.paylite.merchantaccess.generated.api</apiPackage>
+              <modelPackage>com.paylite.merchantaccess.generated.dto</modelPackage>
+              <addCompileSourceRoot>true</addCompileSourceRoot>
+              <generateApis>true</generateApis>
+              <generateModels>true</generateModels>
+              <skipIfSpecIsUnchanged>false</skipIfSpecIsUnchanged>
+              <templateDirectory>${project.basedir}/src/main/boat</templateDirectory>
+              <!-- Defer assignment checks until after actor and target lookup. -->
+              <schemaMappings>
+                <schemaMapping>UserRoleInput=String</schemaMapping>
+              </schemaMappings>
+              <configOptions>
+                <documentationProvider>none</documentationProvider>
+                <annotationLibrary>none</annotationLibrary>
+                <useSpringBuiltInValidation>true</useSpringBuiltInValidation>
+                <useSpringBoot3>true</useSpringBoot3>
+                <useJakartaEe>true</useJakartaEe>
+                <interfaceOnly>true</interfaceOnly>
+                <skipDefaultInterface>true</skipDefaultInterface>
+                <useTags>true</useTags>
+                <useResponseEntity>true</useResponseEntity>
+                <dateLibrary>java8</dateLibrary>
+                <openApiNullable>false</openApiNullable>
+                <hideGenerationTimestamp>true</hideGenerationTimestamp>
+              </configOptions>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
 
-			<plugin>
-				<groupId>org.springframework.boot</groupId>
-				<artifactId>spring-boot-maven-plugin</artifactId>
-			</plugin>
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+      </plugin>
 
-		</plugins>
+    </plugins>
 
-	</build>
+  </build>
 
 </project>
