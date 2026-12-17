@@ -6,7 +6,7 @@ Spring Boot service for merchant-owned invoices and public payment links. Invoic
 
 **Requirements:** Java 17 and Maven.
 
-Run the service from the PayLite project root:
+The default `postgres` profile connects to the `invoices` schema in `localhost:5432/paylite` as `paylite_invoices`. Set `PAYLITE_PG_PASSWORD` for that role, then run the service from the PayLite project root:
 
 ```powershell
 cd invoices
@@ -27,7 +27,7 @@ To clean and run all tests:
 mvn clean test
 ```
 
-The service uses an in-memory H2 database in PostgreSQL compatibility mode and applies database migrations using Liquibase.
+The integration test uses in-memory H2. To run locally with H2, use `mvn spring-boot:run "-Dspring-boot.run.profiles=h2"`. Liquibase applies migrations for both profiles.
 
 By default, the service uses a fake payment adapter and the configured exchange-rate API.
 
@@ -156,7 +156,7 @@ GET /api/invoices/{invoiceId}/pdf
 
 ## Known Gaps and Integration Notes
 
-- H2 is an in-memory database for the current proof of concept.
+- The optional H2 profile loses its data on shutdown.
 - Email delivery and payment processing use simulated implementations by default.
 - Full end-to-end payment integration with Module 2 remains to be verified.
 - The PDF endpoint has been implemented; independent end-to-end PDF download verification remains pending.
