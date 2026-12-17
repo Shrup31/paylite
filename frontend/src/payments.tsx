@@ -76,7 +76,6 @@ export function paymentCredentials(f: FormData, method: string) {
     : { upi: { upiId: val(f, "upiId") } };
 }
 export function Payments() {
-  const { can } = useAuth();
   const [page, setPage] = useState(0),
     [filters, setFilters] = useState<Record<string, string>>({});
   const state = useLoad(
@@ -91,13 +90,6 @@ export function Payments() {
       <Heading
         title="Payments"
         description="Track simulated payments and refunds."
-        action={
-          can("PAYMENT_CREATE") && (
-            <Link className="primary" to="/payments/new">
-              + New payment
-            </Link>
-          )
-        }
       />
       <Panel title="Payment history">
         <Form

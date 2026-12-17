@@ -64,8 +64,10 @@ with sync_playwright() as p:
     page.get_by_label("Email",exact=True).fill("admin@example.test");page.get_by_label("Password",exact=True).fill("mock-password");page.get_by_role("button",name="Sign in").click()
     expect(page.get_by_role("heading",name="Overview")).to_be_visible();expect(page.get_by_text("₹980.00")).to_be_visible()
     if os.environ.get("SCREENSHOT"):page.screenshot(path=os.environ["SCREENSHOT"])
-    page.get_by_role("link",name="Payments",exact=False).first.click();page.get_by_role("link",name="+ New payment").click()
-    page.get_by_label("Merchant reference").fill("TEST-1");page.get_by_label("Amount",exact=True).fill("1000");page.get_by_role("button",name="Create payment").click()
+    page.get_by_role("link",name="Payments",exact=False).first.click()
+    expect(page.get_by_role("heading",name="Payment history")).to_be_visible()
+    expect(page.get_by_text("+ New payment",exact=True)).to_have_count(0)
+    page.get_by_role("link",name="View →").click()
     expect(page.get_by_role("heading",name="Payment details")).to_be_visible();page.get_by_role("button",name="Confirm payment").click();expect(page.get_by_text("CAPTURED",exact=True)).to_be_visible()
     page.get_by_role("link",name="Invoices",exact=False).first.click();page.get_by_role("link",name="+ New invoice").click()
     page.get_by_label("Customer name").fill("Example Customer");page.get_by_label("Customer email").fill("customer@example.test");page.get_by_label("Item name").fill("Service");page.get_by_label("Unit price").fill("1000");page.get_by_role("button",name="Create draft").click()
@@ -78,4 +80,4 @@ with sync_playwright() as p:
     expect(page.get_by_role("link",name="Wallet & ledger")).to_have_count(0)
     assert not errors,errors
     browser.close()
-    print("PASS: mock login, dashboard, payment create/confirm, invoice create/send, ledger statement, assistant citation, logout, public checkout, staff navigation.")
+    print("PASS: mock login, dashboard, payment history/confirm, invoice create/send, ledger statement, assistant citation, logout, public checkout, staff navigation.")
