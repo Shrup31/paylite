@@ -2,7 +2,12 @@
 
 import pytest
 
-from app.agent.tool_selector import AgentDecision, ToolSelector, ToolValidationError
+from app.agent.tool_selector import (
+    AgentDecision,
+    ToolSelector,
+    ToolValidationError,
+    build_tool_signature,
+)
 from app.mcp.client import DiscoveredTool
 
 
@@ -113,3 +118,25 @@ def test_tool_selector_rejects_unknown_tools_and_invalid_arguments(
             ),
             discovered_tools,
         )
+
+
+def test_build_tool_signature_normalizes_equivalents_and_preserves_distinct_queries() -> None:
+    sig1 = build_tool_signature("search_policies", {"query": "settlement charges"})
+    sig2 = build_tool_signature("search_policies", {"query": "  Settlement   Charges? "})
+    sig3 = build_tool_signature("search_policies", {"query": "what is settlement charges?"})
+    sig_diff = build_tool_signature("search_policies", {"query": "refund policy"})
+
+    assert sig1 == sig2 == sig3
+    assert sig1 != sig_diff
+
+    assert build_tool_signature("get_balance", {}) == build_tool_signature(
+        "get_balance", {"currency": "inr"}
+    )
+    assert build_tool_signature("get_balance", {"currency": "INR"}) != build_tool_signature(
+        "get_balance", {"currency": "USD"}
+    )
+    assert build_tool_signature(
+        "create_refund", {"payment_id": "abc", "amount": 100}
+    ) == build_tool_signature(
+        "create_refund", {"payment_id": "ABC", "amount": "100.00", "reason": None}
+    )

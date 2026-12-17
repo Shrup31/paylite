@@ -1,0 +1,30 @@
+{
+  "name": "paylite-frontend",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "generate": "node scripts/generate.mjs",
+    "test": "node --test scripts/*.test.mjs"
+  },
+  "type": "module",
+  "dependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "openapi-typescript": "^7.13.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.7",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.4"
+  },
+  "devDependencies": {
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3"
+  },
+  "private": true
+}

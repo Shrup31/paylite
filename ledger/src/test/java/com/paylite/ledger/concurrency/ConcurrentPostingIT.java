@@ -16,6 +16,8 @@ import com.paylite.ledger.exception.AlreadyReversedException;
 import com.paylite.ledger.exception.InsufficientBalanceException;
 import com.paylite.ledger.repository.AccountRepository;
 import com.paylite.ledger.repository.JournalTransactionRepository;
+import com.paylite.ledger.repository.PostingReferenceRepository;
+import com.paylite.ledger.security.CurrentUser;
 import com.paylite.ledger.service.AccountService;
 import com.paylite.ledger.service.BalanceService;
 import com.paylite.ledger.service.LedgerService;
@@ -25,8 +27,11 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -40,6 +45,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 @SpringBootTest(classes = LedgerApplication.class, properties = "spring.datasource.url=jdbc:h2:mem:ledgerconcurrency;DB_CLOSE_DELAY=-1;MODE=PostgreSQL;CASE_INSENSITIVE_IDENTIFIERS=TRUE;DEFAULT_NULL_ORDERING=HIGH;LOCK_TIMEOUT=20000;INIT=CREATE SCHEMA IF NOT EXISTS ledger")
 @ActiveProfiles("test")
@@ -269,5 +275,82 @@ class ConcurrentPostingIT {
             pool.shutdownNow();
         }
         assertThat(balances.compute(account)).isEqualByComparingTo("0.00");
+    }
+
+    @Autowired PostingReferenceRepository references;
+    @Autowired TransactionTemplate transaction;
+
+    @Test
+    void duplicateRejectedRefundsPersistOneOutcome() throws Exception {
+        UUID merchant = UUID.randomUUID();
+        accounts.createMerchantAccount(merchant, Currency.INR);
+        String key = "refund:" + UUID.randomUUID();
+        long before = references.count(), postings = txRepo.count();
+        var request = new RefundRequest(merchant, Currency.INR, BigDecimal.TEN, BigDecimal.ZERO, BigDecimal.TEN, null);
+        try (var pool = Executors.newFixedThreadPool(8)) {
+            var start = new CountDownLatch(1);
+            List<Future<?>> tasks = new ArrayList<>();
+            for (int i = 0; i < 8; i++) {
+                tasks.add(pool.submit(() -> {
+                    start.await();
+                    assertThrows(InsufficientBalanceException.class,
+                            () -> ledger.refund(key, request));
+                    return null;
+                }));
+            }
+            start.countDown();
+            for (var task : tasks) task.get(30, TimeUnit.SECONDS);
+        }
+        assertThat(txRepo.count()).isEqualTo(postings);
+        assertThat(references.count()).isEqualTo(before + 1);
+        assertThat(references.findByReferenceId(key).orElseThrow().getTransactionId()).isNull();
+    }
+
+    @Test
+    void retryAfterRollbackAndLostAcknowledgementPostsOnlyOnce() {
+        UUID merchant = UUID.randomUUID();
+        ledger.capture("seed-" + merchant, new CaptureRequest(merchant, Currency.INR, BigDecimal.TEN,
+                BigDecimal.ZERO, BigDecimal.TEN, null));
+        var refund = new RefundRequest(merchant, Currency.INR, BigDecimal.ONE, BigDecimal.ZERO, BigDecimal.ONE, null);
+        String key = "refund:" + UUID.randomUUID();
+        long before = txRepo.count();
+        assertThrows(IllegalStateException.class, () ->
+                transaction.executeWithoutResult(status -> {
+                    ledger.refund(key, refund);
+                    throw new IllegalStateException("interrupted before commit");
+                }));
+        assertThat(references.findByReferenceId(key)).isEmpty();
+        assertThat(txRepo.count()).isEqualTo(before);
+        ledger.refund(key, refund); // committed, but caller lost the response
+        var replay = ledger.refund(key, refund);
+        assertThat(replay.idempotentReplay()).isTrue();
+        assertThat(replay.transactionId()).isEqualTo(references.findByReferenceId(key).orElseThrow().getTransactionId());
+        assertThat(txRepo.count()).isEqualTo(before + 1);
+    }
+
+    @Test
+    void readsUseConsistentSnapshotsDuringPosting() throws Exception {
+        UUID merchant = UUID.randomUUID();
+        var account = accounts.createMerchantAccount(merchant, Currency.INR);
+        var user = new CurrentUser(UUID.randomUUID(), merchant, "MERCHANT_ADMIN", Set.of("LEDGER_READ"));
+        var day = LocalDate.now(ZoneOffset.UTC);
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var writer = pool.submit(() -> {
+                for (int i = 0; i < 30; i++) {
+                    ledger.capture("fund-" + merchant + i, new CaptureRequest(merchant, Currency.INR,
+                            BigDecimal.TEN, BigDecimal.ONE, new BigDecimal("9"), null));
+                    ledger.refund("return-" + merchant + i, new RefundRequest(merchant, Currency.INR,
+                            new BigDecimal("9"), BigDecimal.ZERO, new BigDecimal("9"), null));
+                }
+            });
+            do {
+                assertThat(reports.trialBalance()).allMatch(TrialBalanceLine::balanced);
+                var daily = reports.dailySummary(merchant, Currency.INR, day, user);
+                assertThat(daily.net()).isEqualByComparingTo(daily.totalCaptured().subtract(daily.totalFees())
+                        .subtract(daily.totalRefunds()));
+                assertThat(balances.getBalance(account.getId(), user).balance().intValueExact()).isIn(0, 9);
+            } while (!writer.isDone());
+            writer.get();
+        }
     }
 }

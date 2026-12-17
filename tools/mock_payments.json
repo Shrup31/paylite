@@ -20,13 +20,13 @@
       "amount": "2500.00",
       "currency": "INR",
       "payment_method": "UPI",
-      "status": "PARTIALLY_REFUNDED",
+      "status": "REFUNDED",
       "merchant_reference": "ORD-1002",
       "decline_code": null,
       "card_last_four": null,
       "platform_fee": "37.50",
       "created_at": "2026-12-09T11:30:00Z",
-      "updated_at": "2026-12-10T08:15:00Z"
+      "updated_at": "2026-12-17T07:28:28.994381Z"
     },
     {
       "payment_id": "a1000000-0000-4000-8000-000000000003",
@@ -191,6 +191,17 @@
       "idempotency_key": "seed-refund-ord-1005-01",
       "reason": "Order cancelled by merchant",
       "created_at": "2026-12-09T16:00:00Z"
+    },
+    {
+      "refund_id": "ad24ecd5-10b9-4a0d-bd88-cfced3cc68d5",
+      "payment_id": "a1000000-0000-4000-8000-000000000002",
+      "merchant_id": "11111111-1111-4111-8111-111111111111",
+      "amount": "1500.00",
+      "currency": "INR",
+      "status": "PROCESSED",
+      "idempotency_key": "mcp-refund-0af6576b-e72f-4a8a-b5b7-d9bbe4fb0bef",
+      "reason": null,
+      "created_at": "2026-12-17T07:28:28.994381Z"
     }
   ]
 }

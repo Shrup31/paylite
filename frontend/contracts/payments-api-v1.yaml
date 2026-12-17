@@ -1,0 +1,1137 @@
+openapi: 3.0.3
+
+info:
+  title: PayLite Payments API
+  description: |
+    API for payment initiation, confirmation, cancellation, history and refunds.
+    Public operations use Merchant Access RS256 JWTs and enforce merchant ownership
+    and the documented permissions. JWT verification uses the configured public key.
+    Monetary amounts use decimal arithmetic with two decimal places for INR/USD;
+    capture fees use CARD 2% and UPI 0.5%, rounded HALF_UP to two decimals.
+    Money-moving operations replay the original result for the same idempotency key
+    and normalized payload; conflicting payloads return 409. Internal invoice keys
+    are invoice UUIDs, scoped by operation and merchant.
+    Ledger integration uses a separately configured X-Internal-Token, not a user JWT.
+    Standalone mode uses a fake LedgerClient; real mode uses the configured REST adapter.
+    Real mode never falls back to fake financial success. See contracts/payments-ledger.md
+    and contracts/invoices-payments.md for consumer mappings.
+  version: "1.0"
+
+servers:
+  - url: http://localhost:8082
+    description: Local Payments server
+
+tags:
+  - name: Payments
+    description: Merchant payment operations
+
+  - name: InternalPayments
+    description: Internal invoice payment operations
+
+paths:
+  /api/payments:
+    post:
+      tags:
+        - Payments
+      operationId: createPayment
+      summary: Initiate a payment
+      description: Creates a payment for the authenticated merchant.
+
+      security:
+        - bearerAuth: []
+
+      x-required-permissions:
+        - PAYMENT_CREATE
+
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePaymentRequest'
+
+      responses:
+        '201':
+          description: Payment created successfully.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatePaymentResponse'
+
+        '400':
+          $ref: '#/components/responses/BadRequest'
+
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+    get:
+      tags:
+        - Payments
+      operationId: getPaymentHistory
+      summary: Get payment history
+      description: Retrieves only the authenticated merchant's payments. Invalid filters, page, size or sort return 400; a valid page beyond the last page returns empty content.
+
+      security:
+        - bearerAuth: [ ]
+
+      x-required-permissions:
+        - PAYMENT_READ
+
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/PaymentStatus'
+
+        - name: fromDate
+          in: query
+          schema:
+            type: string
+            format: date-time
+
+        - name: toDate
+          in: query
+          schema:
+            type: string
+            format: date-time
+
+        - name: minAmount
+          in: query
+          schema:
+            type: number
+            minimum: 0
+
+        - name: maxAmount
+          in: query
+          schema:
+            type: number
+            minimum: 0
+
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+
+        - name: size
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+
+        - name: sort
+          in: query
+          description: >
+            Canonical single-field sort parameter in field,direction format.
+            Allowed fields are createdAt, amount and status; directions are asc and desc.
+            When supplied, sort takes precedence over legacy sorting parameters.
+            Default is createdAt,desc; use a deterministic ID tie-breaker.
+            Invalid or repeated values return 400.
+          schema:
+            type: string
+            pattern: '^(createdAt|amount|status),(asc|desc)$'
+          example: 'createdAt,desc'
+
+        - name: sortBy
+          in: query
+          schema:
+            type: string
+            enum: [ createdAt, amount, status ]
+            default: createdAt
+
+        - name: sortDirection
+          in: query
+          schema:
+            type: string
+            enum: [ asc, desc ]
+            default: desc
+
+      responses:
+        '200':
+          description: Payment history retrieved successfully.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentHistoryPage'
+
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/payments/{paymentId}/confirm:
+    post:
+      tags:
+        - Payments
+      operationId: confirmPayment
+      summary: Confirm a payment
+      description: >
+        Confirms a payment using exactly one credential set matching its stored method.
+        Network declines return 200 with FAILED and a reason code. On authorization,
+        post to Ledger /api/v1/ledger/capture using capture:<paymentId> as Idempotency-Key,
+        X-Internal-Token and the effective correlation ID. Send merchantId, currency,
+        amount, fee and net (amount = fee + net). Accept 200 or 201 and the original
+        transactionId. Capture failure returns 503 and preserves AUTHORIZED;
+        retry with the original posting key and payload, without reauthorizing.
+
+      security:
+        - bearerAuth: [ ]
+
+      x-required-permissions:
+        - PAYMENT_CREATE
+
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ConfirmPaymentRequest'
+
+      responses:
+        '200':
+          description: Payment confirmation processed.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfirmPaymentResponse'
+
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/payments/{paymentId}/cancel:
+    post:
+      tags:
+        - Payments
+      operationId: cancelPayment
+      summary: Cancel a payment
+      description: Cancels a payment in CREATED status.
+
+      security:
+        - bearerAuth: [ ]
+
+      x-required-permissions:
+        - PAYMENT_CANCEL
+
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/CorrelationId'
+
+      responses:
+        '200':
+          description: Payment cancelled successfully.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CancelPaymentResponse'
+
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/payments/{paymentId}:
+    get:
+      tags:
+        - Payments
+      operationId: getPayment
+      summary: Get payment details
+      description: Retrieves a payment belonging to the authenticated merchant.
+
+      security:
+        - bearerAuth: [ ]
+
+      x-required-permissions:
+        - PAYMENT_READ
+
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/CorrelationId'
+
+      responses:
+        '200':
+          description: Payment retrieved successfully.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaymentHistoryResponse'
+
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/payments/{paymentId}/refund:
+    post:
+      tags:
+        - Payments
+      operationId: refundPayment
+      summary: Refund a payment
+      description: >
+        Processes a full or partial refund without reversing the original platform fee.
+        The customer receives the full requested refund amount. Concurrent refunds
+        must not exceed the captured amount. Post to Ledger /api/v1/ledger/refund
+        with refund:<refundId> as Idempotency-Key, X-Internal-Token and correlation ID.
+        Send merchantId, currency, amount, fee=0 and net=amount. Accept 200 or 201
+        and the original transactionId. Definitive insufficient merchant balance
+        returns 422 with INSUFFICIENT_BALANCE, preserves payment status and releases
+        the pending reservation. The same request key and payload replay the original
+        422 rejection. A new attempt after sufficient funds are available uses a
+        new request key; uncertain outcomes retain the reservation and original
+        posting key and payload for recovery, returning 503. Internal authentication
+        or payload failures are not customer authentication errors. Do not blindly
+        retry definitive failures.
+
+      security:
+        - bearerAuth: [ ]
+
+      x-required-permissions:
+        - REFUND_CREATE
+
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefundRequest'
+
+      responses:
+        '200':
+          description: Refund processed successfully.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RefundResponse'
+
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/InsufficientBalance'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/internal/payments/invoice/initiate:
+    post:
+      tags:
+        - InternalPayments
+      operationId: initiateInvoicePayment
+      summary: Initiate an invoice payment
+      description: Creates a payment for an invoice using its UUID as Idempotency-Key and invoiceNumber as merchantReference.
+
+      security:
+        - internalToken: [ ]
+
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvoiceInitiateRequest'
+
+      responses:
+        '201':
+          description: Invoice payment created successfully.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatePaymentResponse'
+
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
+  /api/internal/payments/invoice/{paymentId}/confirm:
+    post:
+      tags:
+        - InternalPayments
+      operationId: confirmInvoicePayment
+      summary: Confirm an invoice payment
+      description: Confirms the existing invoice payment using the invoice UUID as Idempotency-Key. Verify merchant and invoice ownership. Capture failure returns 503 and preserves AUTHORIZED.
+
+      security:
+        - internalToken: [ ]
+
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvoicePaymentRequest'
+
+      responses:
+        '200':
+          description: Invoice payment confirmation processed.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoicePaymentResponse'
+
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+  /api/internal/payments/invoice/confirm:
+    post:
+      tags:
+        - InternalPayments
+      operationId: payInvoice
+      summary: Process an invoice payment
+      description: Initiates and confirms an invoice payment using the invoice UUID as Idempotency-Key and invoiceNumber as merchantReference. CAPTURED and FAILED are returned with paymentId; capture failure returns 503 and preserves AUTHORIZED for retry.
+
+      security:
+        - internalToken: [ ]
+
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/InvoicePaymentRequest'
+
+      responses:
+        '200':
+          description: Invoice payment processed.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InvoicePaymentResponse'
+
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: JWT issued by the Merchant Access module.
+
+    internalToken:
+      type: apiKey
+      in: header
+      name: X-Internal-Token
+      description: Configured Invoices-to-Payments token; separate from the Payments-to-Ledger token. Secrets are supplied through environment variables and never logged.
+
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Nonblank key scoped by merchant and operation. Identical completed requests replay the original result; conflicting payloads return 409.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+      example: payment-order-001
+
+    CorrelationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      description: >
+        Preserve incoming identifiers matching ^[A-Za-z0-9._-]{1,64}$.
+        Missing or invalid values are replaced with a UUID. Propagate the
+        effective identifier to downstream calls, response headers and logs.
+      schema:
+        type: string
+      example: payment-request-001
+
+    PaymentId:
+      name: paymentId
+      in: path
+      required: true
+      description: Unique payment identifier.
+      schema:
+        type: string
+        format: uuid
+
+  headers:
+    CorrelationId:
+      description: Effective request correlation identifier.
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+        pattern: '^[A-Za-z0-9._-]+$'
+      example: payment-request-001
+  schemas:
+    CreatePaymentRequest:
+      type: object
+      required:
+        - amount
+        - currency
+        - method
+        - merchantReference
+      properties:
+        amount:
+          type: number
+          minimum: 0.01
+          maximum: 999999999999999.99
+          multipleOf: 0.01
+          example: 1000.00
+        currency:
+          type: string
+          pattern: '^(INR|USD)$'
+          example: INR
+        method:
+          type: string
+          pattern: '^(CARD|UPI)$'
+          example: CARD
+        merchantReference:
+          type: string
+          minLength: 1
+          maxLength: 100
+          pattern: '^[A-Za-z0-9_-]+$'
+          example: ORDER-001
+
+    CreatePaymentResponse:
+      type: object
+      required:
+        - paymentId
+        - amount
+        - currency
+        - method
+        - merchantReference
+        - status
+        - createdAt
+      properties:
+        paymentId:
+          type: string
+          format: uuid
+        amount:
+          type: number
+          example: 1000.00
+        currency:
+          type: string
+          example: INR
+        method:
+          type: string
+          example: CARD
+        merchantReference:
+          type: string
+          example: ORDER-001
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+        createdAt:
+          type: string
+          format: date-time
+          example: '2026-12-15T05:00:00Z'
+
+    PaymentStatus:
+      type: string
+      enum:
+        - CREATED
+        - AUTHORIZED
+        - CAPTURED
+        - FAILED
+        - CANCELLED
+        - PARTIALLY_REFUNDED
+        - REFUNDED
+
+    ProblemDetail:
+      type: object
+      required:
+        - type
+        - title
+        - status
+        - detail
+        - code
+        - correlationId
+      properties:
+        type:
+          type: string
+          example: 'about:blank'
+        title:
+          type: string
+          example: Bad Request
+        status:
+          type: integer
+          example: 400
+        detail:
+          type: string
+          example: Invalid payment amount.
+        code:
+          type: string
+          example: VALIDATION_FAILED
+        correlationId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: '^[A-Za-z0-9._-]+$'
+          example: payment-request-001
+
+    CardPaymentRequest:
+      type: object
+      required:
+        - number
+        - expiryMonth
+        - expiryYear
+        - cvv
+      properties:
+        number:
+          type: string
+          pattern: '^[0-9]{13,19}$'
+          writeOnly: true
+        expiryMonth:
+          type: integer
+          minimum: 1
+          maximum: 12
+        expiryYear:
+          type: integer
+          minimum: 2000
+        cvv:
+          type: string
+          pattern: '^[0-9]{3,4}$'
+          writeOnly: true
+
+    UpiPaymentRequest:
+      type: object
+      required:
+        - upiId
+      properties:
+        upiId:
+          type: string
+          pattern: '^[a-zA-Z0-9._-]+@[a-zA-Z0-9]+$'
+          example: success@bank
+
+    ConfirmPaymentRequest:
+      type: object
+      description: Supply exactly one non-null credential object matching the stored payment method; omit the unused object.
+      properties:
+        card:
+          $ref: '#/components/schemas/CardPaymentRequest'
+        upi:
+          $ref: '#/components/schemas/UpiPaymentRequest'
+      oneOf:
+        - required:
+            - card
+        - required:
+            - upi
+
+    ConfirmPaymentResponse:
+      type: object
+      required:
+        - paymentId
+        - status
+        - amount
+        - currency
+        - method
+        - merchantReference
+        - fee
+        - netAmount
+        - confirmedAt
+      properties:
+        paymentId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+        amount:
+          type: number
+        currency:
+          type: string
+        method:
+          type: string
+        merchantReference:
+          type: string
+        fee:
+          type: number
+        netAmount:
+          type: number
+        failureReason:
+          type: string
+          nullable: true
+        confirmedAt:
+          type: string
+          format: date-time
+
+    CancelPaymentResponse:
+      type: object
+      required:
+        - paymentId
+        - status
+      properties:
+        paymentId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+
+    PaymentHistoryResponse:
+      type: object
+      required:
+        - paymentId
+        - merchantReference
+        - amount
+        - currency
+        - method
+        - status
+        - createdAt
+        - merchantId
+        - updatedAt
+      properties:
+        paymentId:
+          type: string
+          format: uuid
+        merchantReference:
+          type: string
+        amount:
+          type: number
+        currency:
+          type: string
+        method:
+          type: string
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+        fee:
+          type: number
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+        merchantId:
+          type: string
+          format: uuid
+        failureReason:
+          type: string
+          nullable: true
+        cardLastFour:
+          type: string
+          nullable: true
+          pattern: '^[0-9]{4}$'
+        updatedAt:
+          type: string
+          format: date-time
+
+    PaymentHistoryPage:
+      type: object
+      required:
+        - content
+        - page
+        - size
+        - totalElements
+        - totalPages
+        - first
+        - last
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaymentHistoryResponse'
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int32
+        first:
+          type: boolean
+        last:
+          type: boolean
+
+    RefundRequest:
+      type: object
+      required:
+        - amount
+      properties:
+        amount:
+          type: number
+          minimum: 0.01
+          maximum: 999999999999999.99
+          multipleOf: 0.01
+          example: 400.00
+
+    RefundResponse:
+      type: object
+      required:
+        - refundId
+        - paymentId
+        - amount
+        - currency
+        - fee
+        - netAmount
+        - totalRefundedAmount
+        - remainingRefundableAmount
+        - paymentStatus
+        - createdAt
+      properties:
+        refundId:
+          type: string
+          format: uuid
+        paymentId:
+          type: string
+          format: uuid
+        amount:
+          type: number
+        currency:
+          type: string
+        fee:
+          type: number
+        netAmount:
+          type: number
+        totalRefundedAmount:
+          type: number
+        remainingRefundableAmount:
+          type: number
+        paymentStatus:
+          $ref: '#/components/schemas/PaymentStatus'
+        createdAt:
+          type: string
+          format: date-time
+
+    InvoiceInitiateRequest:
+      type: object
+      required:
+        - invoiceId
+        - merchantId
+        - invoiceNumber
+        - amount
+        - currency
+        - method
+      properties:
+        invoiceId:
+          type: string
+          format: uuid
+        merchantId:
+          type: string
+          format: uuid
+        invoiceNumber:
+          type: string
+          minLength: 1
+          maxLength: 100
+          pattern: '^[A-Za-z0-9_-]+$'
+          example: INV-001
+        amount:
+          type: number
+          minimum: 0.01
+          maximum: 999999999999999.99
+          multipleOf: 0.01
+        currency:
+          type: string
+          pattern: '^(INR|USD)$'
+        method:
+          type: string
+          pattern: '^(CARD|UPI)$'
+
+    InvoicePaymentRequest:
+      type: object
+      description: >
+        CARD requires non-null cardNumber, expiryMonth, expiryYear and cvv;
+        UPI requires non-null upiId. Unused credentials must be omitted or null.
+        Payments validates Luhn, expiry and credential compatibility at runtime.
+      oneOf:
+        - required: [cardNumber, expiryMonth, expiryYear, cvv]
+          properties:
+            method:
+              type: string
+              enum: [CARD]
+            cardNumber:
+              type: string
+              pattern: '^[0-9]{13,19}$'
+            expiryMonth:
+              type: string
+              pattern: '^(0?[1-9]|1[0-2])$'
+            expiryYear:
+              type: string
+              pattern: '^[0-9]{4}$'
+            cvv:
+              type: string
+              pattern: '^[0-9]{3,4}$'
+        - required: [upiId]
+          properties:
+            method:
+              type: string
+              enum: [UPI]
+            upiId:
+              type: string
+              pattern: '^[a-zA-Z0-9._-]+@[a-zA-Z0-9]+$'
+      required:
+        - invoiceId
+        - merchantId
+        - invoiceNumber
+        - amount
+        - currency
+        - method
+      properties:
+        invoiceId:
+          type: string
+          format: uuid
+        merchantId:
+          type: string
+          format: uuid
+        invoiceNumber:
+          type: string
+          minLength: 1
+          maxLength: 100
+          pattern: '^[A-Za-z0-9_-]+$'
+        amount:
+          type: number
+          minimum: 0.01
+          maximum: 999999999999999.99
+          multipleOf: 0.01
+        currency:
+          type: string
+          pattern: '^(INR|USD)$'
+        method:
+          type: string
+          pattern: '^(CARD|UPI)$'
+        cardNumber:
+          type: string
+          nullable: true
+          writeOnly: true
+        expiryMonth:
+          type: string
+          nullable: true
+        expiryYear:
+          type: string
+          nullable: true
+        cvv:
+          type: string
+          nullable: true
+          writeOnly: true
+        upiId:
+          type: string
+          nullable: true
+
+    InvoicePaymentResponse:
+      type: object
+      required:
+        - paymentId
+        - status
+      properties:
+        paymentId:
+          type: string
+          format: uuid
+        status:
+          $ref: '#/components/schemas/PaymentStatus'
+        code:
+          type: string
+          nullable: true
+
+  responses:
+    BadRequest:
+      description: Invalid request.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+
+    Unauthorized:
+      description: Missing or invalid authentication.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+
+    Forbidden:
+      description: Insufficient permissions
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+
+    NotFound:
+      description: Resource not found.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+
+    Conflict:
+      description: Operation conflicts with current state
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+
+    InsufficientBalance:
+      description: Merchant available balance is insufficient for the requested refund.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+          example:
+            type: about:blank
+            title: Unprocessable Entity
+            status: 422
+            detail: Insufficient merchant balance for refund.
+            code: INSUFFICIENT_BALANCE
+            correlationId: payment-request-001
+
+    InternalServerError:
+      description: Unexpected server error.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+
+    ServiceUnavailable:
+      description: Dependent service unavailable.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'

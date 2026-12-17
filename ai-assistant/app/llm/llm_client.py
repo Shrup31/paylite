@@ -3,6 +3,7 @@
 import json
 import logging
 import re
+import time
 from typing import Any, Sequence, TypeVar
 
 import httpx
@@ -45,16 +46,21 @@ class OllamaClient:
         model: str = "qwen3:4b",
         timeout: float = 120.0,
         http_client: httpx.Client | None = None,
+        num_ctx: int | None = 4096,
+        keep_alive: str | None = "10m",
     ) -> None:
         if timeout <= 0:
             raise ValueError(f"timeout must be positive, got {timeout}.")
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout = timeout
+        self.num_ctx = num_ctx
+        self.keep_alive = keep_alive
         self._owns_client = http_client is None
         self._client = http_client or httpx.Client(
             base_url=self.base_url,
             timeout=httpx.Timeout(self.timeout),
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
         )
 
     def close(self) -> None:
@@ -99,24 +105,34 @@ class OllamaClient:
 
     def chat(
         self,
-        messages: Sequence[dict[str, str]],
+        messages: Sequence[dict[str, Any]],
         *,
         response_format: dict[str, Any] | str | None = None,
         temperature: float = 0.0,
         think: bool | None = False,
+        num_predict: int | None = None,
     ) -> str:
         """Send a chat completion request to Ollama and return the raw content string."""
+        options: dict[str, Any] = {"temperature": temperature}
+        if self.num_ctx is not None:
+            options["num_ctx"] = self.num_ctx
+        if num_predict is not None:
+            options["num_predict"] = num_predict
+
         request_body: dict[str, Any] = {
             "model": self.model,
             "messages": list(messages),
             "stream": False,
-            "options": {"temperature": temperature},
+            "options": options,
         }
+        if self.keep_alive is not None:
+            request_body["keep_alive"] = self.keep_alive
         if response_format is not None:
             request_body["format"] = response_format
         if think is not None:
             request_body["think"] = think
 
+        start = time.perf_counter()
         try:
             response = self._client.post("/api/chat", json=request_body)
         except httpx.ConnectTimeout as exc:
@@ -166,23 +182,34 @@ class OllamaClient:
         cleaned = _THINK_BLOCK_RE.sub("", raw_content).strip()
         if not cleaned:
             raise LLMResponseError("Ollama returned an empty response.")
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        logger.debug(
+            "Ollama chat completed in %.1fms (model=%s, messages=%d, response_chars=%d).",
+            elapsed_ms,
+            self.model,
+            len(messages),
+            len(cleaned),
+        )
         return cleaned
 
     def chat_structured(
         self,
-        messages: Sequence[dict[str, str]],
+        messages: Sequence[dict[str, Any]],
         schema_model: type[T],
         *,
         temperature: float = 0.0,
         think: bool | None = False,
+        num_predict: int | None = None,
     ) -> T:
         """Request structured JSON output from Ollama and validate against `schema_model`."""
-        raw_text = self.chat(
-            messages,
-            response_format=schema_model.model_json_schema(),
-            temperature=temperature,
-            think=think,
-        )
+        chat_kwargs: dict[str, Any] = {
+            "response_format": schema_model.model_json_schema(),
+            "temperature": temperature,
+            "think": think,
+        }
+        if num_predict is not None:
+            chat_kwargs["num_predict"] = num_predict
+        raw_text = self.chat(messages, **chat_kwargs)
         json_text = self._unwrap_json_text(raw_text)
 
         try:

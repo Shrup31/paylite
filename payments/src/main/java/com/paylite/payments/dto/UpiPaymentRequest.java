@@ -18,4 +18,8 @@ public class UpiPaymentRequest {
     public String getUpiId() {
         return upiId;
     }
+
+    public void setUpiId(String upiId) {
+        this.upiId = upiId;
+    }
 }

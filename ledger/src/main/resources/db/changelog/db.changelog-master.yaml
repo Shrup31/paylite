@@ -3,3 +3,7 @@ databaseChangeLog:
       file: db/changelog/changes/001-create-tables.yaml
   - include:
       file: db/changelog/changes/002-seed-platform-accounts.yaml
+  - include:
+      file: db/changelog/changes/003-posting-request-fingerprint.yaml
+  - include:
+      file: db/changelog/changes/004-refund-rejection-idempotency.yaml

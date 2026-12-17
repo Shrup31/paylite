@@ -1,4 +1,4 @@
-"""Authentication context exports."""
+"""Authentication, JWT verification, and authorization exports."""
 
 from app.auth.auth_context import (
     DEV_TEST_MERCHANT_ID,
@@ -7,17 +7,80 @@ from app.auth.auth_context import (
     DEV_TEST_USER_ID,
     AuthContext,
     AuthContextProvider,
+    AuthenticationRequiredError,
     DevAuthContextProvider,
+    MerchantScopeError,
+    PermissionDeniedError,
+    RequestScopedAuthContextProvider,
     StaticAuthContextProvider,
+    get_request_access_token,
+    get_request_auth_context,
+    request_auth_scope,
 )
+from app.auth.authorization import (
+    MERCHANT_SCOPED_TOOLS,
+    PERM_ASSISTANT_USE,
+    PERM_LEDGER_READ,
+    PERM_PAYMENT_READ,
+    PERM_REFUND_CREATE,
+    TOOL_REQUIRED_PERMISSIONS,
+    authorize_tool_execution,
+    require_merchant_scope,
+    require_permission,
+)
+from app.auth.dependencies import (
+    extract_bearer_token,
+    get_bearer_token,
+    get_current_auth_context,
+    get_current_user,
+    get_jwt_verifier,
+)
+from app.auth.jwt_handler import (
+    JWTAuthenticationError,
+    JWTConfigurationError,
+    JWTVerifier,
+    load_rsa_public_key,
+    load_rsa_public_key_from_pem,
+    verify_access_token,
+)
+from app.auth.schemas import SUPPORTED_ROLES, AuthenticatedUser
 
 __all__ = [
     "AuthContext",
     "AuthContextProvider",
+    "AuthenticatedUser",
+    "AuthenticationRequiredError",
     "DEV_TEST_MERCHANT_ID",
     "DEV_TEST_PERMISSIONS",
     "DEV_TEST_ROLE",
     "DEV_TEST_USER_ID",
     "DevAuthContextProvider",
+    "JWTAuthenticationError",
+    "JWTConfigurationError",
+    "JWTVerifier",
+    "MERCHANT_SCOPED_TOOLS",
+    "MerchantScopeError",
+    "PERM_ASSISTANT_USE",
+    "PERM_LEDGER_READ",
+    "PERM_PAYMENT_READ",
+    "PERM_REFUND_CREATE",
+    "PermissionDeniedError",
+    "RequestScopedAuthContextProvider",
+    "SUPPORTED_ROLES",
     "StaticAuthContextProvider",
+    "TOOL_REQUIRED_PERMISSIONS",
+    "authorize_tool_execution",
+    "extract_bearer_token",
+    "get_bearer_token",
+    "get_current_auth_context",
+    "get_current_user",
+    "get_jwt_verifier",
+    "get_request_access_token",
+    "get_request_auth_context",
+    "load_rsa_public_key",
+    "load_rsa_public_key_from_pem",
+    "request_auth_scope",
+    "require_merchant_scope",
+    "require_permission",
+    "verify_access_token",
 ]

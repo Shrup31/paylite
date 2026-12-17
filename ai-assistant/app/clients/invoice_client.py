@@ -6,8 +6,11 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import httpx
+
 from app.clients.base import (
     MerchantIdentity,
+    build_downstream_auth_headers,
     get_file_lock,
     paginate_items,
     read_json_file,
@@ -176,9 +179,18 @@ class MockInvoiceClient(InvoiceClient):
 class RestInvoiceClient(InvoiceClient):
     """Placeholder REST adapter for Module 4 (Invoices) pending Day 4 integration."""
 
-    def __init__(self, base_url: str, timeout: float = 10.0) -> None:
+    def __init__(self, base_url: str, timeout: float | httpx.Timeout = 10.0) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+
+    @staticmethod
+    def _build_headers(
+        merchant_id: MerchantIdentity,
+        *,
+        correlation_id: str | None = None,
+    ) -> dict[str, str]:
+        """Construct request-scoped Bearer headers for downstream Module 4 requests."""
+        return build_downstream_auth_headers(merchant_id, correlation_id=correlation_id)
 
     def get_invoice(
         self,

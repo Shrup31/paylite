@@ -1,3 +1,4 @@
+
 package com.paylite.invoices.service;
 
 import java.math.BigDecimal;
@@ -10,6 +11,7 @@ public interface PaymentClient {
     record PaymentRequest(
             UUID invoiceId,
             UUID merchantId,
+            String invoiceNumber,
             BigDecimal amount,
             String currency,
             String method,
@@ -18,6 +20,11 @@ public interface PaymentClient {
             String expiryYear,
             String cvv,
             String upiId) {
+
+        @Override
+        public String toString() {
+            return "PaymentRequest[invoiceId=" + invoiceId + ", method=" + method + "]";
+        }
     }
 
     record PaymentResult(UUID paymentId, PaymentStatus status, String code) {

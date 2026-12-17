@@ -1,3 +1,4 @@
+
 package com.paylite.invoices.domain;
 
 import jakarta.persistence.CascadeType;
@@ -27,6 +28,10 @@ public class Invoice {
 
     @Column(name = "merchant_id", nullable = false)
     private UUID merchantId;
+
+    // Newly added: unique invoice number
+    @Column(name = "invoice_number", nullable = false, unique = true, length = 40)
+    private String invoiceNumber;
 
     @Column(name = "customer_name", nullable = false, length = 200)
     private String customerName;
@@ -62,6 +67,9 @@ public class Invoice {
     @Column(name = "last_payment_failure_code", length = 80)
     private String lastPaymentFailureCode;
 
+    @Column(name = "payment_outcome_unresolved", nullable = false)
+    private boolean paymentOutcomeUnresolved;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -80,6 +88,10 @@ public class Invoice {
 
     private Invoice(Builder builder) {
         this.id = UUID.randomUUID();
+
+        // Newly added: generate a unique invoice number
+        this.invoiceNumber = "INV-" + UUID.randomUUID().toString().replace("-", "");
+
         this.merchantId = builder.merchantId;
         this.customerName = builder.customerName;
         this.customerEmail = builder.customerEmail;
@@ -125,11 +137,23 @@ public class Invoice {
         status = status.pay();
         this.paymentId = paymentId;
         this.lastPaymentFailureCode = null;
+        this.paymentOutcomeUnresolved = false;
         touch();
     }
 
     public void recordPaymentFailure(String failureCode) {
         this.lastPaymentFailureCode = failureCode;
+        this.paymentOutcomeUnresolved = false;
+        touch();
+    }
+
+    public void markPaymentOutcomeUnresolved() {
+        this.paymentOutcomeUnresolved = true;
+        touch();
+    }
+
+    public void resolvePaymentOutcome() {
+        this.paymentOutcomeUnresolved = false;
         touch();
     }
 
@@ -165,6 +189,11 @@ public class Invoice {
 
     public UUID getMerchantId() {
         return merchantId;
+    }
+
+    // Newly added getter
+    public String getInvoiceNumber() {
+        return invoiceNumber;
     }
 
     public String getCustomerName() {
@@ -209,6 +238,10 @@ public class Invoice {
 
     public String getLastPaymentFailureCode() {
         return lastPaymentFailureCode;
+    }
+
+    public boolean isPaymentOutcomeUnresolved() {
+        return paymentOutcomeUnresolved;
     }
 
     public Instant getCreatedAt() {

@@ -4,6 +4,7 @@ from decimal import Decimal, InvalidOperation
 import logging
 import time
 
+from app.auth.authorization import authorize_tool_execution
 from app.clients.base import resolve_correlation_id, resolve_uuid
 from app.clients.exceptions import InsufficientRefundableAmountError, PayLiteClientError
 from app.mcp.dependencies import MCPDependencies
@@ -45,7 +46,8 @@ def execute_create_refund(
 
     try:
         auth = deps.auth_provider.get_current_auth_context()
-        auth.require_permission("REFUND_CREATE")
+        authorize_tool_execution(auth, "create_refund")
+        merchant_id = auth.require_merchant_id()
 
         merchant_ctx = auth.to_merchant_context()
         payment_uuid = resolve_uuid(payment_id, "payment_id", correlation_id=corr_id)
@@ -79,7 +81,7 @@ def execute_create_refund(
 
             refund_type = "FULL" if target_amount == payment.amount else "PARTIAL"
             record = deps.confirmation_service.issue_token(
-                merchant_id=auth.merchant_id,
+                merchant_id=merchant_id,
                 payment_id=payment.payment_id,
                 amount=target_amount,
                 currency=payment.currency,
@@ -117,7 +119,7 @@ def execute_create_refund(
         # Step 2: Explicit confirmation token provided -> validate, execute refund, consume token.
         record = deps.confirmation_service.validate_for_execution(
             token=confirmation_token,
-            merchant_id=auth.merchant_id,
+            merchant_id=merchant_id,
             payment_id=payment_uuid,
             amount=parsed_amount,
         )

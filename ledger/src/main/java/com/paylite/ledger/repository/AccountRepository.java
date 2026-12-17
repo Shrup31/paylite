@@ -27,5 +27,7 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
 
     Optional<Account> findFirstByAccountTypeAndCurrency(AccountType t, Currency c);
 
+    long countByMerchantId(UUID merchantId);
+
     Page<Account> findByMerchantId(UUID m, Pageable p);
 }

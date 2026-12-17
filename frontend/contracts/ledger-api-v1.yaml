@@ -1,0 +1,1885 @@
+# PayLite Module 3 — proposed cross-module contract; review and test before approval.
+# Canonical repository location: api-spec/ledger-api-v1.yaml
+openapi: 3.0.3
+info:
+  title: PayLite Ledger API
+  version: 1.0.0
+  description: |-
+    Contract-first API for PayLite Module 3 (Wallet and Ledger). Candidate for joint approval by Modules 1–5. Ledger is the sole writer of its journal; all postings are simulated. Module 2 owns payment/refund eligibility, fee calculation, payment lifecycle and stable payment/refund identifiers. Module 4 invokes Module 2 rather than posting to Ledger. Module 5 uses the same merchant-scoped read APIs and invokes Module 2 for payment refunds.
+
+    This revision preserves the existing eleven operations, operation IDs, parameter names, request/response field names, and BOAT model names. Descriptions and x-paylite-* extensions specify normative integration behavior; they do not by themselves implement business validation or authorization. The agreed implementation and consumer tests must pass before this contract is marked approved.
+  x-paylite-contract-status: candidate-pending-consumer-approval
+  x-paylite-required-implementations:
+    - 'Module 1: retain existing JWT issuance; synchronize trusted public keys and verify existing platform-admin
+      and merchant claims and permissions. No new service identity is required for the POC.'
+    - 'Module 2: authenticate capture and refund with the separate Payments-to-Ledger internal token; send
+      merchant-funded refunds with fee=0 and net=amount; replay definitive insufficient-balance rejection using
+      the same refund idempotency key; use a new refund attempt and key only after definitive rejection and
+      sufficient funds; preserve the original key and payload for uncertain outcomes.'
+    - 'Module 3: enforce the internal token on capture/refund and the existing JWT profile, permissions and
+      ownership on other operations; persist full request fingerprints for idempotency and record definitive
+      refund insufficient-balance outcomes without posting journal entries; enforce the approved refund,
+      pagination, correlation ID fallback, error and reporting behavior.'
+    - 'Module 4: send invoiceNumber and X-Internal-Token to Payments; use the original invoice ID for idempotent
+      invoice payment.'
+    - 'Module 5: implement a real Ledger read adapter, forward verified merchant access JWTs, reconcile LEDGER_READ,
+      and map the documented account/statement fields.'
+  x-paylite-integration:
+    merchantAccess: Module 1 issues signed JWTs; Ledger independently validates the signature and claims.
+    payments: Module 2 calls capture/refund with X-Internal-Token; the Ledger transactionId is the durable posting identifier.
+    invoices: Module 4 calls the internal Payments invoice API, never Ledger posting endpoints.
+    aiAssistant: Module 5 discovers its merchant payable account, reads balances/statements, and routes payment
+      refunds through Module 2 with user confirmation.
+    moneyOwnership: All money is decimal, INR or USD, two fractional digits at this HTTP boundary; Ledger storage
+      DECIMAL(19,4). No cross-currency posting; exchange-rate conversion belongs upstream.
+servers:
+  - url: http://localhost:8083
+    description: Local Ledger service
+security:
+  - bearer: []
+tags:
+  - name: Ledger
+  - name: Account
+  - name: Balance
+  - name: Statement
+  - name: Payout
+  - name: Report
+paths:
+  /api/v1/ledger/capture:
+    post:
+      tags:
+        - Ledger
+      operationId: capture
+      summary: Post payment capture
+      security:
+        - internalToken: []
+      description: 'Post a balanced capture. Module 2 supplies amount (gross), fee (platform fee), and net
+        (merchant credit); amount = fee + net. Debit CUSTOMER_CLEARING for amount, credit MERCHANT_PAYABLE
+        for net, and credit PLATFORM_FEE_INCOME for fee (omit zero-fee entry). Automatically create the merchant
+        payable account if absent. Only the trusted Payments backend may post, authenticated by its
+        dedicated Payments-to-Ledger X-Internal-Token. No JWT is required or accepted as a substitute.
+        Payments validates merchant eligibility and must use Idempotency-Key: capture:<paymentId> (canonical UUID);
+        preserve the exact normalized payload on retry.'
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CaptureRequest'
+            example:
+              merchantId: 550e8400-e29b-41d4-a716-446655440000
+              currency: INR
+              amount: 1000.0
+              fee: 20.0
+              net: 980.0
+              description: 'Payment capture: 22222222-2222-4222-8222-222222222222'
+      responses:
+        '201':
+          description: New transaction posted.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+                minLength: 1
+                maxLength: 64
+                pattern: '^[A-Za-z0-9._-]{1,64}$'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerResponse'
+              example:
+                transactionId: 66666666-6666-4666-8666-666666666666
+                referenceId: capture:22222222-2222-4222-8222-222222222222
+                type: CAPTURE
+                currency: INR
+                totalDebit: 1000.0
+                totalCredit: 1000.0
+                createdAt: '2026-12-15T07:00:00Z'
+                entries:
+                  - accountId: 33333333-3333-4333-8333-333333333333
+                    accountName: Customer clearing
+                    entryType: DEBIT
+                    amount: 1000.0
+                  - accountId: 11111111-1111-4111-8111-111111111111
+                    accountName: Merchant payable
+                    entryType: CREDIT
+                    amount: 980.0
+                  - accountId: 44444444-4444-4444-8444-444444444444
+                    accountName: Platform fee income
+                    entryType: CREDIT
+                    amount: 20.0
+                idempotentReplay: false
+        '200':
+          description: Idempotent replay of the existing transaction.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+                minLength: 1
+                maxLength: 64
+                pattern: '^[A-Za-z0-9._-]{1,64}$'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerResponse'
+              example:
+                transactionId: 66666666-6666-4666-8666-666666666666
+                referenceId: capture:22222222-2222-4222-8222-222222222222
+                type: CAPTURE
+                currency: INR
+                totalDebit: 1000.0
+                totalCredit: 1000.0
+                createdAt: '2026-12-15T07:00:00Z'
+                entries:
+                  - accountId: 33333333-3333-4333-8333-333333333333
+                    accountName: Customer clearing
+                    entryType: DEBIT
+                    amount: 1000.0
+                  - accountId: 11111111-1111-4111-8111-111111111111
+                    accountName: Merchant payable
+                    entryType: CREDIT
+                    amount: 980.0
+                  - accountId: 44444444-4444-4444-8444-444444444444
+                    accountName: Platform fee income
+                    entryType: CREDIT
+                    amount: 20.0
+                idempotentReplay: true
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '500':
+          $ref: '#/components/responses/Error500'
+      x-paylite-authorization:
+        internalAuthentication: internalToken
+        allowedCaller: Payments
+        jwtRequired: false
+      x-paylite-retry-policy:
+        200-or-201: Persist the returned transactionId and complete the corresponding Payments operation once.
+        '400': Fix the invalid request; do not retry unchanged validation or arithmetic errors.
+        401-or-403: Resolve the internal-token configuration or authorization failure before retrying; never treat it as customer authentication failure.
+        '404': Investigate the missing account; refund requires an existing account.
+        '409': Investigate the stable error code; never generate a fresh key to bypass IDEMPOTENCY_KEY_REUSED.
+        '422': UNBALANCED_TRANSACTION requires correction; INSUFFICIENT_BALANCE requires explicit business
+          resolution, not an automatic blind retry.
+        500-or-timeout: Outcome may be unknown. Keep the original reference and exact payload; retry with bounded
+          backoff or reconcile. Never generate a fresh posting key.
+        payment-state: Do not mark captured/refunded solely from a transport error. Payments owns status and
+          must retain unresolved reservations until Ledger confirms the posting.
+  /api/v1/ledger/refund:
+    post:
+      tags:
+        - Ledger
+      operationId: refund
+      summary: Post payment refund
+      security:
+        - internalToken: []
+      description: |-
+        Post a balanced merchant-funded refund against an existing merchant payable account. Module 2 owns the original payment reference, authorization, cumulative refund cap and concurrent refund protection. amount is the full requested customer refund; fee must be 0 and net must equal amount. Debit MERCHANT_PAYABLE and credit CUSTOMER_CLEARING by amount. The original platform fee is non-refundable for partial and full refunds; no PLATFORM_FEE_INCOME entry is created or reversed. Ledger does not recalculate fees or access the Payments database.
+
+        If available merchant balance is less than amount, return HTTP 422 INSUFFICIENT_BALANCE without creating journal entries or a successful posting reference. A full refund requires sufficient merchant funds for the entire amount, including any additional funds needed because the original fee was retained. A rejected refund must not change the merchant balance. Record the definitive insufficient-balance outcome and normalized request fingerprint for this refund key separately from journal postings. A retry with the same key and equivalent payload returns HTTP 422 INSUFFICIENT_BALANCE again, even if funds have since become available; reuse with changed valid content returns HTTP 409 IDEMPOTENCY_KEY_REUSED. No transactionId is issued for a rejected refund. After a definitive rejection and sufficient funds becoming available, Payments may initiate a new refund attempt with a new refundId and idempotency key, subject to its normal refund eligibility checks. If the posting outcome is uncertain, Payments must retain and retry the original key and exact normalized payload, never start a new attempt until the outcome is resolved. Payments must use Idempotency-Key: refund:<refundId> (canonical UUID). Successful posting and replay retain HTTP 201 and HTTP 200 respectively and return the original transactionId for replay. Only the trusted Payments backend may post using its dedicated Payments-to-Ledger X-Internal-Token; JWT alone cannot authorize this operation. Merchants and AI must request refunds through Module 2.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RefundRequest'
+            example:
+              merchantId: 550e8400-e29b-41d4-a716-446655440000
+              currency: INR
+              amount: 400.0
+              fee: 0.0
+              net: 400.0
+              description: 'Payment refund: 22222222-2222-4222-8222-222222222222'
+      responses:
+        '201':
+          description: New transaction posted.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+                minLength: 1
+                maxLength: 64
+                pattern: '^[A-Za-z0-9._-]{1,64}$'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerResponse'
+              example:
+                transactionId: 66666666-6666-4666-8666-666666666667
+                referenceId: refund:77777777-7777-4777-8777-777777777777
+                type: REFUND
+                currency: INR
+                totalDebit: 400.0
+                totalCredit: 400.0
+                createdAt: '2026-12-15T08:00:00Z'
+                entries:
+                  - accountId: 11111111-1111-4111-8111-111111111111
+                    accountName: Merchant payable
+                    entryType: DEBIT
+                    amount: 400.0
+                  - accountId: 33333333-3333-4333-8333-333333333333
+                    accountName: Customer clearing
+                    entryType: CREDIT
+                    amount: 400.0
+                idempotentReplay: false
+        '200':
+          description: Idempotent replay of the existing transaction.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+                minLength: 1
+                maxLength: 64
+                pattern: '^[A-Za-z0-9._-]{1,64}$'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerResponse'
+              example:
+                transactionId: 66666666-6666-4666-8666-666666666667
+                referenceId: refund:77777777-7777-4777-8777-777777777777
+                type: REFUND
+                currency: INR
+                totalDebit: 400.0
+                totalCredit: 400.0
+                createdAt: '2026-12-15T08:00:00Z'
+                entries:
+                  - accountId: 11111111-1111-4111-8111-111111111111
+                    accountName: Merchant payable
+                    entryType: DEBIT
+                    amount: 400.0
+                  - accountId: 33333333-3333-4333-8333-333333333333
+                    accountName: Customer clearing
+                    entryType: CREDIT
+                    amount: 400.0
+                idempotentReplay: true
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '500':
+          $ref: '#/components/responses/Error500'
+      x-paylite-authorization:
+        internalAuthentication: internalToken
+        allowedCaller: Payments
+        jwtRequired: false
+      x-paylite-retry-policy:
+        200-or-201: Persist the returned transactionId and complete the corresponding Payments operation once.
+        '400': Fix the invalid request; do not retry unchanged validation or arithmetic errors.
+        401-or-403: Resolve the internal-token configuration or authorization failure before retrying; never treat it as customer authentication failure.
+        '404': Investigate the missing account; refund requires an existing account.
+        '409': Investigate the stable error code; never generate a fresh key to bypass IDEMPOTENCY_KEY_REUSED.
+        '422': UNBALANCED_TRANSACTION requires correction; INSUFFICIENT_BALANCE is a definitive rejection
+          without posting or balance changes. Ledger replays 422 INSUFFICIENT_BALANCE for the same refund key
+          and equivalent payload; conflicting valid content returns 409. Payments returns and replays 422 for
+          the same customer refund idempotency key, preserves the previous payment status and releases the failed
+          refund reservation. After sufficient funds are available, a new refund attempt requires a new customer
+          refund idempotency key, new refundId and corresponding new Ledger posting key. Do not treat definitive
+          insufficient balance as an uncertain posting.
+        500-or-timeout: Outcome may be unknown. Keep the original reference and exact payload; retry with bounded
+          backoff or reconcile. Never generate a fresh posting key.
+        payment-state: Do not mark captured/refunded solely from a transport error. Payments owns status and
+          must retain unresolved reservations until Ledger confirms the posting.
+  /api/v1/ledger/transactions/{id}/reverse:
+    post:
+      tags:
+        - Ledger
+      operationId: reverse
+      summary: Reverse posted transaction
+      description: Append inverse entries for an existing non-reversal transaction; never mutate the original
+        journal. Reject an already reversed transaction, reversal of a reversal, or a reversal that would overdraw
+        a payable account. Only PLATFORM_ADMIN with LEDGER_REVERSE may reverse. Payment-related reversals require
+        a separate reconciliation procedure coordinated with Module 2 because this Ledger operation does not
+        update payment or invoice state. Use a globally unique reversal key and retry with the same original
+        transaction ID and reason. The reversal response example is an independent illustration assuming sufficient
+        available merchant balance, not a continuation of the capture/refund/payout examples.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReverseRequest'
+            example:
+              reason: Administrative correction
+      responses:
+        '201':
+          description: New transaction posted.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+                minLength: 1
+                maxLength: 64
+                pattern: '^[A-Za-z0-9._-]{1,64}$'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerResponse'
+              example:
+                transactionId: 66666666-6666-4666-8666-666666666669
+                referenceId: reverse:99999999-9999-4999-8999-999999999999
+                type: REVERSAL
+                currency: INR
+                totalDebit: 1000.0
+                totalCredit: 1000.0
+                createdAt: '2026-12-16T10:00:00Z'
+                entries:
+                  - accountId: 33333333-3333-4333-8333-333333333333
+                    accountName: Customer clearing
+                    entryType: CREDIT
+                    amount: 1000.0
+                  - accountId: 11111111-1111-4111-8111-111111111111
+                    accountName: Merchant payable
+                    entryType: DEBIT
+                    amount: 980.0
+                  - accountId: 44444444-4444-4444-8444-444444444444
+                    accountName: Platform fee income
+                    entryType: DEBIT
+                    amount: 20.0
+                idempotentReplay: false
+        '200':
+          description: Idempotent replay of the existing transaction.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+                minLength: 1
+                maxLength: 64
+                pattern: '^[A-Za-z0-9._-]{1,64}$'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerResponse'
+              example:
+                transactionId: 66666666-6666-4666-8666-666666666669
+                referenceId: reverse:99999999-9999-4999-8999-999999999999
+                type: REVERSAL
+                currency: INR
+                totalDebit: 1000.0
+                totalCredit: 1000.0
+                createdAt: '2026-12-16T10:00:00Z'
+                entries:
+                  - accountId: 33333333-3333-4333-8333-333333333333
+                    accountName: Customer clearing
+                    entryType: CREDIT
+                    amount: 1000.0
+                  - accountId: 11111111-1111-4111-8111-111111111111
+                    accountName: Merchant payable
+                    entryType: DEBIT
+                    amount: 980.0
+                  - accountId: 44444444-4444-4444-8444-444444444444
+                    accountName: Platform fee income
+                    entryType: DEBIT
+                    amount: 20.0
+                idempotentReplay: true
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '500':
+          $ref: '#/components/responses/Error500'
+      x-paylite-authorization:
+        humanRoles:
+          - PLATFORM_ADMIN
+        humanRequiredPermissions:
+          - LEDGER_REVERSE
+  /api/v1/ledger/payouts:
+    post:
+      tags:
+        - Payout
+      operationId: payout
+      summary: Request merchant payout
+      description: Post a simulated payout in the merchant account's own currency to HDFC or SBI. Reject if
+        the merchant account is missing, frozen, or has insufficient balance. Only PLATFORM_ADMIN with PAYOUT_CREATE
+        may initiate payouts. Use a stable globally unique payout reference and the same normalized request
+        on retry. No real bank transfer takes place.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PayoutRequest'
+            example:
+              merchantId: 550e8400-e29b-41d4-a716-446655440000
+              currency: INR
+              amount: 100.0
+              bank: HDFC
+              description: Simulated payout
+      responses:
+        '201':
+          description: New transaction posted.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+                minLength: 1
+                maxLength: 64
+                pattern: '^[A-Za-z0-9._-]{1,64}$'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerResponse'
+              example:
+                transactionId: 66666666-6666-4666-8666-666666666668
+                referenceId: payout:88888888-8888-4888-8888-888888888888
+                type: PAYOUT
+                currency: INR
+                totalDebit: 100.0
+                totalCredit: 100.0
+                createdAt: '2026-12-15T09:00:00Z'
+                entries:
+                  - accountId: 11111111-1111-4111-8111-111111111111
+                    accountName: Merchant payable
+                    entryType: DEBIT
+                    amount: 100.0
+                  - accountId: 55555555-5555-4555-8555-555555555555
+                    accountName: HDFC bank
+                    entryType: CREDIT
+                    amount: 100.0
+                idempotentReplay: false
+        '200':
+          description: Idempotent replay of the existing transaction.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+                minLength: 1
+                maxLength: 64
+                pattern: '^[A-Za-z0-9._-]{1,64}$'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LedgerResponse'
+              example:
+                transactionId: 66666666-6666-4666-8666-666666666668
+                referenceId: payout:88888888-8888-4888-8888-888888888888
+                type: PAYOUT
+                currency: INR
+                totalDebit: 100.0
+                totalCredit: 100.0
+                createdAt: '2026-12-15T09:00:00Z'
+                entries:
+                  - accountId: 11111111-1111-4111-8111-111111111111
+                    accountName: Merchant payable
+                    entryType: DEBIT
+                    amount: 100.0
+                  - accountId: 55555555-5555-4555-8555-555555555555
+                    accountName: HDFC bank
+                    entryType: CREDIT
+                    amount: 100.0
+                idempotentReplay: true
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '422':
+          $ref: '#/components/responses/Error422'
+        '500':
+          $ref: '#/components/responses/Error500'
+      x-paylite-authorization:
+        humanRoles:
+          - PLATFORM_ADMIN
+        humanRequiredPermissions:
+          - PAYOUT_CREATE
+  /api/v1/ledger/accounts:
+    post:
+      tags:
+        - Account
+      operationId: create
+      summary: Create merchant account
+      description: Create or retrieve the one MERCHANT_PAYABLE account for the merchantId and currency pair.
+        Returns 201 even if the same account already exists; no journal posting occurs. Capture can also create
+        this account automatically. Only PLATFORM_ADMIN may call. No manual provisioning from Module 1 or 4 is required for the first capture.
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateAccountRequest'
+            example:
+              merchantId: 550e8400-e29b-41d4-a716-446655440000
+              currency: INR
+      responses:
+        '201':
+          description: Merchant payable account.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+                minLength: 1
+                maxLength: 64
+                pattern: '^[A-Za-z0-9._-]{1,64}$'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResponse'
+              example:
+                id: 11111111-1111-4111-8111-111111111111
+                merchantId: 550e8400-e29b-41d4-a716-446655440000
+                accountName: Merchant 550e8400-e29b-41d4-a716-446655440000 payable
+                accountType: MERCHANT_PAYABLE
+                normalBalance: CREDIT
+                currency: INR
+                status: ACTIVE
+                createdAt: '2026-12-15T07:00:00Z'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '409':
+          $ref: '#/components/responses/Error409'
+        '500':
+          $ref: '#/components/responses/Error500'
+      x-paylite-authorization:
+        humanRoles:
+          - PLATFORM_ADMIN
+        humanRequiredPermissions: []
+    get:
+      tags:
+        - Account
+      operationId: list
+      summary: List accounts
+      description: 'Returns a zero-based page of accounts; PLATFORM_ADMIN with LEDGER_READ sees all accounts.
+        Merchant users with LEDGER_READ see only accounts linked to their verified JWT merchantId. Account names are descriptive, not identifiers. Default sort createdAt,desc;
+        allowed fields: createdAt, accountName, accountType, normalBalance, currency, status, id. For deterministic
+        pagination consumers can append sort=id,asc. Module 5 can discover its MERCHANT_PAYABLE account by
+        selecting accountType=MERCHANT_PAYABLE and the desired currency from all pages; it must not treat a
+        missing account as a zero balance unless a separate UX policy explicitly says so.'
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Page of accounts.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+                minLength: 1
+                maxLength: 64
+                pattern: '^[A-Za-z0-9._-]{1,64}$'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountPageResponse'
+              example:
+                content:
+                  - id: 11111111-1111-4111-8111-111111111111
+                    merchantId: 550e8400-e29b-41d4-a716-446655440000
+                    accountName: Merchant 550e8400-e29b-41d4-a716-446655440000 payable
+                    accountType: MERCHANT_PAYABLE
+                    normalBalance: CREDIT
+                    currency: INR
+                    status: ACTIVE
+                    createdAt: '2026-12-15T07:00:00Z'
+                page: 0
+                size: 20
+                totalElements: 1
+                totalPages: 1
+                first: true
+                last: true
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '500':
+          $ref: '#/components/responses/Error500'
+      x-paylite-authorization:
+        humanRoles:
+          - PLATFORM_ADMIN
+          - MERCHANT_ADMIN
+          - MERCHANT_STAFF
+        humanRequiredPermissions:
+          - LEDGER_READ
+        merchantOwnership: Merchant callers only see their own accounts; platform admin sees all.
+  /api/v1/ledger/accounts/{id}:
+    get:
+      tags:
+        - Account
+      operationId: get
+      summary: Get account
+      description: Return account metadata. Requires LEDGER_READ and either matching JWT merchant ownership
+        or PLATFORM_ADMIN. Platform-owned accounts cannot be read by merchants.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Account.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+                minLength: 1
+                maxLength: 64
+                pattern: '^[A-Za-z0-9._-]{1,64}$'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AccountResponse'
+              example:
+                id: 11111111-1111-4111-8111-111111111111
+                merchantId: 550e8400-e29b-41d4-a716-446655440000
+                accountName: Merchant 550e8400-e29b-41d4-a716-446655440000 payable
+                accountType: MERCHANT_PAYABLE
+                normalBalance: CREDIT
+                currency: INR
+                status: ACTIVE
+                createdAt: '2026-12-15T07:00:00Z'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+      x-paylite-authorization:
+        humanRoles:
+          - PLATFORM_ADMIN
+          - MERCHANT_ADMIN
+          - MERCHANT_STAFF
+        humanRequiredPermissions:
+          - LEDGER_READ
+        merchantOwnership: Merchant callers must own the account; platform admin sees all.
+  /api/v1/ledger/accounts/{id}/balance:
+    get:
+      tags:
+        - Balance
+      operationId: balance
+      summary: Get calculated balance
+      description: Calculate the balance from journal entries at asOf. Requires LEDGER_READ and matching JWT
+        merchant ownership or PLATFORM_ADMIN. For MERCHANT_PAYABLE this is the current available balance, not
+        the gross value of captured payments. Balance is in the account currency. The account UUID is obtained
+        from account listing or a known account reference. Module 5 maps accountId to account_id, balance to
+        available_balance, asOf to updated_at and obtains merchant_id from the verified identity/account metadata.
+        Missing account returns 404; never invent a balance.
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Balance.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+                minLength: 1
+                maxLength: 64
+                pattern: '^[A-Za-z0-9._-]{1,64}$'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BalanceResponse'
+              example:
+                accountId: 11111111-1111-4111-8111-111111111111
+                currency: INR
+                normalBalance: CREDIT
+                balance: 480.0
+                asOf: '2026-12-15T09:00:00Z'
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+      x-paylite-authorization:
+        humanRoles:
+          - PLATFORM_ADMIN
+          - MERCHANT_ADMIN
+          - MERCHANT_STAFF
+        humanRequiredPermissions:
+          - LEDGER_READ
+        merchantOwnership: Merchant callers must own the account; platform admin sees all.
+  /api/v1/ledger/accounts/{id}/statement:
+    get:
+      tags:
+        - Statement
+      operationId: statement
+      summary: Get account statement
+      description: 'Return a page of individual journal entries for the specified account. Requires LEDGER_READ
+        and matching JWT merchant ownership or PLATFORM_ADMIN. from and to are inclusive UTC calendar dates;
+        from must not exceed to. Default sort createdAt,desc; allowed fields: createdAt, amount, entryType,
+        currency, id. For deterministic ordering append sort=id,asc. Entries include reversals; do not assume
+        every DEBIT is a refund or every CREDIT a capture. Use entryType, transactionType and transactionId
+        together. Module 5 can map statement rows to merchant transaction summaries: debit=amount if DEBIT
+        else 0, credit=amount if CREDIT else 0; use a derived display label if the AI model requires a description
+        (no original description field is returned). Map referenceId as an opaque posting reference; it is
+        not necessarily a payment UUID. To filter by transactionType, perform filtering before computing client-side
+        pagination totals; a currency filter selects the appropriate account.'
+      parameters:
+        - $ref: '#/components/parameters/Id'
+        - $ref: '#/components/parameters/From'
+        - $ref: '#/components/parameters/To'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Size'
+        - $ref: '#/components/parameters/Sort'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Page of statement entries.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+                minLength: 1
+                maxLength: 64
+                pattern: '^[A-Za-z0-9._-]{1,64}$'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StatementPageResponse'
+              example:
+                content:
+                  - entryId: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3
+                    transactionId: 66666666-6666-4666-8666-666666666668
+                    transactionType: PAYOUT
+                    referenceId: payout:88888888-8888-4888-8888-888888888888
+                    entryType: DEBIT
+                    amount: 100.0
+                    currency: INR
+                    createdAt: '2026-12-15T09:00:00Z'
+                  - entryId: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2
+                    transactionId: 66666666-6666-4666-8666-666666666667
+                    transactionType: REFUND
+                    referenceId: refund:77777777-7777-4777-8777-777777777777
+                    entryType: DEBIT
+                    amount: 400.0
+                    currency: INR
+                    createdAt: '2026-12-15T08:00:00Z'
+                  - entryId: aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1
+                    transactionId: 66666666-6666-4666-8666-666666666666
+                    transactionType: CAPTURE
+                    referenceId: capture:22222222-2222-4222-8222-222222222222
+                    entryType: CREDIT
+                    amount: 980.0
+                    currency: INR
+                    createdAt: '2026-12-15T07:00:00Z'
+                page: 0
+                size: 20
+                totalElements: 3
+                totalPages: 1
+                first: true
+                last: true
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+      x-paylite-authorization:
+        humanRoles:
+          - PLATFORM_ADMIN
+          - MERCHANT_ADMIN
+          - MERCHANT_STAFF
+        humanRequiredPermissions:
+          - LEDGER_READ
+        merchantOwnership: Merchant callers must own the account; platform admin sees all.
+  /api/v1/ledger/reports/daily-summary:
+    get:
+      tags:
+        - Report
+      operationId: daily
+      summary: Get merchant daily summary
+      description: Return daily UTC totals for the requested merchant/currency account. Requires LEDGER_READ
+        and matching JWT merchantId or PLATFORM_ADMIN. The merchantId query parameter is a selector, not an
+        authorization credential. totalCaptured is gross capture debits, totalFees is capture fee credits
+        retained on refunds, totalRefunds is the full customer refund amount, totalPayouts is payout amount, and net is all payable-account
+        credits minus debits that day, including reversals. Category totals include only their named original
+        transaction types; reversal entries affect net but are not reclassified as captures/refunds/payouts.
+        Missing merchant account returns 404.
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - $ref: '#/components/parameters/Currency'
+        - $ref: '#/components/parameters/Date'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Daily summary.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+                minLength: 1
+                maxLength: 64
+                pattern: '^[A-Za-z0-9._-]{1,64}$'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DailySummaryResponse'
+              example:
+                merchantId: 550e8400-e29b-41d4-a716-446655440000
+                currency: INR
+                date: '2026-12-15'
+                totalCaptured: 1000.0
+                totalFees: 20.0
+                totalRefunds: 400.0
+                totalPayouts: 100.0
+                net: 480.0
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+      x-paylite-authorization:
+        humanRoles:
+          - PLATFORM_ADMIN
+          - MERCHANT_ADMIN
+          - MERCHANT_STAFF
+        humanRequiredPermissions:
+          - LEDGER_READ
+        merchantOwnership: Merchant caller merchantId must match JWT; platform admin may select any merchant.
+  /api/v1/ledger/reports/trial-balance:
+    get:
+      tags:
+        - Report
+      operationId: trial
+      summary: Get trial balance
+      description: Return trial-balance totals separately for INR and USD; never aggregate amounts across currencies.
+        Every currency line includes summed journal debits, credits, and whether the two totals are equal.
+        Only PLATFORM_ADMIN with TRIAL_BALANCE_READ may call. A zero-activity currency returns zero totals
+        and balanced=true.
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Trial balance lines.
+          headers:
+            X-Correlation-Id:
+              description: Accepted or generated correlation identifier.
+              schema:
+                type: string
+                minLength: 1
+                maxLength: 64
+                pattern: '^[A-Za-z0-9._-]{1,64}$'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TrialBalanceLine'
+              example:
+                - currency: INR
+                  totalDebits: 1500.0
+                  totalCredits: 1500.0
+                  balanced: true
+                - currency: USD
+                  totalDebits: 0.0
+                  totalCredits: 0.0
+                  balanced: true
+        '400':
+          $ref: '#/components/responses/Error400'
+        '401':
+          $ref: '#/components/responses/Error401'
+        '403':
+          $ref: '#/components/responses/Error403'
+        '404':
+          $ref: '#/components/responses/Error404'
+        '500':
+          $ref: '#/components/responses/Error500'
+      x-paylite-authorization:
+        humanRoles:
+          - PLATFORM_ADMIN
+        humanRequiredPermissions:
+          - TRIAL_BALANCE_READ
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |-
+        Send Authorization: Bearer <access-token>. Use an RS256 JWT from the agreed Module 1 issuer, verified against its matching RSA SPKI public key (at least 2048 bits). Require iss=paylite-merchant-access and an aud array containing paylite-api unless jointly configured otherwise; verify signature, required userId, merchantId, role, permissions, iat, exp and any nbf. Require canonical UUID strings for identities, known roles, exact case-sensitive distinct permission strings, valid integer UTC NumericDate claims, and expiry at exp. A merchant's identity is derived from the verified claim, never trusted from request input. Platform administrators have explicit null merchantId. Never send refresh tokens, raw card data, or private keys to Ledger.
+
+        Existing roles: PLATFORM_ADMIN, MERCHANT_ADMIN, MERCHANT_STAFF. Wire permissions must not use the reserved ROLE_ prefix. A merchant token cannot authorize posting.
+
+        Bearer JWT authentication applies to account creation, account and reporting reads, payout and reversal. Capture and refund override this scheme with internalToken; an administrator JWT is not a substitute for that token.
+      x-paylite-jwt-claims:
+        issuer: paylite-merchant-access
+        audience: paylite-api
+        algorithm: RS256
+        requiredClaims:
+          - userId
+          - merchantId
+          - role
+          - permissions
+          - iss
+          - aud
+          - iat
+          - exp
+        humanRoles:
+          - PLATFORM_ADMIN
+          - MERCHANT_ADMIN
+          - MERCHANT_STAFF
+        dedicatedServiceIdentityRequired: false
+        merchantReadPermission: LEDGER_READ
+    internalToken:
+      type: apiKey
+      in: header
+      name: X-Internal-Token
+      description: |-
+        Required only for Payments-to-Ledger capture and refund. Use the configured shared secret for this integration, distinct from the Invoice-to-Payments token. Validate the token before any posting; a missing or invalid token returns HTTP 401 UNAUTHORIZED. A Module 1 user JWT, including PLATFORM_ADMIN, is not a substitute. Reject authorization failures before writing the journal. Keep the secret in protected backend configuration, compare it securely, and never expose or log it. No new service JWT or role is required.
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Globally unique, case-sensitive, nonblank posting reference (1–100 characters). Payments
+        uses capture:<paymentId> or refund:<refundId>; other posting callers use a stable unique operation-specific
+        key. Retry only with the identical normalized request, including operation, merchant, currency, all
+        monetary fields, optional description, bank or reversal ID/reason where applicable. Missing key returns
+        400. After a successful commit, an equivalent request returns 200 with the original transactionId and
+        idempotentReplay=true; reuse with changed valid content returns 409 IDEMPOTENCY_KEY_REUSED. Persist
+        an atomic request fingerprint alongside the journal, not just the generated entry amounts; treat decimal
+        values differing only in trailing zeros as equal and preserve meaningful textual values. Correlation IDs
+        are tracing metadata, not part of the request fingerprint. Failed uncommitted operations create no successful
+        posting reference. For a definitive refund INSUFFICIENT_BALANCE rejection, persist its outcome and fingerprint
+        separately from the journal; the same key and equivalent payload replay HTTP 422, while changed valid content
+        returns HTTP 409 IDEMPOTENCY_KEY_REUSED. Do not post against a definitively rejected key. A genuinely new
+        refund attempt after definitive rejection and sufficient funds uses a new key. For uncertain outcomes, retries
+        must use the original key and exact normalized payload even after a timeout. Error replays use the current
+        request's resolved correlation ID.
+        For legacy committed references without a stored request fingerprint, return 409
+        IDEMPOTENCY_KEY_REUSED with a reconciliation message rather than accepting an unverifiable
+        replay or creating another posting. Never bypass this by choosing a different key.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 100
+        pattern: '[\s\S]*\S[\s\S]*'
+    CorrelationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      description: Optional correlation identifier. Preserve and propagate the supplied value if it contains
+        1–64 characters matching [A-Za-z0-9._-]. Generate a replacement UUID when absent, empty or invalid;
+        never reject a request solely because its correlation ID is invalid. The same resolved ID is returned in
+        X-Correlation-Id and error bodies. The incoming schema deliberately allows invalid values for runtime
+        UUID fallback.
+      schema:
+        type: string
+      example: paylite-demo-001
+    Id:
+      name: id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Page:
+      name: page
+      in: query
+      required: false
+      schema:
+        type: integer
+        format: int32
+        minimum: 0
+        default: 0
+      description: Zero-based page number. Negative values return HTTP 400 VALIDATION_FAILED; malformed values
+        return HTTP 400 MALFORMED_REQUEST. A page beyond the last page returns empty content with accurate totals.
+    Size:
+      name: size
+      in: query
+      required: false
+      schema:
+        type: integer
+        format: int32
+        minimum: 1
+        maximum: 100
+        default: 20
+      description: Default 20 when absent. Values outside 1–100 return HTTP 400 VALIDATION_FAILED; malformed values
+        return HTTP 400 MALFORMED_REQUEST.
+    Sort:
+      name: sort
+      in: query
+      required: false
+      style: form
+      explode: true
+      schema:
+        type: array
+        items:
+          type: string
+      description: Repeatable Spring Data sort expressions, e.g. sort=createdAt,desc&sort=id,asc. Default createdAt,desc;
+        allowed fields are operation-specific. Invalid sort fields return 400 INVALID_SORT.
+    From:
+      name: from
+      in: query
+      required: false
+      schema:
+        type: string
+        format: date
+        description: UTC calendar date, YYYY-MM-DD.
+      description: Inclusive UTC start date.
+      example: '2026-12-01'
+    To:
+      name: to
+      in: query
+      required: false
+      schema:
+        type: string
+        format: date
+        description: UTC calendar date, YYYY-MM-DD.
+      description: Inclusive UTC end date.
+      example: '2026-12-15'
+    MerchantId:
+      name: merchantId
+      in: query
+      required: true
+      schema:
+        type: string
+        format: uuid
+      description: Requested merchant UUID. For merchant callers it must match the verified JWT merchantId.
+      example: 550e8400-e29b-41d4-a716-446655440000
+    Currency:
+      name: currency
+      in: query
+      required: true
+      schema:
+        $ref: '#/components/schemas/Currency'
+      example: INR
+    Date:
+      name: date
+      in: query
+      required: true
+      schema:
+        type: string
+        format: date
+        description: UTC calendar date, YYYY-MM-DD.
+      example: '2026-12-15'
+  responses:
+    Error400:
+      description: 'Invalid input, malformed request, missing header, invalid sort or date range. Machine-readable
+        codes: VALIDATION_FAILED, MISSING_HEADER, MALFORMED_REQUEST, INVALID_SORT, INVALID_DATE_RANGE, CURRENCY_MISMATCH.'
+      headers:
+        X-Correlation-Id:
+          description: Accepted or generated correlation identifier.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            pattern: '^[A-Za-z0-9._-]{1,64}$'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+          examples:
+            validation_failed:
+              value:
+                type: 'about:blank'
+                title: Bad Request
+                status: 400
+                detail: Invalid request parameters
+                code: VALIDATION_FAILED
+                correlationId: paylite-request-001
+            missing_header:
+              value:
+                type: 'about:blank'
+                title: Bad Request
+                status: 400
+                detail: Required Idempotency-Key header is missing
+                code: MISSING_HEADER
+                correlationId: paylite-request-001
+            malformed_request:
+              value:
+                type: 'about:blank'
+                title: Bad Request
+                status: 400
+                detail: Malformed request
+                code: MALFORMED_REQUEST
+                correlationId: paylite-request-001
+            invalid_sort:
+              value:
+                type: 'about:blank'
+                title: Bad Request
+                status: 400
+                detail: Invalid sort field
+                code: INVALID_SORT
+                correlationId: paylite-request-001
+            invalid_date_range:
+              value:
+                type: 'about:blank'
+                title: Bad Request
+                status: 400
+                detail: from must not exceed to
+                code: INVALID_DATE_RANGE
+                correlationId: paylite-request-001
+            currency_mismatch:
+              value:
+                type: 'about:blank'
+                title: Bad Request
+                status: 400
+                detail: Posting currency does not match account currency
+                code: CURRENCY_MISMATCH
+                correlationId: paylite-request-001
+      x-paylite-error-codes:
+        - VALIDATION_FAILED
+        - MISSING_HEADER
+        - MALFORMED_REQUEST
+        - INVALID_SORT
+        - INVALID_DATE_RANGE
+        - CURRENCY_MISMATCH
+    Error401:
+      description: 'Missing or invalid bearer JWT or required X-Internal-Token, according to operation security. Machine-readable code: UNAUTHORIZED.'
+      headers:
+        X-Correlation-Id:
+          description: Accepted or generated correlation identifier.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            pattern: '^[A-Za-z0-9._-]{1,64}$'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+          examples:
+            unauthorized:
+              value:
+                type: 'about:blank'
+                title: Unauthorized
+                status: 401
+                detail: Invalid or missing token
+                code: UNAUTHORIZED
+                correlationId: paylite-request-001
+      x-paylite-error-codes:
+        - UNAUTHORIZED
+    Error403:
+      description: 'Access denied; required role, permission or merchant ownership is missing. Machine-readable
+        codes: FORBIDDEN.'
+      headers:
+        X-Correlation-Id:
+          description: Accepted or generated correlation identifier.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            pattern: '^[A-Za-z0-9._-]{1,64}$'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+          examples:
+            forbidden:
+              value:
+                type: 'about:blank'
+                title: Forbidden
+                status: 403
+                detail: Access denied
+                code: FORBIDDEN
+                correlationId: paylite-request-001
+      x-paylite-error-codes:
+        - FORBIDDEN
+    Error404:
+      description: 'Requested account or transaction not found. Machine-readable codes: ACCOUNT_NOT_FOUND,
+        TRANSACTION_NOT_FOUND, NOT_FOUND.'
+      headers:
+        X-Correlation-Id:
+          description: Accepted or generated correlation identifier.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            pattern: '^[A-Za-z0-9._-]{1,64}$'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+          examples:
+            account_not_found:
+              value:
+                type: 'about:blank'
+                title: Not Found
+                status: 404
+                detail: Requested account does not exist
+                code: ACCOUNT_NOT_FOUND
+                correlationId: paylite-request-001
+            transaction_not_found:
+              value:
+                type: 'about:blank'
+                title: Not Found
+                status: 404
+                detail: Requested transaction does not exist
+                code: TRANSACTION_NOT_FOUND
+                correlationId: paylite-request-001
+            not_found:
+              value:
+                type: 'about:blank'
+                title: Not Found
+                status: 404
+                detail: Resource not found
+                code: NOT_FOUND
+                correlationId: paylite-request-001
+      x-paylite-error-codes:
+        - ACCOUNT_NOT_FOUND
+        - TRANSACTION_NOT_FOUND
+        - NOT_FOUND
+    Error409:
+      description: 'Conflicting idempotency key, frozen account, already reversed transaction, or conflicting
+        data. Machine-readable codes: IDEMPOTENCY_KEY_REUSED, ALREADY_REVERSED, ACCOUNT_FROZEN, CONSTRAINT_VIOLATION.'
+      headers:
+        X-Correlation-Id:
+          description: Accepted or generated correlation identifier.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            pattern: '^[A-Za-z0-9._-]{1,64}$'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+          examples:
+            idempotency_key_reused:
+              value:
+                type: 'about:blank'
+                title: Conflict
+                status: 409
+                detail: Idempotency key was already used for a different request
+                code: IDEMPOTENCY_KEY_REUSED
+                correlationId: paylite-request-001
+            already_reversed:
+              value:
+                type: 'about:blank'
+                title: Conflict
+                status: 409
+                detail: Transaction is already reversed or is itself a reversal
+                code: ALREADY_REVERSED
+                correlationId: paylite-request-001
+            account_frozen:
+              value:
+                type: 'about:blank'
+                title: Conflict
+                status: 409
+                detail: Account is frozen
+                code: ACCOUNT_FROZEN
+                correlationId: paylite-request-001
+            constraint_violation:
+              value:
+                type: 'about:blank'
+                title: Conflict
+                status: 409
+                detail: Request conflicts with existing data
+                code: CONSTRAINT_VIOLATION
+                correlationId: paylite-request-001
+      x-paylite-error-codes:
+        - IDEMPOTENCY_KEY_REUSED
+        - ALREADY_REVERSED
+        - ACCOUNT_FROZEN
+        - CONSTRAINT_VIOLATION
+    Error422:
+      description: 'Unbalanced transaction or insufficient balance. Rejection creates no new journal entries
+        or successful posting reference. Machine-readable codes: INSUFFICIENT_BALANCE, UNBALANCED_TRANSACTION.'
+      headers:
+        X-Correlation-Id:
+          description: Accepted or generated correlation identifier.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            pattern: '^[A-Za-z0-9._-]{1,64}$'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+          examples:
+            insufficient_balance:
+              value:
+                type: 'about:blank'
+                title: Unprocessable Entity
+                status: 422
+                detail: Merchant balance would go negative
+                code: INSUFFICIENT_BALANCE
+                correlationId: paylite-request-001
+            unbalanced_transaction:
+              value:
+                type: 'about:blank'
+                title: Unprocessable Entity
+                status: 422
+                detail: Debit and credit amounts do not match
+                code: UNBALANCED_TRANSACTION
+                correlationId: paylite-request-001
+      x-paylite-error-codes:
+        - INSUFFICIENT_BALANCE
+        - UNBALANCED_TRANSACTION
+    Error500:
+      description: 'Unexpected server error. Machine-readable codes: INTERNAL_ERROR.'
+      headers:
+        X-Correlation-Id:
+          description: Accepted or generated correlation identifier.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 64
+            pattern: '^[A-Za-z0-9._-]{1,64}$'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetail'
+          examples:
+            internal_error:
+              value:
+                type: 'about:blank'
+                title: Internal Server Error
+                status: 500
+                detail: Unexpected error
+                code: INTERNAL_ERROR
+                correlationId: paylite-request-001
+      x-paylite-error-codes:
+        - INTERNAL_ERROR
+  schemas:
+    Currency:
+      type: string
+      enum:
+        - INR
+        - USD
+    BankName:
+      type: string
+      enum:
+        - HDFC
+        - SBI
+    AccountType:
+      type: string
+      enum:
+        - MERCHANT_PAYABLE
+        - CUSTOMER_CLEARING
+        - PLATFORM_FEE_INCOME
+        - PLATFORM_BANK
+    NormalBalance:
+      type: string
+      enum:
+        - DEBIT
+        - CREDIT
+    AccountStatus:
+      type: string
+      enum:
+        - ACTIVE
+        - FROZEN
+    TransactionType:
+      type: string
+      enum:
+        - CAPTURE
+        - REFUND
+        - PAYOUT
+        - REVERSAL
+    EntryType:
+      type: string
+      enum:
+        - DEBIT
+        - CREDIT
+    CaptureRequest:
+      type: object
+      description: 'Gross payment capture: amount = fee + net; all monetary amounts are decimal numbers in
+        the selected currency. Payments supplies the original fee; Ledger never recalculates it.'
+      required:
+        - merchantId
+        - currency
+        - amount
+        - fee
+        - net
+      properties:
+        merchantId:
+          type: string
+          format: uuid
+        currency:
+          $ref: '#/components/schemas/Currency'
+        amount:
+          type: number
+          minimum: 0.01
+          maximum: 999999999999999.99
+          multipleOf: 0.01
+          description: Gross captured payment; decimal with at most 15 integer and 2 fractional digits (BigDecimal).
+        fee:
+          type: number
+          minimum: 0
+          maximum: 999999999999999.99
+          multipleOf: 0.01
+          description: Nonnegative original platform fee credited to PLATFORM_FEE_INCOME; decimal with at most
+            15 integer and 2 fractional digits.
+        net:
+          type: number
+          minimum: 0.01
+          maximum: 999999999999999.99
+          multipleOf: 0.01
+          description: Positive net credited to MERCHANT_PAYABLE; amount minus fee; decimal with at most 15
+            integer and 2 fractional digits.
+        description:
+          type: string
+          maxLength: 255
+          nullable: true
+    RefundRequest:
+      type: object
+      description: 'Merchant-funded refund: fee must be 0 and net must equal amount. amount is the full
+        customer refund and merchant debit; the original platform fee remains unchanged on partial and full refunds.
+        Ledger validates the arithmetic and sufficient available merchant balance.'
+      required:
+        - merchantId
+        - currency
+        - amount
+        - fee
+        - net
+      properties:
+        merchantId:
+          type: string
+          format: uuid
+        currency:
+          $ref: '#/components/schemas/Currency'
+        amount:
+          type: number
+          minimum: 0.01
+          maximum: 999999999999999.99
+          multipleOf: 0.01
+          description: Positive requested customer refund amount; decimal with at most 15 integer and 2 fractional digits.
+        fee:
+          type: number
+          minimum: 0
+          maximum: 0
+          multipleOf: 0.01
+          description: Must be zero; the original platform fee is not reversed. No fee-income entry is created for refunds.
+        net:
+          type: number
+          minimum: 0.01
+          maximum: 999999999999999.99
+          multipleOf: 0.01
+          description: 'Positive actual amount credited to CUSTOMER_CLEARING and debited from MERCHANT_PAYABLE:
+            must equal amount; decimal with at most 15 integer and 2 fractional digits.'
+        description:
+          type: string
+          maxLength: 255
+          nullable: true
+    PayoutRequest:
+      type: object
+      required:
+        - merchantId
+        - currency
+        - amount
+        - bank
+      properties:
+        merchantId:
+          type: string
+          format: uuid
+        currency:
+          $ref: '#/components/schemas/Currency'
+        amount:
+          type: number
+          minimum: 0.01
+          maximum: 999999999999999.99
+          multipleOf: 0.01
+          description: Decimal monetary value; at most 15 integer digits and 2 fractional digits (BigDecimal).
+        bank:
+          $ref: '#/components/schemas/BankName'
+        description:
+          type: string
+          maxLength: 255
+          nullable: true
+    ReverseRequest:
+      type: object
+      required:
+        - reason
+      properties:
+        reason:
+          type: string
+          minLength: 1
+          maxLength: 200
+          pattern: '[\s\S]*\S[\s\S]*'
+          description: Must not be blank.
+    CreateAccountRequest:
+      type: object
+      required:
+        - merchantId
+        - currency
+      properties:
+        merchantId:
+          type: string
+          format: uuid
+        currency:
+          $ref: '#/components/schemas/Currency'
+    AccountResponse:
+      type: object
+      required:
+        - id
+        - merchantId
+        - accountName
+        - accountType
+        - normalBalance
+        - currency
+        - status
+        - createdAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        merchantId:
+          type: string
+          format: uuid
+          nullable: true
+          description: Null for platform-owned accounts.
+        accountName:
+          type: string
+        accountType:
+          $ref: '#/components/schemas/AccountType'
+        normalBalance:
+          $ref: '#/components/schemas/NormalBalance'
+        currency:
+          $ref: '#/components/schemas/Currency'
+        status:
+          $ref: '#/components/schemas/AccountStatus'
+        createdAt:
+          type: string
+          format: date-time
+          description: UTC instant.
+    EntryResponse:
+      type: object
+      required:
+        - accountId
+        - accountName
+        - entryType
+        - amount
+      properties:
+        accountId:
+          type: string
+          format: uuid
+        accountName:
+          type: string
+        entryType:
+          $ref: '#/components/schemas/EntryType'
+        amount:
+          type: number
+    LedgerResponse:
+      type: object
+      required:
+        - transactionId
+        - referenceId
+        - type
+        - currency
+        - totalDebit
+        - totalCredit
+        - createdAt
+        - entries
+        - idempotentReplay
+      properties:
+        transactionId:
+          type: string
+          format: uuid
+        referenceId:
+          type: string
+          description: Opaque globally unique posting reference equal to the original Idempotency-Key; for
+            Payments it is capture:<paymentId> or refund:<refundId>.
+        type:
+          $ref: '#/components/schemas/TransactionType'
+        currency:
+          $ref: '#/components/schemas/Currency'
+        totalDebit:
+          type: number
+        totalCredit:
+          type: number
+        createdAt:
+          type: string
+          format: date-time
+          description: UTC instant.
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/EntryResponse'
+        idempotentReplay:
+          type: boolean
+          description: False for a newly committed posting, true for a replay of that posting.
+      description: Immutable posted journal transaction. A successful replay identifies the same transaction
+        and entries, but idempotentReplay is true. A new posting returns 201; replay returns 200.
+    BalanceResponse:
+      type: object
+      required:
+        - accountId
+        - currency
+        - normalBalance
+        - balance
+        - asOf
+      properties:
+        accountId:
+          type: string
+          format: uuid
+        currency:
+          $ref: '#/components/schemas/Currency'
+        normalBalance:
+          $ref: '#/components/schemas/NormalBalance'
+        balance:
+          type: number
+          description: Account balance according to normalBalance; for a merchant payable account this is its
+            current available balance.
+        asOf:
+          type: string
+          format: date-time
+          description: UTC instant.
+    StatementEntryResponse:
+      type: object
+      required:
+        - entryId
+        - transactionId
+        - transactionType
+        - referenceId
+        - entryType
+        - amount
+        - currency
+        - createdAt
+      properties:
+        entryId:
+          type: string
+          format: uuid
+        transactionId:
+          type: string
+          format: uuid
+        transactionType:
+          $ref: '#/components/schemas/TransactionType'
+        referenceId:
+          type: string
+          description: Opaque posting key; it may contain a payment/refund UUID but must not be assumed to
+            be the payment ID.
+        entryType:
+          $ref: '#/components/schemas/EntryType'
+        amount:
+          type: number
+        currency:
+          $ref: '#/components/schemas/Currency'
+        createdAt:
+          type: string
+          format: date-time
+          description: UTC instant.
+    DailySummaryResponse:
+      type: object
+      description: Daily totals by currency and UTC calendar date; net includes all merchant payable movement,
+        including reversals. totalRefunds represents the full customer refund amount; the captured fee is not reversed by refunds.
+      required:
+        - merchantId
+        - currency
+        - date
+        - totalCaptured
+        - totalFees
+        - totalRefunds
+        - totalPayouts
+        - net
+      properties:
+        merchantId:
+          type: string
+          format: uuid
+        currency:
+          $ref: '#/components/schemas/Currency'
+        date:
+          type: string
+          format: date
+          description: UTC calendar date, YYYY-MM-DD.
+        totalCaptured:
+          type: number
+          description: Gross amount of CAPTURE transactions.
+        totalFees:
+          type: number
+          description: Platform fee income credited by CAPTURE transactions.
+        totalRefunds:
+          type: number
+          description: Full amount credited to customers by REFUND transactions.
+        totalPayouts:
+          type: number
+          description: Amount of PAYOUT transactions.
+        net:
+          type: number
+          description: Merchant payable credits minus debits across all transaction types, including REVERSAL.
+    TrialBalanceLine:
+      type: object
+      required:
+        - currency
+        - totalDebits
+        - totalCredits
+        - balanced
+      properties:
+        currency:
+          $ref: '#/components/schemas/Currency'
+        totalDebits:
+          type: number
+        totalCredits:
+          type: number
+        balanced:
+          type: boolean
+    ProblemDetail:
+      type: object
+      description: RFC 7807 problem details with a stable code and required correlationId, including authentication and authorization errors. If type is omitted it defaults to about:blank; instance and timestamp remain optional.
+      required:
+        - title
+        - status
+        - detail
+        - code
+        - correlationId
+      properties:
+        type:
+          type: string
+        title:
+          type: string
+        status:
+          type: integer
+          format: int32
+        detail:
+          type: string
+        instance:
+          type: string
+        code:
+          type: string
+          description: Stable machine-readable PayLite error code; consumers must use code and HTTP status
+            rather than parsing detail. Additional future codes may be returned.
+        timestamp:
+          type: string
+          format: date-time
+          description: UTC instant.
+        correlationId:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: '^[A-Za-z0-9._-]{1,64}$'
+          description: Same correlation identifier as the X-Correlation-Id response header.
+    AccountPageResponse:
+      type: object
+      required:
+        - content
+        - page
+        - size
+        - totalElements
+        - totalPages
+        - first
+        - last
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/AccountResponse'
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int32
+        first:
+          type: boolean
+          description: True when page is 0.
+        last:
+          type: boolean
+          description: True when there is no subsequent page (including an empty result set).
+      description: Zero-based page envelope. content contains the current page, size is the effective page
+        size, and totalElements/totalPages refer to the complete matching accessible result set.
+    StatementPageResponse:
+      type: object
+      required:
+        - content
+        - page
+        - size
+        - totalElements
+        - totalPages
+        - first
+        - last
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/StatementEntryResponse'
+        page:
+          type: integer
+          format: int32
+        size:
+          type: integer
+          format: int32
+        totalElements:
+          type: integer
+          format: int64
+        totalPages:
+          type: integer
+          format: int32
+        first:
+          type: boolean
+          description: True when page is 0.
+        last:
+          type: boolean
+          description: True when there is no subsequent page (including an empty result set).
+      description: Zero-based page envelope. content contains the current page, size is the effective page
+        size, and totalElements/totalPages refer to the complete matching accessible result set.

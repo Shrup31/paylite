@@ -13,6 +13,7 @@ import com.paylite.ledger.security.CurrentUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
@@ -28,8 +29,8 @@ import java.util.UUID;
 public class ReportService {
     private final AccountService accounts;
     private final JournalEntryRepository entries;
-
-    @Transactional(readOnly = true)
+//Retrieves a merchant's activity for a particular currency and UTC date.
+    @Transactional(readOnly = true, isolation = Isolation.SERIALIZABLE)
     public DailySummaryResponse dailySummary(UUID mId, Currency c, LocalDate date, CurrentUser u) {
         if (!u.isPlatformAdmin() && !u.ownsMerchant(mId)) throw new AccessDeniedException("Not your merchant");
         Account m = accounts.merchantAccount(mId, c);
@@ -37,8 +38,8 @@ public class ReportService {
         BigDecimal captured = entries.sumForMerchantTransactions(m.getId(), AccountType.CUSTOMER_CLEARING, EntryType.DEBIT, TransactionType.CAPTURE, c, f, to), fees = entries.sumForMerchantTransactions(m.getId(), AccountType.PLATFORM_FEE_INCOME, EntryType.CREDIT, TransactionType.CAPTURE, c, f, to), refunds = entries.sumForMerchantTransactions(m.getId(), AccountType.CUSTOMER_CLEARING, EntryType.CREDIT, TransactionType.REFUND, c, f, to), payouts = entries.sumForMerchantTransactions(m.getId(), AccountType.PLATFORM_BANK, EntryType.CREDIT, TransactionType.PAYOUT, c, f, to), net = entries.sumForAccountInRange(m.getId(), EntryType.CREDIT, f, to).subtract(entries.sumForAccountInRange(m.getId(), EntryType.DEBIT, f, to));
         return new DailySummaryResponse(mId, c, date, Money.of(captured), Money.of(fees), Money.of(refunds), Money.of(payouts), Money.of(net));
     }
-
-    @Transactional(readOnly = true)
+//This report verifies the overall equality of journal debit and credit totals.
+    @Transactional(readOnly = true, isolation = Isolation.SERIALIZABLE)
     public List<TrialBalanceLine> trialBalance() {
         return Arrays.stream(Currency.values()).map(c -> {
             BigDecimal d = entries.sumAllByTypeAndCurrency(EntryType.DEBIT, c), cr = entries.sumAllByTypeAndCurrency(EntryType.CREDIT, c);

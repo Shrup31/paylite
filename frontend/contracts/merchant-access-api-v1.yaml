@@ -1,0 +1,1500 @@
+openapi: 3.0.3
+info:
+  title: PayLite Merchant Access API
+  version: 1.0.0
+  description: |
+    Module 1 registers merchants, manages their status and users, and issues credentials.
+    This review candidate aligns the merged v1 contract with the shared pagination
+    requirements. Implementation alignment and cross-module JWT and grant verification
+    remain required before final acceptance.
+
+    Send JSON for operations with a body. Successful representations use application/json.
+    A 204 has no body. Problems use application/problem+json. Resource IDs are UUIDs.
+    Resource timestamps are ISO 8601 instants in UTC. Examples use synthetic identities
+    and redaction markers in place of credentials. Shared problem examples identify
+    one representative request. The actual instance is always the current request path.
+    Never log credentials or token pairs.
+
+    Platform administrators are provisioned through controlled administration
+    (currently opt-in startup bootstrap). They use the same login endpoint.
+    Registration creates a merchant administrator. Merchant APIs cannot provision
+    or assign PLATFORM_ADMIN.
+
+    X-Correlation-Id links the response, problem details, logs and any audit event.
+    The filter echoes a safe value or generates a UUID. A failure to persist a mandatory
+    audit rolls back the associated transaction. Notifications run after commit through
+    EmailSender and write to a development email log. Delivery failure cannot undo a commit.
+
+    Routes require explicit authorization rules. An unmatched method normally reaches
+    the security fallback (401 or 403). If MVC handles a method error it maps to 405
+    HTTP_405. This is outside the response sets of the supported methods below.
+servers:
+  - url: http://127.0.0.1:8081
+    description: Local Merchant Access service
+tags:
+  - name: Health
+    description: Static liveness check.
+  - name: MerchantRegistration
+    description: Public onboarding and first administrator creation.
+  - name: Authentication
+    description: |
+      Login, refresh and logout read credentials from JSON. The Bearer resolver skips
+      these three POST requests, even when an invalid Authorization header is present.
+      Enabled, unlocked users need an ACTIVE merchant. PLATFORM_ADMIN requires no tenant.
+      Pending, rejected and suspended merchants are ineligible for login and renewal.
+      Issued JWTs can still verify offline until expiry after a session or grant changes.
+  - name: PlatformMerchant
+    description: |
+      State transitions require an enabled, unlocked PLATFORM_ADMIN with no merchant.
+      Both the signed authorities and current account must permit the action. No body
+      or query is accepted. A successful change and its previous/new status audit commit
+      together. Repeats and illegal transitions conflict. REJECTED is terminal.
+  - name: MerchantUsers
+    description: |
+      All operations require MERCHANT_ADMIN and USER_MANAGE in the JWT and on the
+      current enabled, unlocked account of the same ACTIVE merchant. Staff and platform
+      administrators have no override. The verified merchantId scopes lookups, writes
+      and counts. Unknown and foreign target IDs produce identical 404 responses.
+      Only listing accepts a query. User login email addresses are globally unique.
+paths:
+  /api/health:
+    get:
+      tags: [Health]
+      operationId: health
+      summary: Check module liveness
+      description: Public static response. An invalid supplied Bearer token fails authentication.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: The module is up.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+              example:
+                module: merchant-access
+                status: UP
+        '401':
+          $ref: '#/components/responses/InvalidToken'
+
+  /api/v1/merchants/register:
+    post:
+      tags: [MerchantRegistration]
+      operationId: registerMerchant
+      summary: Register a merchant and its first administrator
+      description: |
+        Public. An invalid supplied Bearer token fails authentication. The PENDING
+        merchant, enabled MERCHANT_ADMIN with a BCrypt password hash and registration
+        audit are created atomically. Welcome mail goes to adminEmail after commit.
+        The administrator must wait for approval to sign in. No tokens are issued here.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MerchantRegistrationRequest'
+            example:
+              merchantName: Juniper Books
+              merchantEmail: contact@juniper.example
+              adminName: Alex Reed
+              adminEmail: alex@juniper.example
+              password: '<redacted-password>'
+      responses:
+        '201':
+          description: Pending merchant and administrator created.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MerchantRegistrationResponse'
+              example:
+                merchantId: 30fc7260-8ad7-4a47-b903-6711f1cbe101
+                adminUserId: a17f98de-df55-4119-95d0-a52ed3219ae2
+                merchantName: Juniper Books
+                merchantEmail: contact@juniper.example
+                status: PENDING
+                createdAt: '2026-12-15T09:00:00Z'
+        '400':
+          $ref: '#/components/responses/InvalidBody'
+        '401':
+          $ref: '#/components/responses/InvalidToken'
+        '409':
+          $ref: '#/components/responses/RegistrationConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/auth/login:
+    post:
+      tags: [Authentication]
+      operationId: login
+      summary: Open an independent refresh session
+      description: |
+        Bearer headers are ignored. Each eligible login starts a separate session
+        with a seven-day absolute deadline by default. The service audits successes
+        and failures. Five consecutive wrong passwords for an eligible user trigger
+        a 15-minute lock, including renewal. Attempts during a lock do not extend it.
+        Success or lock expiry resets the counter. Unknown or ineligible identities
+        do not accumulate failures. Denials use the same generic response.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+            example:
+              email: alex@juniper.example
+              password: '<redacted-password>'
+      responses:
+        '200':
+          $ref: '#/components/responses/TokensIssued'
+        '400':
+          $ref: '#/components/responses/InvalidBody'
+        '401':
+          $ref: '#/components/responses/InvalidCredentials'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/auth/refresh:
+    post:
+      tags: [Authentication]
+      operationId: refreshTokens
+      summary: Rotate a refresh token and issue a new token pair
+      description: |
+        Bearer headers are ignored. Renewal rechecks eligibility and current grants.
+        Rotation consumes the predecessor and issues one successor atomically with
+        the original deadline. Each opaque secret is stored only as a SHA-256 digest.
+        Replay fails with 401 and leaves a valid successor usable. Identifiable reuse
+        of a revoked token is audited. The new JWT cannot outlive the session.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        $ref: '#/components/requestBodies/RefreshCredential'
+      responses:
+        '200':
+          $ref: '#/components/responses/TokensIssued'
+        '400':
+          $ref: '#/components/responses/InvalidBody'
+        '401':
+          $ref: '#/components/responses/InvalidRefreshToken'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/auth/logout:
+    post:
+      tags: [Authentication]
+      operationId: logout
+      summary: Revoke one refresh session
+      description: |
+        Bearer headers are ignored, including expired access tokens. The current
+        refresh token or a recognized predecessor revokes the entire matching
+        session, including its successor. Other logins are independent. Effective
+        logout is audited. Repeated requests and unknown well-formed inputs also
+        return 204. Existing access JWTs remain independently verifiable until expiry.
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        $ref: '#/components/requestBodies/RefreshCredential'
+      responses:
+        '204':
+          description: Logout processed. Empty response.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+        '400':
+          $ref: '#/components/responses/InvalidBody'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/platform/merchants/{merchantId}/approve:
+    post:
+      tags: [PlatformMerchant]
+      operationId: approveMerchant
+      summary: Approve a pending merchant
+      description: |
+        Requires PLATFORM_ADMIN and MERCHANT_APPROVE. No body or query.
+        Only PENDING can move to ACTIVE through this command.
+        Initial approval triggers one best-effort email to the registered merchant
+        contact after commit. Eligible users can then sign in.
+      security:
+        - bearerAuth: []
+      x-required-role: PLATFORM_ADMIN
+      x-required-permissions: [MERCHANT_APPROVE]
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Merchant transitioned from PENDING to ACTIVE.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MerchantLifecycleResponse'
+              example:
+                merchantId: 30fc7260-8ad7-4a47-b903-6711f1cbe101
+                status: ACTIVE
+                updatedAt: '2026-12-15T09:02:00Z'
+        '400':
+          $ref: '#/components/responses/InvalidCommand'
+        '401':
+          $ref: '#/components/responses/InvalidToken'
+        '403':
+          $ref: '#/components/responses/AccessDenied'
+        '404':
+          $ref: '#/components/responses/MerchantNotFound'
+        '409':
+          $ref: '#/components/responses/InvalidTransition'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/platform/merchants/{merchantId}/reject:
+    post:
+      tags: [PlatformMerchant]
+      operationId: rejectMerchant
+      summary: Reject a pending merchant
+      description: |
+        Requires PLATFORM_ADMIN and MERCHANT_APPROVE. No body or query.
+        Only PENDING can move to REJECTED through this command.
+        Rejection is terminal. No approval email is sent.
+      security:
+        - bearerAuth: []
+      x-required-role: PLATFORM_ADMIN
+      x-required-permissions: [MERCHANT_APPROVE]
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Merchant transitioned from PENDING to REJECTED.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MerchantLifecycleResponse'
+              example:
+                merchantId: 30fc7260-8ad7-4a47-b903-6711f1cbe101
+                status: REJECTED
+                updatedAt: '2026-12-15T09:02:00Z'
+        '400':
+          $ref: '#/components/responses/InvalidCommand'
+        '401':
+          $ref: '#/components/responses/InvalidToken'
+        '403':
+          $ref: '#/components/responses/AccessDenied'
+        '404':
+          $ref: '#/components/responses/MerchantNotFound'
+        '409':
+          $ref: '#/components/responses/InvalidTransition'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/platform/merchants/{merchantId}/suspend:
+    post:
+      tags: [PlatformMerchant]
+      operationId: suspendMerchant
+      summary: Suspend an active merchant
+      description: |
+        Requires PLATFORM_ADMIN and MERCHANT_SUSPEND. No body or query.
+        Only ACTIVE can move to SUSPENDED through this command.
+        Revokes all merchant refresh sessions in the same transaction and blocks
+        login and renewal. Offline access JWTs can still verify until expiry.
+      security:
+        - bearerAuth: []
+      x-required-role: PLATFORM_ADMIN
+      x-required-permissions: [MERCHANT_SUSPEND]
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Merchant transitioned from ACTIVE to SUSPENDED.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MerchantLifecycleResponse'
+              example:
+                merchantId: 30fc7260-8ad7-4a47-b903-6711f1cbe101
+                status: SUSPENDED
+                updatedAt: '2026-12-15T09:15:00Z'
+        '400':
+          $ref: '#/components/responses/InvalidCommand'
+        '401':
+          $ref: '#/components/responses/InvalidToken'
+        '403':
+          $ref: '#/components/responses/AccessDenied'
+        '404':
+          $ref: '#/components/responses/MerchantNotFound'
+        '409':
+          $ref: '#/components/responses/InvalidTransition'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/platform/merchants/{merchantId}/reactivate:
+    post:
+      tags: [PlatformMerchant]
+      operationId: reactivateMerchant
+      summary: Reactivate a suspended merchant
+      description: |
+        Requires PLATFORM_ADMIN and MERCHANT_SUSPEND. No body or query.
+        Only SUSPENDED can move to ACTIVE through this command.
+        Eligible users may sign in again. Revoked sessions stay revoked.
+        Reactivation sends no approval email.
+      security:
+        - bearerAuth: []
+      x-required-role: PLATFORM_ADMIN
+      x-required-permissions: [MERCHANT_SUSPEND]
+      parameters:
+        - $ref: '#/components/parameters/MerchantId'
+        - $ref: '#/components/parameters/CorrelationId'
+      responses:
+        '200':
+          description: Merchant transitioned from SUSPENDED to ACTIVE.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MerchantLifecycleResponse'
+              example:
+                merchantId: 30fc7260-8ad7-4a47-b903-6711f1cbe101
+                status: ACTIVE
+                updatedAt: '2026-12-15T09:30:00Z'
+        '400':
+          $ref: '#/components/responses/InvalidCommand'
+        '401':
+          $ref: '#/components/responses/InvalidToken'
+        '403':
+          $ref: '#/components/responses/AccessDenied'
+        '404':
+          $ref: '#/components/responses/MerchantNotFound'
+        '409':
+          $ref: '#/components/responses/InvalidTransition'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/users:
+    post:
+      tags: [MerchantUsers]
+      operationId: createUser
+      summary: Add an enabled user to the authenticated merchant
+      description: |
+        Requires MERCHANT_ADMIN and USER_MANAGE. No query allowed. Assign only a
+        merchant role. Creation, BCrypt hash storage and the user creation audit
+        commit together. The user signs in separately. No welcome mail is sent.
+      security:
+        - bearerAuth: []
+      x-required-role: MERCHANT_ADMIN
+      x-required-permissions: [USER_MANAGE]
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUserRequest'
+            example:
+              fullName: Sam Lee
+              email: sam@juniper.example
+              password: '<redacted-password>'
+              role: MERCHANT_STAFF
+      responses:
+        '201':
+          description: User created in the authenticated merchant.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserView'
+              example:
+                userId: e1f48a81-c8a0-405f-81e7-1cdb048ac2c7
+                merchantId: 30fc7260-8ad7-4a47-b903-6711f1cbe101
+                fullName: Sam Lee
+                email: sam@juniper.example
+                role: MERCHANT_STAFF
+                enabled: true
+                createdAt: '2026-12-15T09:05:00Z'
+                updatedAt: '2026-12-15T09:05:00Z'
+        '400':
+          $ref: '#/components/responses/InvalidBody'
+        '401':
+          $ref: '#/components/responses/InvalidToken'
+        '403':
+          $ref: '#/components/responses/UserWriteForbidden'
+        '409':
+          $ref: '#/components/responses/UserEmailExists'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+    get:
+      tags: [MerchantUsers]
+      operationId: listUsers
+      summary: List enabled and disabled users of the authenticated merchant
+      description: |
+        Requires MERCHANT_ADMIN and USER_MANAGE. No body. Only the three named
+        query parameters are accepted, at most once each. Numbers must contain
+        1 to 10 ASCII digits without signs. Non-ID sorts use ascending id as a
+        tie-breaker. Rows and totals share one tenant-scoped snapshot per request.
+        A page beyond the last returns empty content and the same scoped totals.
+        first is true exactly on page 0; last is true when no subsequent page exists.
+        An empty result on page 0 has first and last both true.
+      security:
+        - bearerAuth: []
+      x-required-role: MERCHANT_ADMIN
+      x-required-permissions: [USER_MANAGE]
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+        - name: page
+          in: query
+          description: Zero-based page index.
+          schema:
+            type: integer
+            format: int32
+            minimum: 0
+            maximum: 2147483647
+            default: 0
+          example: 0
+        - name: size
+          in: query
+          description: Maximum rows per page.
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 100
+            default: 20
+          example: 1
+        - name: sort
+          in: query
+          description: One case-sensitive field,direction pair. The field id orders by userId.
+          schema:
+            type: string
+            pattern: '^(id|fullName|email|createdAt),(asc|desc)$'
+            default: 'createdAt,asc'
+          example: 'createdAt,asc'
+      responses:
+        '200':
+          description: Page belonging to the authenticated merchant.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserPage'
+              example:
+                content:
+                  - userId: a17f98de-df55-4119-95d0-a52ed3219ae2
+                    merchantId: 30fc7260-8ad7-4a47-b903-6711f1cbe101
+                    fullName: Alex Reed
+                    email: alex@juniper.example
+                    role: MERCHANT_ADMIN
+                    enabled: true
+                    createdAt: '2026-12-15T09:00:00Z'
+                    updatedAt: '2026-12-15T09:03:00Z'
+                page: 0
+                size: 1
+                totalElements: 2
+                totalPages: 2
+                first: true
+                last: false
+        '400':
+          $ref: '#/components/responses/InvalidPage'
+        '401':
+          $ref: '#/components/responses/InvalidToken'
+        '403':
+          $ref: '#/components/responses/AccessDenied'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/users/{userId}:
+    patch:
+      tags: [MerchantUsers]
+      operationId: updateUser
+      summary: Change selected user fields
+      description: |
+        Requires MERCHANT_ADMIN and USER_MANAGE. No query. Omitted fields keep
+        their values. Send at least one allowed, non-null string. Disabled users
+        remain disabled. Self profile edits are allowed. Self-demotion and removing
+        the last enabled administrator are blocked. A changed email must be globally
+        unique excluding this user. Only an effective role change revokes the target's
+        refresh sessions and records a role-change audit, atomically with the edit.
+      security:
+        - bearerAuth: []
+      x-required-role: MERCHANT_ADMIN
+      x-required-permissions: [USER_MANAGE]
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+        - $ref: '#/components/parameters/UserId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+            example:
+              fullName: Sam Rivera
+      responses:
+        '200':
+          description: User after applying the supplied fields.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserView'
+              example:
+                userId: e1f48a81-c8a0-405f-81e7-1cdb048ac2c7
+                merchantId: 30fc7260-8ad7-4a47-b903-6711f1cbe101
+                fullName: Sam Rivera
+                email: sam@juniper.example
+                role: MERCHANT_STAFF
+                enabled: true
+                createdAt: '2026-12-15T09:05:00Z'
+                updatedAt: '2026-12-15T09:08:00Z'
+        '400':
+          $ref: '#/components/responses/InvalidPatch'
+        '401':
+          $ref: '#/components/responses/InvalidToken'
+        '403':
+          $ref: '#/components/responses/UserWriteForbidden'
+        '404':
+          $ref: '#/components/responses/UserNotFound'
+        '409':
+          $ref: '#/components/responses/UserUpdateConflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/users/{userId}/disable:
+    post:
+      tags: [MerchantUsers]
+      operationId: disableUser
+      summary: Disable a user and revoke their refresh sessions
+      description: |
+        Requires MERCHANT_ADMIN and USER_MANAGE. No body or query. Administrators
+        cannot disable themselves or remove the last enabled administrator. The
+        first disablement retains the user, blocks login and renewal, revokes that
+        user's refresh sessions and writes an audit in one transaction. Repeating
+        the command does not create another mutation audit.
+      security:
+        - bearerAuth: []
+      x-required-role: MERCHANT_ADMIN
+      x-required-permissions: [USER_MANAGE]
+      parameters:
+        - $ref: '#/components/parameters/CorrelationId'
+        - $ref: '#/components/parameters/UserId'
+      responses:
+        '204':
+          description: User disabled or already disabled. Empty response.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+        '400':
+          $ref: '#/components/responses/InvalidCommand'
+        '401':
+          $ref: '#/components/responses/InvalidToken'
+        '403':
+          $ref: '#/components/responses/AccessDenied'
+        '404':
+          $ref: '#/components/responses/UserNotFound'
+        '409':
+          $ref: '#/components/responses/AdminConflict'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Supply an RS256 access JWT in Authorization using the Bearer scheme. Consumers
+        independently verify the signature with the configured RSA SPKI public key
+        (at least 2048 bits). The issuer emits eight claims in the current profile.
+
+        * userId is a canonical lowercase UUID string.
+        * merchantId is required. It is a canonical lowercase UUID string for
+          MERCHANT_ADMIN and MERCHANT_STAFF, and explicit JSON null for PLATFORM_ADMIN.
+        * role is one of these three exact names.
+        * permissions is an array of unique, case-sensitive strings. It can be empty.
+          Grant names must be nonblank, stripped, free of ISO control characters
+          and at most 50 characters each.
+        * iss defaults to paylite-merchant-access.
+        * aud is a string array containing the configured audience, normally ["paylite-api"].
+        * iat and exp are integer UTC epoch seconds. Require iat <= now < exp with
+          zero expiry skew. The verifier also checks nbf when present. The issuer omits it.
+
+        Access tokens default to five minutes. Role and permission extensions document
+        required JWT values. Spring Security and current account checks enforce both.
+        These permissions are application grants, independent of OAuth scopes.
+
+  parameters:
+    CorrelationId:
+      name: X-Correlation-Id
+      in: header
+      required: false
+      description: |
+        Optional raw identifier. The filter preserves 1 to 64 ASCII letters, digits,
+        dots, underscores or hyphens. Missing or unsafe input produces a new UUID.
+        Never echo or log the unsafe value. Use the effective ID in responses,
+        problems, audit events, log context and any onward module calls.
+      schema:
+        type: string
+      example: demo-20261215.01
+    MerchantId:
+      name: merchantId
+      in: path
+      required: true
+      description: Target merchant UUID, full hyphenated form with either letter case.
+      schema:
+        type: string
+        format: uuid
+        pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+      example: 30fc7260-8ad7-4a47-b903-6711f1cbe101
+    UserId:
+      name: userId
+      in: path
+      required: true
+      description: Target user UUID within the authenticated merchant, full hyphenated form with either letter case.
+      schema:
+        type: string
+        format: uuid
+        pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+      example: e1f48a81-c8a0-405f-81e7-1cdb048ac2c7
+
+  headers:
+    CorrelationId:
+      description: Effective request identifier, also present as correlationId in problems.
+      required: true
+      schema:
+        $ref: '#/components/schemas/CorrelationId'
+      example: demo-20261215.01
+
+  requestBodies:
+    RefreshCredential:
+      required: true
+      description: Opaque refresh credential presented only to Merchant Access.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RefreshTokenRequest'
+          example:
+            refreshToken: '<redacted-refresh-token>'
+
+  responses:
+    TokensIssued:
+      description: A new access JWT and opaque refresh token for the session.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+        Cache-Control:
+          required: true
+          description: Do not store the token response.
+          schema:
+            type: string
+            enum: [no-store]
+          example: no-store
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TokenPair'
+          example:
+            accessToken: '<redacted-access-token>'
+            refreshToken: '<redacted-refresh-token>'
+            tokenType: Bearer
+            expiresIn: 300
+    InvalidBody:
+      description: VALIDATION_ERROR for malformed JSON, missing or invalid fields, unknown properties or disallowed input.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+          examples:
+            Fields:
+              $ref: '#/components/examples/Fields'
+            Malformed:
+              $ref: '#/components/examples/Malformed'
+    InvalidCommand:
+      description: VALIDATION_ERROR for an invalid path UUID, unexpected body or query string.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+          examples:
+            Unexpected:
+              $ref: '#/components/examples/Unexpected'
+    InvalidPage:
+      description: VALIDATION_ERROR for invalid, repeated or unexpected query parameters or any request body.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+          examples:
+            Pagination:
+              $ref: '#/components/examples/Pagination'
+    InvalidPatch:
+      description: VALIDATION_ERROR for an invalid UUID, query string, missing or invalid JSON, empty edit, explicit null or prohibited field.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+          examples:
+            EmptyPatch:
+              $ref: '#/components/examples/EmptyPatch'
+    InvalidCredentials:
+      description: INVALID_CREDENTIALS for a wrong password, unknown identity, disabled or locked account or ineligible merchant.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+          examples:
+            Credentials:
+              $ref: '#/components/examples/Credentials'
+    InvalidRefreshToken:
+      description: INVALID_REFRESH_TOKEN for an unknown, expired, premature, replayed or revoked token or ineligible identity.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+          examples:
+            Refresh:
+              $ref: '#/components/examples/Refresh'
+    InvalidToken:
+      description: INVALID_TOKEN for an invalid, expired or tampered Bearer token, or a missing token on protected routes.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+        WWW-Authenticate:
+          required: true
+          description: Bearer authentication challenge from the security filter.
+          schema:
+            type: string
+            enum: [Bearer]
+          example: Bearer
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+          examples:
+            Bearer:
+              $ref: '#/components/examples/Bearer'
+    AccessDenied:
+      description: ACCESS_DENIED for insufficient authorities, wrong scope or an ineligible current actor.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+          examples:
+            Denied:
+              $ref: '#/components/examples/Denied'
+    UserWriteForbidden:
+      description: ACCESS_DENIED for an unauthorized actor or ROLE_ASSIGNMENT_FORBIDDEN for assigning PLATFORM_ADMIN.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+          examples:
+            Denied:
+              $ref: '#/components/examples/Denied'
+            PlatformRole:
+              $ref: '#/components/examples/PlatformRole'
+    MerchantNotFound:
+      description: MERCHANT_NOT_FOUND for a missing merchant after actor checks.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+          examples:
+            UnknownMerchant:
+              $ref: '#/components/examples/UnknownMerchant'
+    UserNotFound:
+      description: USER_NOT_FOUND for either a missing user or a user outside the authenticated tenant.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+          examples:
+            UnknownUser:
+              $ref: '#/components/examples/UnknownUser'
+    RegistrationConflict:
+      description: MERCHANT_EMAIL_EXISTS for a duplicate merchant email or USER_EMAIL_EXISTS for a duplicate administrator login.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+          examples:
+            MerchantEmail:
+              $ref: '#/components/examples/MerchantEmail'
+            LoginEmail:
+              $ref: '#/components/examples/LoginEmail'
+    InvalidTransition:
+      description: INVALID_MERCHANT_TRANSITION for an illegal or repeated change.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+          examples:
+            State:
+              $ref: '#/components/examples/State'
+    UserEmailExists:
+      description: USER_EMAIL_EXISTS for an existing normalized login email in any tenant.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+          examples:
+            UserEmail:
+              $ref: '#/components/examples/UserEmail'
+    UserUpdateConflict:
+      description: USER_EMAIL_EXISTS, SELF_ADMIN_CHANGE for self-demotion or LAST_ADMIN_REQUIRED for loss of the last enabled admin.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+          examples:
+            UserEmail:
+              $ref: '#/components/examples/UserEmail'
+            Self:
+              $ref: '#/components/examples/Self'
+            LastAdmin:
+              $ref: '#/components/examples/LastAdmin'
+    AdminConflict:
+      description: SELF_ADMIN_CHANGE for self-disablement or LAST_ADMIN_REQUIRED for loss of the last enabled admin.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+          examples:
+            Self:
+              $ref: '#/components/examples/Self'
+            LastAdmin:
+              $ref: '#/components/examples/LastAdmin'
+    UnsupportedMediaType:
+      description: HTTP_415 for an unsupported request content type.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+          examples:
+            MediaType:
+              $ref: '#/components/examples/MediaType'
+    InternalError:
+      description: INTERNAL_SERVER_ERROR for an unexpected failure, including a failed mandatory audit or database write.
+      headers:
+        X-Correlation-Id:
+          $ref: '#/components/headers/CorrelationId'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ApiProblem'
+          examples:
+            Internal:
+              $ref: '#/components/examples/Internal'
+
+  examples:
+    Fields:
+      summary: Invalid administrator email on registration
+      value:
+        type: 'about:blank'
+        title: Bad Request
+        status: 400
+        detail: Request validation failed
+        instance: /api/v1/merchants/register
+        code: VALIDATION_ERROR
+        correlationId: demo-20261215.01
+        fieldErrors:
+          adminEmail: Invalid admin email address
+    Malformed:
+      summary: Malformed registration JSON
+      value:
+        type: 'about:blank'
+        title: Bad Request
+        status: 400
+        detail: Malformed or unsupported JSON request
+        instance: /api/v1/merchants/register
+        code: VALIDATION_ERROR
+        correlationId: demo-20261215.01
+    Unexpected:
+      summary: VALIDATION_ERROR on approve
+      value:
+        type: 'about:blank'
+        title: Bad Request
+        status: 400
+        detail: Unexpected request body or query parameters
+        instance: /api/v1/platform/merchants/30fc7260-8ad7-4a47-b903-6711f1cbe101/approve
+        code: VALIDATION_ERROR
+        correlationId: demo-20261215.01
+    Pagination:
+      summary: VALIDATION_ERROR on users
+      value:
+        type: 'about:blank'
+        title: Bad Request
+        status: 400
+        detail: Invalid pagination parameters
+        instance: /api/v1/users
+        code: VALIDATION_ERROR
+        correlationId: demo-20261215.01
+    EmptyPatch:
+      summary: VALIDATION_ERROR on user update
+      value:
+        type: 'about:blank'
+        title: Bad Request
+        status: 400
+        detail: At least one writable field is required
+        instance: /api/v1/users/e1f48a81-c8a0-405f-81e7-1cdb048ac2c7
+        code: VALIDATION_ERROR
+        correlationId: demo-20261215.01
+    Credentials:
+      summary: INVALID_CREDENTIALS on login
+      value:
+        type: 'about:blank'
+        title: Unauthorized
+        status: 401
+        detail: Invalid credentials
+        instance: /api/v1/auth/login
+        code: INVALID_CREDENTIALS
+        correlationId: demo-20261215.01
+    Refresh:
+      summary: INVALID_REFRESH_TOKEN on refresh
+      value:
+        type: 'about:blank'
+        title: Unauthorized
+        status: 401
+        detail: Invalid refresh token
+        instance: /api/v1/auth/refresh
+        code: INVALID_REFRESH_TOKEN
+        correlationId: demo-20261215.01
+    Bearer:
+      summary: INVALID_TOKEN on health
+      value:
+        type: 'about:blank'
+        title: Unauthorized
+        status: 401
+        detail: Authentication required
+        instance: /api/health
+        code: INVALID_TOKEN
+        correlationId: demo-20261215.01
+    Denied:
+      summary: ACCESS_DENIED on users
+      value:
+        type: 'about:blank'
+        title: Forbidden
+        status: 403
+        detail: Access denied
+        instance: /api/v1/users
+        code: ACCESS_DENIED
+        correlationId: demo-20261215.01
+    PlatformRole:
+      summary: ROLE_ASSIGNMENT_FORBIDDEN on users
+      value:
+        type: 'about:blank'
+        title: Forbidden
+        status: 403
+        detail: Role cannot be assigned
+        instance: /api/v1/users
+        code: ROLE_ASSIGNMENT_FORBIDDEN
+        correlationId: demo-20261215.01
+    UnknownMerchant:
+      summary: MERCHANT_NOT_FOUND on approve
+      value:
+        type: 'about:blank'
+        title: Not Found
+        status: 404
+        detail: Merchant not found
+        instance: /api/v1/platform/merchants/30fc7260-8ad7-4a47-b903-6711f1cbe101/approve
+        code: MERCHANT_NOT_FOUND
+        correlationId: demo-20261215.01
+    UnknownUser:
+      summary: USER_NOT_FOUND on user update
+      value:
+        type: 'about:blank'
+        title: Not Found
+        status: 404
+        detail: User not found
+        instance: /api/v1/users/e1f48a81-c8a0-405f-81e7-1cdb048ac2c7
+        code: USER_NOT_FOUND
+        correlationId: demo-20261215.01
+    MerchantEmail:
+      summary: MERCHANT_EMAIL_EXISTS on register
+      value:
+        type: 'about:blank'
+        title: Conflict
+        status: 409
+        detail: Merchant email already exists
+        instance: /api/v1/merchants/register
+        code: MERCHANT_EMAIL_EXISTS
+        correlationId: demo-20261215.01
+    LoginEmail:
+      summary: USER_EMAIL_EXISTS on register
+      value:
+        type: 'about:blank'
+        title: Conflict
+        status: 409
+        detail: User email already exists
+        instance: /api/v1/merchants/register
+        code: USER_EMAIL_EXISTS
+        correlationId: demo-20261215.01
+    UserEmail:
+      summary: USER_EMAIL_EXISTS on users
+      value:
+        type: 'about:blank'
+        title: Conflict
+        status: 409
+        detail: User email already exists
+        instance: /api/v1/users
+        code: USER_EMAIL_EXISTS
+        correlationId: demo-20261215.01
+    State:
+      summary: INVALID_MERCHANT_TRANSITION on approve
+      value:
+        type: 'about:blank'
+        title: Conflict
+        status: 409
+        detail: Merchant cannot perform this transition from its current status
+        instance: /api/v1/platform/merchants/30fc7260-8ad7-4a47-b903-6711f1cbe101/approve
+        code: INVALID_MERCHANT_TRANSITION
+        correlationId: demo-20261215.01
+    Self:
+      summary: SELF_ADMIN_CHANGE on disable
+      value:
+        type: 'about:blank'
+        title: Conflict
+        status: 409
+        detail: Administrators cannot disable or demote themselves
+        instance: /api/v1/users/e1f48a81-c8a0-405f-81e7-1cdb048ac2c7/disable
+        code: SELF_ADMIN_CHANGE
+        correlationId: demo-20261215.01
+    LastAdmin:
+      summary: LAST_ADMIN_REQUIRED on user update
+      value:
+        type: 'about:blank'
+        title: Conflict
+        status: 409
+        detail: At least one enabled merchant administrator is required
+        instance: /api/v1/users/e1f48a81-c8a0-405f-81e7-1cdb048ac2c7
+        code: LAST_ADMIN_REQUIRED
+        correlationId: demo-20261215.01
+    MediaType:
+      summary: HTTP_415 on register
+      value:
+        type: 'about:blank'
+        title: Unsupported Media Type
+        status: 415
+        detail: Request could not be processed
+        instance: /api/v1/merchants/register
+        code: HTTP_415
+        correlationId: demo-20261215.01
+    Internal:
+      summary: INTERNAL_SERVER_ERROR on register
+      value:
+        type: 'about:blank'
+        title: Internal Server Error
+        status: 500
+        detail: An unexpected error occurred
+        instance: /api/v1/merchants/register
+        code: INTERNAL_SERVER_ERROR
+        correlationId: demo-20261215.01
+
+  schemas:
+    CorrelationId:
+      type: string
+      minLength: 1
+      maxLength: 64
+      pattern: '^[A-Za-z0-9._-]{1,64}(?![\s\S])'
+      description: Effective identifier after filtering, including the generated UUID fallback.
+
+    HealthResponse:
+      type: object
+      required: [module, status]
+      properties:
+        module:
+          type: string
+          enum: [merchant-access]
+        status:
+          type: string
+          enum: [UP]
+
+    NameInput:
+      type: string
+      minLength: 1
+      description: |
+        Raw name. The server applies String.strip() before Bean Validation.
+        The result must be nonblank, contain no ASCII control characters and
+        occupy at most 150 UTF-16 code units. Apply the limit after stripping.
+
+    EmailInput:
+      type: string
+      minLength: 1
+      description: |
+        Raw email. The server strips surrounding whitespace and lowercases using
+        Locale.ROOT before Bean Validation and business checks. The result must
+        be nonblank, pass @Email, contain no ASCII control characters and occupy
+        at most 254 UTF-16 code units. Lookup and uniqueness use the normalized value.
+
+    DisplayName:
+      type: string
+      description: Normalized merchant or person name returned by the server.
+      minLength: 1
+      maxLength: 150
+      pattern: '^(?=.*\S)[^\x00-\x1F\x7F]+$'
+
+    EmailAddress:
+      type: string
+      format: email
+      description: Normalized email returned by the server.
+      minLength: 1
+      maxLength: 254
+      pattern: '^(?=.*\S)[^\x00-\x1F\x7F]+$'
+
+    NewPassword:
+      type: string
+      format: password
+      writeOnly: true
+      description: |
+        Nonblank. At least 15 Unicode code points and at most 72 UTF-8 bytes.
+        Use the exact supplied value. The service checks both limits after binding.
+        On team creation, actor eligibility and role assignment precede this policy.
+      minLength: 1
+      x-min-code-points: 15
+      maxLength: 72
+      x-max-utf8-bytes: 72
+
+    UserRoleInput:
+      type: string
+      enum: [MERCHANT_ADMIN, MERCHANT_STAFF, PLATFORM_ADMIN]
+      description: |
+        Recognized request values. Only merchant roles are assignable. After
+        actor and applicable target checks, PLATFORM_ADMIN returns 403
+        ROLE_ASSIGNMENT_FORBIDDEN. Unknown roles return 400 VALIDATION_ERROR.
+        Preserve exact case and spelling.
+
+    MerchantUserRole:
+      type: string
+      enum: [MERCHANT_ADMIN, MERCHANT_STAFF]
+      description: Merchant role returned in a user view.
+
+    MerchantRegistrationRequest:
+      type: object
+      additionalProperties: false
+      required: [merchantName, merchantEmail, adminName, adminEmail, password]
+      description: |
+        merchantEmail is the unique merchant contact for approval mail. adminEmail
+        is the globally unique user login for welcome mail. The two uniqueness checks
+        are independent. Status and role are assigned by the service.
+      properties:
+        merchantName:
+          $ref: '#/components/schemas/NameInput'
+        merchantEmail:
+          $ref: '#/components/schemas/EmailInput'
+        adminName:
+          $ref: '#/components/schemas/NameInput'
+        adminEmail:
+          $ref: '#/components/schemas/EmailInput'
+        password:
+          $ref: '#/components/schemas/NewPassword'
+
+    MerchantRegistrationResponse:
+      type: object
+      required: [merchantId, adminUserId, merchantName, merchantEmail, status, createdAt]
+      properties:
+        merchantId:
+          type: string
+          format: uuid
+        adminUserId:
+          type: string
+          format: uuid
+        merchantName:
+          $ref: '#/components/schemas/DisplayName'
+        merchantEmail:
+          $ref: '#/components/schemas/EmailAddress'
+        status:
+          type: string
+          enum: [PENDING]
+        createdAt:
+          type: string
+          format: date-time
+          description: UTC registration time.
+
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      description: Both fields must be JSON strings.
+      properties:
+        email:
+          $ref: '#/components/schemas/EmailInput'
+        password:
+          type: string
+          format: password
+          writeOnly: true
+          minLength: 1
+          maxLength: 72
+          x-max-utf8-bytes: 72
+          description: Nonblank unmodified password, at most 72 UTF-8 bytes. Login has no creation minimum.
+
+    RefreshTokenRequest:
+      type: object
+      additionalProperties: false
+      required: [refreshToken]
+      properties:
+        refreshToken:
+          type: string
+          writeOnly: true
+          minLength: 1
+          maxLength: 256
+          description: Nonblank opaque JSON string used exactly as supplied, at most 256 UTF-16 code units.
+
+    TokenPair:
+      type: object
+      required: [accessToken, refreshToken, tokenType, expiresIn]
+      description: Sensitive response. Keep both token values out of logs.
+      properties:
+        accessToken:
+          type: string
+          minLength: 1
+          description: RS256 access JWT for the Authorization header.
+        refreshToken:
+          type: string
+          minLength: 1
+          description: Opaque 32-byte random secret encoded as unpadded Base64URL. Keep within Merchant Access.
+        tokenType:
+          type: string
+          enum: [Bearer]
+        expiresIn:
+          type: integer
+          format: int64
+          minimum: 1
+          description: Actual JWT lifetime in seconds, normally 300 and capped by the absolute refresh deadline.
+
+    MerchantLifecycleResponse:
+      type: object
+      required: [merchantId, status, updatedAt]
+      properties:
+        merchantId:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [ACTIVE, REJECTED, SUSPENDED]
+          description: Resulting state. Approval and reactivation yield ACTIVE, rejection REJECTED and suspension SUSPENDED.
+        updatedAt:
+          type: string
+          format: date-time
+          description: UTC time of the transition.
+
+    CreateUserRequest:
+      type: object
+      additionalProperties: false
+      required: [fullName, email, password, role]
+      description: Send one JSON object with string values. Duplicate keys and trailing JSON are rejected.
+      properties:
+        fullName:
+          $ref: '#/components/schemas/NameInput'
+        email:
+          $ref: '#/components/schemas/EmailInput'
+        password:
+          $ref: '#/components/schemas/NewPassword'
+        role:
+          $ref: '#/components/schemas/UserRoleInput'
+
+    UpdateUserRequest:
+      type: object
+      minProperties: 1
+      additionalProperties: false
+      description: |
+        Send one nonempty JSON object. Every field is optional and non-nullable.
+        Omit a field to leave it unchanged. An explicit null, blank value, duplicate
+        key, non-string value, trailing JSON, empty object or unknown field fails
+        validation. Password, enabled, IDs, tenant, permissions and audit fields
+        cannot be changed here.
+      properties:
+        fullName:
+          $ref: '#/components/schemas/NameInput'
+        email:
+          $ref: '#/components/schemas/EmailInput'
+        role:
+          $ref: '#/components/schemas/UserRoleInput'
+
+    UserView:
+      type: object
+      required: [userId, merchantId, fullName, email, role, enabled, createdAt, updatedAt]
+      properties:
+        userId:
+          type: string
+          format: uuid
+        merchantId:
+          type: string
+          format: uuid
+        fullName:
+          $ref: '#/components/schemas/DisplayName'
+        email:
+          $ref: '#/components/schemas/EmailAddress'
+        role:
+          $ref: '#/components/schemas/MerchantUserRole'
+        enabled:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+          description: UTC account creation time.
+        updatedAt:
+          type: string
+          format: date-time
+          description: UTC time of the most recent account update.
+
+    UserPage:
+      type: object
+      description: Common seven-field pagination envelope, scoped to the authenticated merchant.
+      required: [content, page, size, totalElements, totalPages, first, last]
+      properties:
+        content:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/UserView'
+        page:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 2147483647
+        size:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 100
+        totalElements:
+          type: integer
+          format: int64
+          minimum: 0
+        totalPages:
+          type: integer
+          format: int32
+          minimum: 0
+          maximum: 2147483647
+          description: Total number of pages for the scoped result.
+        first:
+          type: boolean
+          description: True exactly when the zero-based page index is 0.
+        last:
+          type: boolean
+          description: True when there is no subsequent page, including empty results and pages beyond the last.
+
+    ApiProblem:
+      type: object
+      description: RFC 7807 problem with top-level PayLite extensions. Match the stable code for the operation.
+      required: [type, title, status, detail, instance, code, correlationId]
+      properties:
+        type:
+          type: string
+          format: uri
+          enum: ['about:blank']
+        title:
+          type: string
+          description: HTTP status reason phrase.
+        status:
+          type: integer
+          format: int32
+          description: HTTP response status.
+        detail:
+          type: string
+          description: Safe explanation without rejected credential values.
+        instance:
+          type: string
+          description: Request URI path without the query string.
+        code:
+          type: string
+          description: Stable error identifier from the response description.
+        correlationId:
+          $ref: '#/components/schemas/CorrelationId'
+        fieldErrors:
+          type: object
+          description: Present on Bean Validation failures. Each field maps to its first validation message.
+          additionalProperties:
+            type: string
