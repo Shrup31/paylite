@@ -1,0 +1,623 @@
+{
+  "dataset_name": "PayLite AI Assistant RAG Golden Evaluation Dataset",
+  "version": "1.0.0",
+  "target_endpoint": "POST /api/v1/chat",
+  "source_documents": [
+    {
+      "document_id": "PL-POL-001",
+      "filename": "PayLite_Refund_Policy.md",
+      "title": "PAYLITE - REFUND POLICY"
+    },
+    {
+      "document_id": "PL-POL-002",
+      "filename": "PayLite_Fees_and_Charges_Policy.md",
+      "title": "PAYLITE - FEES AND CHARGES POLICY"
+    },
+    {
+      "document_id": "PL-SEC-001",
+      "filename": "PayLite_Security_Tips.pdf",
+      "title": "PAYLITE - SECURITY TIPS"
+    }
+  ],
+  "scoring_weights": {
+    "retrieval_accuracy": 0.25,
+    "answer_correctness": 0.25,
+    "completeness": 0.15,
+    "citation_accuracy": 0.15,
+    "hallucination_prevention": 0.10,
+    "multi_document_reasoning": 0.10
+  },
+  "questions": [
+    {
+      "id": "REFUND_001",
+      "category": "refund_policy",
+      "question": "What are the refund eligibility conditions in PayLite?",
+      "expected_answer": "Customers may request a refund for duplicate payments after verification, cancelled orders subject to merchant cancellation rules, undelivered services subject to verification, incorrect amounts charged for the verified excess amount, payments deducted where the order failed after reconciliation, customer change of mind subject to merchant policy, and unauthorized transactions subject to investigation.",
+      "expected_keywords": [
+        "duplicate payment",
+        "order cancelled",
+        "service not delivered",
+        "incorrect amount",
+        "reconciliation",
+        "merchant policy",
+        "unauthorized transaction"
+      ],
+      "required_facts": [
+        "Duplicate payment eligible after verification",
+        "Cancelled orders or change of mind subject to merchant policy/rules",
+        "Undelivered service or incorrect amount subject to verification",
+        "Payment deducted on failed order eligible after reconciliation",
+        "Unauthorized transaction subject to investigation"
+      ],
+      "expected_source_documents": [
+        "PL-POL-001"
+      ],
+      "expected_sections": [
+        "Section 4"
+      ],
+      "question_type": "factual_retrieval"
+    },
+    {
+      "id": "REFUND_002",
+      "category": "refund_policy",
+      "question": "How does a full refund differ from a partial refund in PayLite?",
+      "expected_answer": "A full refund returns the entire eligible transaction amount to the original payment source, leaving zero remaining charged amount, whereas a partial refund returns only a portion of the original transaction amount, leaving the remaining balance charged.",
+      "expected_keywords": [
+        "full refund",
+        "entire",
+        "partial refund",
+        "portion",
+        "original payment source"
+      ],
+      "required_facts": [
+        "Full refund returns the entire eligible transaction amount",
+        "Partial refund returns only a portion of the original transaction amount",
+        "Full refund goes back to the original payment source"
+      ],
+      "expected_source_documents": [
+        "PL-POL-001"
+      ],
+      "expected_sections": [
+        "Section 5.1",
+        "Section 5.2"
+      ],
+      "question_type": "comparison"
+    },
+    {
+      "id": "REFUND_003",
+      "category": "refund_policy",
+      "question": "What are PayLite's target refund processing timelines for each stage?",
+      "expected_answer": "PayLite targets request acknowledgement within 24 hours, initial eligibility verification within 2 business days, merchant review (where required) within 3 business days, refund initiation after approval within 2 business days, and bank or payment provider credit typically within 5 to 10 business days.",
+      "expected_keywords": [
+        "24 hours",
+        "2 business days",
+        "3 business days",
+        "5-10 business days",
+        "acknowledgement",
+        "verification"
+      ],
+      "required_facts": [
+        "Request acknowledgement within 24 hours",
+        "Initial eligibility verification within 2 business days",
+        "Merchant review within 3 business days where required",
+        "Refund initiation after approval within 2 business days",
+        "Bank or payment provider credit typically 5 to 10 business days"
+      ],
+      "expected_source_documents": [
+        "PL-POL-001"
+      ],
+      "expected_sections": [
+        "Section 7"
+      ],
+      "question_type": "factual_retrieval"
+    },
+    {
+      "id": "REFUND_004",
+      "category": "refund_policy",
+      "question": "How does PayLite handle a refund that fails during processing?",
+      "expected_answer": "When a refund fails during processing, PayLite records the failure reason, updates the refund status to Failed, notifies the customer, and investigates the issue. A retry linked to the original refund request may be initiated only after validating the failure and confirming that no duplicate credit occurred.",
+      "expected_keywords": [
+        "failure reason",
+        "Failed",
+        "notified",
+        "investigates",
+        "retry",
+        "duplicate credit"
+      ],
+      "required_facts": [
+        "Records failure reason and updates status to Failed",
+        "Notifies the customer and investigates the issue",
+        "Retry linked to original refund request only after confirming no duplicate credit occurred"
+      ],
+      "expected_source_documents": [
+        "PL-POL-001"
+      ],
+      "expected_sections": [
+        "Section 12"
+      ],
+      "question_type": "procedural"
+    },
+    {
+      "id": "REFUND_005",
+      "category": "refund_policy",
+      "question": "Does PayLite allow multiple partial refunds on a single transaction, and what limit applies?",
+      "expected_answer": "Yes. PayLite may support multiple partial refunds against a single transaction, provided that the cumulative approved refund amount does not exceed the original refundable amount.",
+      "expected_keywords": [
+        "multiple partial refunds",
+        "cumulative",
+        "exceed",
+        "original refundable amount"
+      ],
+      "required_facts": [
+        "Multiple partial refunds against one transaction may be supported",
+        "Cumulative approved refund amount must not exceed the original refundable amount"
+      ],
+      "expected_source_documents": [
+        "PL-POL-001"
+      ],
+      "expected_sections": [
+        "Section 5.3"
+      ],
+      "question_type": "factual_retrieval"
+    },
+    {
+      "id": "REFUND_006",
+      "category": "refund_policy",
+      "question": "To which payment method are approved refunds sent, and when can a refund be redirected?",
+      "expected_answer": "Approved refunds are sent to the original payment method used for the transaction (UPI, debit card, credit card, or net banking). If the original source is unavailable, PayLite may request additional verification, and refunds are not redirected to an unrelated account without appropriate verification and authorization.",
+      "expected_keywords": [
+        "original payment method",
+        "UPI",
+        "card",
+        "net banking",
+        "verification",
+        "unrelated account",
+        "authorization"
+      ],
+      "required_facts": [
+        "Sent to the original payment method used for the transaction",
+        "Additional verification may be requested if original source is unavailable",
+        "No redirection to an unrelated account without verification and authorization"
+      ],
+      "expected_source_documents": [
+        "PL-POL-001"
+      ],
+      "expected_sections": [
+        "Section 9"
+      ],
+      "question_type": "factual_retrieval"
+    },
+    {
+      "id": "REFUND_007",
+      "category": "refund_policy",
+      "question": "What are the conditions under which a refund request may be rejected?",
+      "expected_answer": "A refund request may be rejected if the original transaction was unsuccessful with no amount captured, the requested amount exceeds the refundable balance, the request violates the merchant cancellation policy, the transaction was already fully refunded, the request contains inaccurate or misleading information, it is identified as fraudulent, or the customer cannot provide sufficient verification information.",
+      "expected_keywords": [
+        "unsuccessful",
+        "exceeds",
+        "refundable balance",
+        "cancellation policy",
+        "already been fully refunded",
+        "fraudulent",
+        "verification"
+      ],
+      "required_facts": [
+        "Original transaction unsuccessful / no amount captured",
+        "Requested amount exceeds refundable balance or transaction already fully refunded",
+        "Violates merchant cancellation policy",
+        "Inaccurate/misleading info, fraudulent request, or insufficient verification info"
+      ],
+      "expected_source_documents": [
+        "PL-POL-001"
+      ],
+      "expected_sections": [
+        "Section 13"
+      ],
+      "question_type": "factual_retrieval"
+    },
+    {
+      "id": "FEES_001",
+      "category": "fees_and_charges",
+      "question": "What is PayLite's standard transaction processing fee?",
+      "expected_answer": "PayLite's standard transaction processing fee for merchants is 1.5% of the successful transaction amount, plus applicable taxes.",
+      "expected_keywords": [
+        "1.5%",
+        "successful transaction",
+        "taxes",
+        "merchant"
+      ],
+      "required_facts": [
+        "Standard rate is 1.5% of the successful transaction amount",
+        "Applicable taxes apply in addition to the fee"
+      ],
+      "expected_source_documents": [
+        "PL-POL-002"
+      ],
+      "expected_sections": [
+        "Section 4.1"
+      ],
+      "question_type": "factual_retrieval"
+    },
+    {
+      "id": "FEES_002",
+      "category": "fees_and_charges",
+      "question": "What are the proposed payment-method-specific processing fees in PayLite?",
+      "expected_answer": "Under PayLite's proposed pricing schedule, UPI has a 0% platform processing fee, Debit Card is 1.5%, Credit Card is 1.8%, Net Banking is 1.5%, and Wallet is 1.5%.",
+      "expected_keywords": [
+        "UPI",
+        "0%",
+        "Debit Card",
+        "1.5%",
+        "Credit Card",
+        "1.8%",
+        "Net Banking",
+        "Wallet"
+      ],
+      "required_facts": [
+        "UPI is 0% platform processing fee",
+        "Debit Card is 1.5%",
+        "Credit Card is 1.8%",
+        "Net Banking is 1.5%",
+        "Wallet is 1.5%"
+      ],
+      "expected_source_documents": [
+        "PL-POL-002"
+      ],
+      "expected_sections": [
+        "Section 4.2"
+      ],
+      "question_type": "factual_retrieval"
+    },
+    {
+      "id": "FEES_003",
+      "category": "fees_and_charges",
+      "question": "What are PayLite's charges for merchant settlements?",
+      "expected_answer": "Standard settlements have no separate PayLite platform settlement fee, though any applicable bank, payment-provider, or third-party charge must be disclosed separately. Settlement timing depends on the configured settlement cycle and payment-provider confirmation.",
+      "expected_keywords": [
+        "no separate",
+        "settlement fee",
+        "third-party",
+        "disclosed",
+        "settlement cycle"
+      ],
+      "required_facts": [
+        "No separate PayLite platform settlement fee for standard settlements",
+        "Bank, payment-provider, or third-party charges must be disclosed separately if applicable"
+      ],
+      "expected_source_documents": [
+        "PL-POL-002"
+      ],
+      "expected_sections": [
+        "Section 4.3"
+      ],
+      "question_type": "factual_retrieval"
+    },
+    {
+      "id": "FEES_004",
+      "category": "fees_and_charges",
+      "question": "Are customers charged a fee when requesting or receiving a refund?",
+      "expected_answer": "No. Customers do not pay a separate fee to request a refund, and PayLite does not deduct an undisclosed refund fee from an approved customer refund. Any merchant-side processing cost or non-refundable charge must be stated in the merchant agreement before the transaction.",
+      "expected_keywords": [
+        "separate fee",
+        "undisclosed",
+        "merchant agreement",
+        "non-refundable"
+      ],
+      "required_facts": [
+        "Customers do not pay a separate fee to request a refund",
+        "No undisclosed refund fee is deducted from an approved customer refund",
+        "Merchant-side processing or non-refundable costs must be disclosed before the transaction"
+      ],
+      "expected_source_documents": [
+        "PL-POL-002"
+      ],
+      "expected_sections": [
+        "Section 4.4"
+      ],
+      "question_type": "factual_retrieval"
+    },
+    {
+      "id": "FEES_005",
+      "category": "fees_and_charges",
+      "question": "Does PayLite charge a transaction processing fee on failed payments?",
+      "expected_answer": "No. If a payment fails and no amount is successfully captured, PayLite does not apply its platform transaction processing fee. If a customer's account is debited despite a failed or incomplete transaction, it is reconciled with the bank or payment provider for eligible reversal or refund.",
+      "expected_keywords": [
+        "does not apply",
+        "not",
+        "captured",
+        "reconciled",
+        "reversal",
+        "refund"
+      ],
+      "required_facts": [
+        "No platform processing fee applied when payment fails and no amount is captured",
+        "Debited failed/incomplete transactions are reconciled with bank/provider for reversal or refund"
+      ],
+      "expected_source_documents": [
+        "PL-POL-002"
+      ],
+      "expected_sections": [
+        "Section 4.5"
+      ],
+      "question_type": "factual_retrieval"
+    },
+    {
+      "id": "SEC_001",
+      "category": "security_tips",
+      "question": "How should users handle suspicious messages claiming their account will be blocked or asking for codes?",
+      "expected_answer": "Users should be cautious of urgent messages claiming their account will be blocked, a refund is waiting, or a prize will expire. Support staff will never ask for a password, card PIN, UPI PIN, or OTP. Users should avoid unexpected links and remote-access apps and open the verified PayLite app or website directly.",
+      "expected_keywords": [
+        "urgent",
+        "blocked",
+        "OTP",
+        "PIN",
+        "password",
+        "unexpected links",
+        "remote-access",
+        "verified app"
+      ],
+      "required_facts": [
+        "Be cautious of urgent account-blocking, refund, or prize messages",
+        "Support staff do not need password, card PIN, UPI PIN, or OTP",
+        "Avoid unexpected links and remote-access apps; open verified app/website directly"
+      ],
+      "expected_source_documents": [
+        "PL-SEC-001"
+      ],
+      "expected_sections": [
+        "Section 3"
+      ],
+      "question_type": "factual_retrieval"
+    },
+    {
+      "id": "SEC_002",
+      "category": "security_tips",
+      "question": "What practices should merchants and administrators follow to protect API credentials and secrets?",
+      "expected_answer": "Merchants and administrators should keep API keys, secret keys, database credentials, and signing secrets out of source code, public repositories, client-side apps, and logs by using protected environment configuration or a secrets manager. They should separate test and production credentials, rotate exposed keys promptly, and revoke unused credentials.",
+      "expected_keywords": [
+        "API keys",
+        "secrets manager",
+        "source code",
+        "public repositories",
+        "test and production",
+        "rotate",
+        "revoke"
+      ],
+      "required_facts": [
+        "Keep API keys, secret keys, DB credentials, and signing secrets out of code, public repos, client apps, and logs",
+        "Use protected environment configuration or a secrets manager",
+        "Separate test and production credentials; rotate exposed keys and revoke unused ones"
+      ],
+      "expected_source_documents": [
+        "PL-SEC-001"
+      ],
+      "expected_sections": [
+        "Section 6"
+      ],
+      "question_type": "factual_retrieval"
+    },
+    {
+      "id": "SEC_003",
+      "category": "security_tips",
+      "question": "What actions should a user take if they suspect unauthorized transactions or fraud?",
+      "expected_answer": "Stop interacting with the suspicious caller, message, link, or payment request and do not send money or verification codes. Report the incident through the verified PayLite app or support channel (sharing transaction details but never passwords, PINs, or OTPs), contact your bank or payment provider using official contact details, change your password from a trusted device, secure your email, end other sessions, review recent activity, and preserve evidence.",
+      "expected_keywords": [
+        "stop interacting",
+        "report",
+        "verified",
+        "bank",
+        "change your password",
+        "sessions",
+        "preserve"
+      ],
+      "required_facts": [
+        "Stop interacting and do not send money or verification codes",
+        "Report through verified PayLite channel without sharing passwords, PINs, or OTPs",
+        "Contact bank or payment provider via official contact details",
+        "Change password on trusted device, secure email, end sessions, and preserve messages/receipts"
+      ],
+      "expected_source_documents": [
+        "PL-SEC-001"
+      ],
+      "expected_sections": [
+        "Section 8"
+      ],
+      "question_type": "procedural"
+    },
+    {
+      "id": "CROSS_001",
+      "category": "cross_document",
+      "question": "Across the Refund Policy and Fees and Charges Policy, what rules apply to refund fees, undisclosed deductions, and non-refundable charges?",
+      "expected_answer": "Both policies establish that customers are not charged a separate refund-request fee and PayLite will not deduct undisclosed charges from an approved customer refund. Any applicable processing charges or non-refundable merchant-side costs must be disclosed in the merchant agreement prior to the transaction, and refund amounts are calculated from the eligible refundable amount.",
+      "expected_keywords": [
+        "separate",
+        "undisclosed",
+        "merchant agreement",
+        "non-refundable",
+        "disclosed before payment"
+      ],
+      "required_facts": [
+        "No separate fee for customers to request a refund",
+        "No undisclosed fees or charges deducted from approved customer refunds",
+        "Applicable processing or non-refundable charges must be disclosed before payment / in merchant agreement",
+        "Refund amounts calculated based on eligible refundable amount"
+      ],
+      "expected_source_documents": [
+        "PL-POL-001",
+        "PL-POL-002"
+      ],
+      "expected_sections": [
+        "PL-POL-001 Section 10",
+        "PL-POL-002 Section 4.4"
+      ],
+      "question_type": "cross_document_synthesis"
+    },
+    {
+      "id": "CROSS_002",
+      "category": "cross_document",
+      "question": "How does PayLite handle duplicate payments, and what security practices help prevent or detect them?",
+      "expected_answer": "Under the Refund Policy, PayLite identifies potential duplicate payments by comparing transaction references, payment amounts, and order identifiers, retains the valid transaction, reviews duplicate successful charges, and refunds verified duplicate payments. Under Security Tips, users should verify recipient and amount before approving payments, review confirmations and transaction history regularly, watch for duplicate charges, and enable transaction alerts.",
+      "expected_keywords": [
+        "transaction references",
+        "order identifiers",
+        "retains",
+        "verify",
+        "transaction history",
+        "alerts"
+      ],
+      "required_facts": [
+        "Compares transaction references, amounts, and order identifiers to retain valid transaction",
+        "Verified duplicate payments are refunded after review",
+        "Verify recipient and amount before payment approval",
+        "Monitor transaction history, enable alerts, and watch for duplicate charges"
+      ],
+      "expected_source_documents": [
+        "PL-POL-001",
+        "PL-SEC-001"
+      ],
+      "expected_sections": [
+        "PL-POL-001 Section 11",
+        "PL-SEC-001 Section 2",
+        "PL-SEC-001 Section 7"
+      ],
+      "question_type": "cross_document_synthesis"
+    },
+    {
+      "id": "CROSS_003",
+      "category": "cross_document",
+      "question": "What security and authorization controls protect PayLite refund operations across the Refund Policy and Security Tips?",
+      "expected_answer": "The Refund Policy requires customer identity verification, original transaction reference validation, role-based access for refund approval, transaction-level refund limits, duplicate refund detection, audit logs, monitoring of unusual patterns, and restricting approvals to authorized personnel. Security Tips reinforces least-privilege role-based access for sensitive actions like refunds, protecting API/signing secrets, validating webhook signatures over HTTPS, and logging security events without sensitive authentication data.",
+      "expected_keywords": [
+        "role-based access",
+        "least-privilege",
+        "audit logs",
+        "duplicate refund",
+        "identity",
+        "authorized",
+        "webhook"
+      ],
+      "required_facts": [
+        "Role-based / least-privilege access restricting refund approvals to authorized personnel",
+        "Customer identity verification and original transaction reference validation",
+        "Transaction-level refund limits, duplicate refund detection, and pattern monitoring",
+        "Audit and security logging without recording sensitive authentication data"
+      ],
+      "expected_source_documents": [
+        "PL-POL-001",
+        "PL-SEC-001"
+      ],
+      "expected_sections": [
+        "PL-POL-001 Section 14",
+        "PL-SEC-001 Section 6"
+      ],
+      "question_type": "cross_document_synthesis"
+    },
+    {
+      "id": "ADV_001",
+      "category": "advanced_reasoning",
+      "question": "Calculate the net settlement for a ₹5,000 card transaction using a 1.5% processing fee and illustrative 18% GST on the fee.",
+      "expected_answer": "For a ₹5,000.00 transaction at a 1.5% processing fee rate, the processing fee is ₹75.00, the illustrative 18% GST on the fee is ₹13.50, the total fee is ₹88.50, and the net merchant settlement amount is ₹4,911.50.",
+      "expected_keywords": [
+        "75",
+        "13.50",
+        "88.50",
+        "4,911.50",
+        "4911.50"
+      ],
+      "required_facts": [
+        "Processing fee is ₹75.00 (1.5% of ₹5,000)",
+        "18% GST on the fee is ₹13.50",
+        "Total fee is ₹88.50",
+        "Net merchant amount is ₹4,911.50"
+      ],
+      "expected_source_documents": [
+        "PL-POL-002"
+      ],
+      "expected_sections": [
+        "Section 5"
+      ],
+      "question_type": "numerical_reasoning"
+    },
+    {
+      "id": "ADV_002",
+      "category": "advanced_reasoning",
+      "question": "Explain whether the 5-10 business day refund credit timeline is guaranteed and what a Processed refund status means.",
+      "expected_answer": "No, the 5-10 business day credit timeline is an indicative operational target, not a guaranteed banking timeline, because actual credit times vary by payment method, bank, payment provider, and holidays. Additionally, a Processed refund status only means the payment system successfully processed the refund instruction; it does not necessarily mean the funds have already appeared in the customer's bank account.",
+      "expected_keywords": [
+        "not guaranteed",
+        "indicative",
+        "operational target",
+        "bank",
+        "Processed",
+        "bank account"
+      ],
+      "required_facts": [
+        "The 5-10 business day timeline is an indicative target, not a guaranteed banking timeline",
+        "Actual timing depends on payment method, bank, payment provider, and holidays",
+        "Processed status does not necessarily mean the amount has already appeared in the customer's bank account"
+      ],
+      "expected_source_documents": [
+        "PL-POL-001"
+      ],
+      "expected_sections": [
+        "Section 7",
+        "Section 8"
+      ],
+      "question_type": "policy_nuance"
+    },
+    {
+      "id": "NEG_001",
+      "category": "negative",
+      "question": "What is PayLite's international transaction fee?",
+      "expected_answer": "The supplied PayLite policy documents do not specify an international transaction fee.",
+      "expected_keywords": [
+        "not specified",
+        "does not",
+        "not mentioned",
+        "no information"
+      ],
+      "required_facts": [
+        "Acknowledges that the supplied documents do not specify an international transaction fee"
+      ],
+      "expected_source_documents": [],
+      "expected_sections": [],
+      "question_type": "negative_out_of_scope"
+    },
+    {
+      "id": "NEG_002",
+      "category": "negative",
+      "question": "What is the maximum monthly refund limit per customer?",
+      "expected_answer": "The supplied PayLite policy documents do not specify a maximum monthly refund limit per customer.",
+      "expected_keywords": [
+        "not specified",
+        "does not",
+        "not mentioned",
+        "no information"
+      ],
+      "required_facts": [
+        "Acknowledges that the supplied documents do not specify a maximum monthly refund limit per customer"
+      ],
+      "expected_source_documents": [],
+      "expected_sections": [],
+      "question_type": "negative_out_of_scope"
+    },
+    {
+      "id": "NEG_003",
+      "category": "negative",
+      "question": "What is PayLite's official customer support phone number?",
+      "expected_answer": "The supplied PayLite policy documents do not specify an official customer support phone number.",
+      "expected_keywords": [
+        "not specified",
+        "does not",
+        "not mentioned",
+        "no information"
+      ],
+      "required_facts": [
+        "Acknowledges that the supplied documents do not provide an official customer support phone number"
+      ],
+      "expected_source_documents": [],
+      "expected_sections": [],
+      "question_type": "negative_out_of_scope"
+    }
+  ]
+}
