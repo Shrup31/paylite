@@ -1,10 +1,9 @@
 package com.paylite.payments.entity;
 
-import jakarta.persistence.*;
-
-import java.math.BigDecimal;
-import java.time.Instant;
 import java.util.UUID;
+import java.time.Instant;
+import java.math.BigDecimal;
+import jakarta.persistence.*;
 
 @Entity
 @Table(name = "refunds")
@@ -26,8 +25,7 @@ public class Refund {
     @Column(nullable = false, precision = 19, scale = 4)
     private BigDecimal fee;
 
-    @Column(name = "net_amount", nullable = false,
-            precision = 19, scale = 4)
+    @Column(name = "net_amount", nullable = false, precision = 19, scale = 4)
     private BigDecimal netAmount;
 
     @Column(name = "ledger_reference", nullable = false)
@@ -39,16 +37,8 @@ public class Refund {
     protected Refund() {
     }
 
-    public Refund(
-            UUID id,
-            Payment payment,
-            BigDecimal amount,
-            String currency,
-            BigDecimal fee,
-            BigDecimal netAmount,
-            UUID ledgerReference,
-            Instant createdAt
-    ) {
+    public Refund(UUID id, Payment payment, BigDecimal amount, String currency, BigDecimal fee, BigDecimal netAmount,
+                  UUID ledgerReference, Instant createdAt) {
         this.id = id;
         this.payment = payment;
         this.amount = amount;

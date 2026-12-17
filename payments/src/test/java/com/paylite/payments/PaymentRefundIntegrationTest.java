@@ -1,33 +1,29 @@
 package com.paylite.payments;
 
-import com.paylite.payments.repository.RefundRepository;
-
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
-
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.http.MediaType;
-import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
-
-import tools.jackson.databind.ObjectMapper;
-
-import java.math.BigDecimal;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.math.BigDecimal;
+import org.junit.jupiter.api.Test;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.Executors;
+import org.springframework.http.MediaType;
+import java.util.concurrent.CountDownLatch;
+import tools.jackson.databind.ObjectMapper;
+import java.util.concurrent.ExecutorService;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.springframework.test.web.servlet.MockMvc;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.test.web.servlet.MvcResult;
+import com.paylite.payments.repository.RefundRepository;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -35,14 +31,11 @@ class PaymentRefundIntegrationTest {
 
     private static final String BASE_URL = "/api/payments";
 
-    private static final String MERCHANT_A =
-            "550e8400-e29b-41d4-a716-446655440000";
+    private static final String MERCHANT_A = "550e8400-e29b-41d4-a716-446655440000";
 
-    private static final String MERCHANT_B =
-            "550e8400-e29b-41d4-a716-446655440001";
+    private static final String MERCHANT_B = "550e8400-e29b-41d4-a716-446655440001";
 
-    private static final String USER_ID =
-            "11111111-1111-4111-8111-111111111111";
+    private static final String USER_ID = "11111111-1111-4111-8111-111111111111";
 
     @Autowired
     private MockMvc mockMvc;
@@ -59,8 +52,7 @@ class PaymentRefundIntegrationTest {
     }
 
     // Create a payment owned by Merchant A.
-    private String createPayment(String method, String amount)
-            throws Exception {
+    private String createPayment(String method, String amount) throws Exception {
 
         String body = """
                 {
@@ -71,31 +63,16 @@ class PaymentRefundIntegrationTest {
                 }
                 """.formatted(amount, method, newKey());
 
-        MvcResult result = mockMvc.perform(
-                        post(BASE_URL)
-                                .with(jwt()
-                                        .jwt(token -> token
-                                                .claim("userId", USER_ID)
-                                                .claim("merchantId", MERCHANT_A)
-                                                .claim("role", "MERCHANT_ADMIN"))
-                                        .authorities(
-                                                new SimpleGrantedAuthority(
-                                                        "PAYMENT_CREATE")))
-                                .header("Idempotency-Key", newKey())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(body))
-                .andExpect(status().isCreated())
-                .andReturn();
+        MvcResult result = mockMvc.perform(post(BASE_URL).with(jwt().jwt(token -> token.claim("userId", USER_ID)
+                                .claim("merchantId", MERCHANT_A).claim("role", "MERCHANT_ADMIN"))
+                        .authorities(new SimpleGrantedAuthority("PAYMENT_CREATE"))).header("Idempotency-Key", newKey())
+                .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isCreated()).andReturn();
 
-        return objectMapper
-                .readTree(result.getResponse().getContentAsString())
-                .get("paymentId")
-                .asString();
+        return objectMapper.readTree(result.getResponse().getContentAsString()).get("paymentId").asString();
     }
 
     // Confirm a payment using successful simulated credentials.
-    private String capturePayment(String method, String amount)
-            throws Exception {
+    private String capturePayment(String method, String amount) throws Exception {
 
         String paymentId = createPayment(method, amount);
 
@@ -122,93 +99,49 @@ class PaymentRefundIntegrationTest {
                     """;
         }
 
-        mockMvc.perform(
-                        post(BASE_URL + "/" + paymentId + "/confirm")
-                                .with(jwt()
-                                        .jwt(token -> token
-                                                .claim("userId", USER_ID)
-                                                .claim("merchantId", MERCHANT_A)
-                                                .claim("role", "MERCHANT_ADMIN"))
-                                        .authorities(
-                                                new SimpleGrantedAuthority(
-                                                        "PAYMENT_CREATE")))
-                                .header("Idempotency-Key", newKey())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(body))
-                .andExpect(status().isOk())
+        mockMvc.perform(post(BASE_URL + "/" + paymentId + "/confirm").with(jwt().jwt(token -> token.claim("userId",
+                                                USER_ID)
+                                        .claim("merchantId", MERCHANT_A).claim("role", "MERCHANT_ADMIN"))
+                                .authorities(new SimpleGrantedAuthority("PAYMENT_CREATE"))).header("Idempotency-Key",
+                                newKey())
+                        .contentType(MediaType.APPLICATION_JSON).content(body)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.status").value("CAPTURED"));
 
         return paymentId;
     }
 
     // Execute an authenticated refund request.
-    private MvcResult refund(
-            String paymentId,
-            String amount,
-            String key
-    ) throws Exception {
+    private MvcResult refund(String paymentId, String amount, String key) throws Exception {
 
-        return mockMvc.perform(
-                        post(BASE_URL + "/" + paymentId + "/refund")
-                                .with(jwt()
-                                        .jwt(token -> token
-                                                .claim("userId", USER_ID)
-                                                .claim("merchantId", MERCHANT_A)
-                                                .claim("role", "MERCHANT_ADMIN"))
-                                        .authorities(
-                                                new SimpleGrantedAuthority(
-                                                        "REFUND_CREATE")))
-                                .header("Idempotency-Key", key)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("""
-                                        {"amount": %s}
-                                        """.formatted(amount)))
-                .andReturn();
+        return mockMvc.perform(post(BASE_URL + "/" + paymentId + "/refund").with(jwt().jwt(token -> token.claim(
+                "userId", USER_ID)
+                                .claim("merchantId", MERCHANT_A).claim("role", "MERCHANT_ADMIN"))
+                        .authorities(new SimpleGrantedAuthority("REFUND_CREATE"))).header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"amount": %s}
+                        """.formatted(amount))).andReturn();
     }
 
     // Verify a monetary field without scale-sensitive comparison.
-    private void assertMoney(
-            MvcResult result,
-            String field,
-            String expected
-    ) throws Exception {
+    private void assertMoney(MvcResult result, String field, String expected) throws Exception {
 
-        String actual = objectMapper
-                .readTree(result.getResponse().getContentAsString())
-                .get(field)
-                .asString();
+        String actual = objectMapper.readTree(result.getResponse().getContentAsString()).get(field).asString();
 
-        assertEquals(
-                0,
-                new BigDecimal(expected)
-                        .compareTo(new BigDecimal(actual))
-        );
+        assertEquals(0, new BigDecimal(expected).compareTo(new BigDecimal(actual)));
     }
 
-    private void assertField(
-            MvcResult result,
-            String field,
-            String expected
-    ) throws Exception {
+    private void assertField(MvcResult result, String field, String expected) throws Exception {
 
-        assertEquals(
-                expected,
-                objectMapper
-                        .readTree(result.getResponse().getContentAsString())
-                        .get(field)
-                        .asString()
-        );
+        assertEquals(expected, objectMapper.readTree(result.getResponse().getContentAsString()).get(field).asString());
     }
 
     @ParameterizedTest
     @ValueSource(strings = {"CARD", "UPI"})
-    void shouldCompleteFullRefundWithoutReversingFee(String method)
-            throws Exception {
+    void shouldCompleteFullRefundWithoutReversingFee(String method) throws Exception {
 
         String paymentId = capturePayment(method, "1000.00");
 
-        MvcResult result = refund(
-                paymentId, "1000.00", newKey());
+        MvcResult result = refund(paymentId, "1000.00", newKey());
 
         assertEquals(200, result.getResponse().getStatus());
 
@@ -221,13 +154,11 @@ class PaymentRefundIntegrationTest {
     }
 
     @Test
-    void shouldCompletePartialRefundWithoutReversingFee()
-            throws Exception {
+    void shouldCompletePartialRefundWithoutReversingFee() throws Exception {
 
         String paymentId = capturePayment("CARD", "1000.00");
 
-        MvcResult result = refund(
-                paymentId, "400.00", newKey());
+        MvcResult result = refund(paymentId, "400.00", newKey());
 
         assertEquals(200, result.getResponse().getStatus());
 
@@ -240,8 +171,7 @@ class PaymentRefundIntegrationTest {
     }
 
     @Test
-    void shouldCompleteMultiplePartialRefunds()
-            throws Exception {
+    void shouldCompleteMultiplePartialRefunds() throws Exception {
 
         String paymentId = capturePayment("CARD", "1000.00");
 
@@ -268,13 +198,11 @@ class PaymentRefundIntegrationTest {
 
         String paymentId = capturePayment("CARD", "1000.00");
 
-        MvcResult first = refund(
-                paymentId, "700.00", newKey());
+        MvcResult first = refund(paymentId, "700.00", newKey());
 
         assertEquals(200, first.getResponse().getStatus());
 
-        MvcResult result = refund(
-                paymentId, "400.00", newKey());
+        MvcResult result = refund(paymentId, "400.00", newKey());
 
         assertEquals(409, result.getResponse().getStatus());
 
@@ -282,8 +210,7 @@ class PaymentRefundIntegrationTest {
     }
 
     @Test
-    void shouldReturnOriginalResponseForDuplicateRefund()
-            throws Exception {
+    void shouldReturnOriginalResponseForDuplicateRefund() throws Exception {
 
         String paymentId = capturePayment("CARD", "1000.00");
         String key = newKey();
@@ -294,19 +221,11 @@ class PaymentRefundIntegrationTest {
         assertEquals(200, first.getResponse().getStatus());
         assertEquals(200, second.getResponse().getStatus());
 
-        assertEquals(
-                objectMapper.readTree(
-                        first.getResponse().getContentAsString()),
-                objectMapper.readTree(
-                        second.getResponse().getContentAsString())
-        );
+        assertEquals(objectMapper.readTree(first.getResponse()
+                .getContentAsString()), objectMapper.readTree(second.getResponse().getContentAsString()));
 
-        assertEquals(
-                0,
-                new BigDecimal("400.00").compareTo(
-                        refundRepository.sumRefundedAmount(
-                                UUID.fromString(paymentId)))
-        );
+        assertEquals(0,
+                new BigDecimal("400.00").compareTo(refundRepository.sumRefundedAmount(UUID.fromString(paymentId))));
     }
 
     @Test
@@ -331,13 +250,11 @@ class PaymentRefundIntegrationTest {
 
         String paymentId = capturePayment("CARD", "1000.00");
 
-        MvcResult first = refund(
-                paymentId, "1000.00", newKey());
+        MvcResult first = refund(paymentId, "1000.00", newKey());
 
         assertEquals(200, first.getResponse().getStatus());
 
-        MvcResult result = refund(
-                paymentId, "100.00", newKey());
+        MvcResult result = refund(paymentId, "100.00", newKey());
 
         assertEquals(409, result.getResponse().getStatus());
 
@@ -349,8 +266,7 @@ class PaymentRefundIntegrationTest {
 
         String paymentId = createPayment("CARD", "1000.00");
 
-        MvcResult result = refund(
-                paymentId, "100.00", newKey());
+        MvcResult result = refund(paymentId, "100.00", newKey());
 
         assertEquals(409, result.getResponse().getStatus());
 
@@ -359,8 +275,7 @@ class PaymentRefundIntegrationTest {
 
     @ParameterizedTest
     @ValueSource(strings = {"0", "-100", "0.001", "null"})
-    void shouldRejectInvalidRefundAmount(String amount)
-            throws Exception {
+    void shouldRejectInvalidRefundAmount(String amount) throws Exception {
 
         String paymentId = capturePayment("CARD", "1000.00");
 
@@ -376,8 +291,7 @@ class PaymentRefundIntegrationTest {
 
         for (int i = 0; i < 4; i++) {
 
-            MvcResult result = refund(
-                    paymentId, "0.25", newKey());
+            MvcResult result = refund(paymentId, "0.25", newKey());
 
             assertEquals(200, result.getResponse().getStatus());
 
@@ -390,12 +304,7 @@ class PaymentRefundIntegrationTest {
             }
         }
 
-        assertEquals(
-                0,
-                BigDecimal.ONE.compareTo(
-                        refundRepository.sumRefundedAmount(
-                                UUID.fromString(paymentId)))
-        );
+        assertEquals(0, BigDecimal.ONE.compareTo(refundRepository.sumRefundedAmount(UUID.fromString(paymentId))));
     }
 
     @Test
@@ -403,24 +312,13 @@ class PaymentRefundIntegrationTest {
 
         String paymentId = capturePayment("CARD", "1000.00");
 
-        mockMvc.perform(
-                        post(BASE_URL + "/" + paymentId + "/refund")
-                                .with(jwt()
-                                        .jwt(token -> token
-                                                .claim("userId", USER_ID)
-                                                .claim("merchantId", MERCHANT_B)
-                                                .claim("role", "MERCHANT_ADMIN"))
-                                        .authorities(
-                                                new SimpleGrantedAuthority(
-                                                        "REFUND_CREATE")))
-                                .header("Idempotency-Key", newKey())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("""
-                                        {"amount": 100.00}
-                                        """))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.code")
-                        .value("PAYMENT_NOT_FOUND"));
+        mockMvc.perform(post(BASE_URL + "/" + paymentId + "/refund").with(jwt().jwt(token -> token.claim("userId",
+                                        USER_ID)
+                                .claim("merchantId", MERCHANT_B).claim("role", "MERCHANT_ADMIN"))
+                        .authorities(new SimpleGrantedAuthority("REFUND_CREATE"))).header("Idempotency-Key", newKey())
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"amount": 100.00}
+                        """)).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("PAYMENT_NOT_FOUND"));
     }
 
     @Test
@@ -428,40 +326,26 @@ class PaymentRefundIntegrationTest {
 
         String paymentId = capturePayment("CARD", "1000.00");
 
-        mockMvc.perform(
-                        post(BASE_URL + "/" + paymentId + "/refund")
-                                .with(jwt()
-                                        .jwt(token -> token
-                                                .claim("userId", USER_ID)
-                                                .claim("merchantId", MERCHANT_A)
-                                                .claim("role", "MERCHANT_STAFF"))
-                                        .authorities(
-                                                new SimpleGrantedAuthority(
-                                                        "PAYMENT_READ")))
-                                .header("Idempotency-Key", newKey())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("""
-                                        {"amount": 100.00}
-                                        """))
-                .andExpect(status().isForbidden());
+        mockMvc.perform(post(BASE_URL + "/" + paymentId + "/refund").with(jwt().jwt(token -> token.claim("userId",
+                                        USER_ID)
+                                .claim("merchantId", MERCHANT_A).claim("role", "MERCHANT_STAFF"))
+                        .authorities(new SimpleGrantedAuthority("PAYMENT_READ"))).header("Idempotency-Key", newKey())
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"amount": 100.00}
+                        """)).andExpect(status().isForbidden());
     }
 
     @Test
     void shouldRejectUnauthenticatedRefund() throws Exception {
 
-        mockMvc.perform(
-                        post(BASE_URL + "/" + newKey() + "/refund")
-                                .header("Idempotency-Key", newKey())
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content("""
-                                        {"amount": 100.00}
-                                        """))
-                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post(BASE_URL + "/" + newKey() + "/refund").header("Idempotency-Key", newKey())
+                .contentType(MediaType.APPLICATION_JSON).content("""
+                        {"amount": 100.00}
+                        """)).andExpect(status().isUnauthorized());
     }
 
     @Test
-    void shouldPreventConcurrentExcessiveRefunds()
-            throws Exception {
+    void shouldPreventConcurrentExcessiveRefunds() throws Exception {
 
         String paymentId = capturePayment("CARD", "1000.00");
 
@@ -505,20 +389,14 @@ class PaymentRefundIntegrationTest {
             int secondStatus = secondResult.getResponse().getStatus();
 
             // Exactly one refund must succeed.
-            assertTrue(
-                    (firstStatus == 200 && secondStatus == 409)
-                            || (firstStatus == 409 && secondStatus == 200),
-                    "Expected one successful refund and one conflict."
-            );
+            assertTrue((firstStatus == 200 && secondStatus == 409) || (firstStatus == 409 && secondStatus == 200),
+                    "Expected one successful refund and one conflict.");
 
-            MvcResult successful =
-                    firstStatus == 200 ? firstResult : secondResult;
+            MvcResult successful = firstStatus == 200 ? firstResult : secondResult;
 
-            MvcResult rejected =
-                    firstStatus == 409 ? firstResult : secondResult;
+            MvcResult rejected = firstStatus == 409 ? firstResult : secondResult;
 
-            String code = objectMapper.readTree(rejected.getResponse().getContentAsString())
-                    .get("code").asString();
+            String code = objectMapper.readTree(rejected.getResponse().getContentAsString()).get("code").asString();
             assertTrue("REFUND_AMOUNT_EXCEEDED".equals(code) || "REFUND_PENDING".equals(code));
 
             assertMoney(successful, "fee", "0.00");
@@ -526,13 +404,9 @@ class PaymentRefundIntegrationTest {
             assertMoney(successful, "remainingRefundableAmount", "300.00");
 
             // Verify the actual persisted refund total.
-            BigDecimal total = refundRepository.sumRefundedAmount(
-                    UUID.fromString(paymentId));
+            BigDecimal total = refundRepository.sumRefundedAmount(UUID.fromString(paymentId));
 
-            assertEquals(
-                    0,
-                    new BigDecimal("700.00").compareTo(total)
-            );
+            assertEquals(0, new BigDecimal("700.00").compareTo(total));
 
         } finally {
             executor.shutdownNow();
