@@ -6,9 +6,7 @@ import com.paylite.ledger.mapper.LedgerApiMapper;
 import com.paylite.ledger.security.LedgerAuthorization;
 import com.paylite.ledger.security.CurrentUserProvider;
 import com.paylite.ledger.service.BalanceService;
-
 import lombok.RequiredArgsConstructor;
-
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;

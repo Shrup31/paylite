@@ -9,8 +9,6 @@ from fastapi.testclient import TestClient
 import httpx
 import pytest
 
-from app.agent.agent import PayLiteAgent
-from app.agent.conversation_manager import InMemoryConversationManager
 from app.agent.tool_selector import AgentDecision
 from app.auth.auth_context import (
     DEV_TEST_MERCHANT_ID,
@@ -25,10 +23,7 @@ from app.clients.ledger_client import MockLedgerClient, RestLedgerClient
 from app.clients.payment_client import MockPaymentClient, RestPaymentClient
 from app.config.settings import Settings
 from app.main import create_app
-from app.mcp.client import PayLiteMCPClient
 from app.mcp.dependencies import MCPDependencies
-from app.mcp.server import create_mcp_server
-from app.services.chat_service import ChatService
 from tests.auth_helpers import generate_rsa_keypair, issue_test_jwt, write_public_pem
 from tests.mcp_helpers import MERCHANT_2_ID, StubQueryService
 
@@ -317,23 +312,19 @@ def test_rest_mode_get_balance_uses_jwt_merchant_and_forwards_token(tmp_path: Pa
             ledger_client=RestLedgerClient(rest_settings.resolved_ledger_service_base_url, http_client=l_http),
             auth_provider=auth_provider,
         )
-        server = create_mcp_server(deps=deps)
-        mcp_client = PayLiteMCPClient(transport="in_memory", server=server)
-        conv_manager = InMemoryConversationManager(history_limit=20)
         llm = SequenceLLM(
             [
                 AgentDecision(action="tool_call", tool_name="get_balance", arguments={"currency": "INR"}),
                 AgentDecision(action="final_response", response="Your INR balance is 4137.00."),
             ]
         )
-        agent = PayLiteAgent(llm_client=llm, mcp_client=mcp_client, conversation_manager=conv_manager)
-        chat_service = ChatService(agent=agent, conversation_manager=conv_manager, auth_provider=auth_provider)
+        service = StubQueryService()
+        service.llm_client = llm
         app = create_app(
             settings=rest_settings,
             warmup=False,
-            query_service=StubQueryService(),
+            query_service=service,
             mcp_dependencies=deps,
-            chat_service=chat_service,
         )
 
         m2_tok = issue_test_jwt(
