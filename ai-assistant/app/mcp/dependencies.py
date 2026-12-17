@@ -3,7 +3,11 @@
 import threading
 from typing import TYPE_CHECKING
 
-from app.auth.auth_context import AuthContextProvider, DevAuthContextProvider
+from app.auth.auth_context import (
+    AuthContextProvider,
+    DevAuthContextProvider,
+    RequestScopedAuthContextProvider,
+)
 from app.clients.factory import get_ledger_client, get_payment_client
 from app.clients.ledger_client import LedgerClient
 from app.clients.payment_client import PaymentClient
@@ -36,7 +40,14 @@ class MCPDependencies:
         self._query_service_lock = threading.Lock()
         self.payment_client = payment_client or get_payment_client(self.settings)
         self.ledger_client = ledger_client or get_ledger_client(self.settings)
-        self.auth_provider = auth_provider or DevAuthContextProvider()
+        if auth_provider is not None:
+            self.auth_provider = auth_provider
+        elif self.settings.is_dev_mock_auth_enabled:
+            self.auth_provider = RequestScopedAuthContextProvider(
+                fallback=DevAuthContextProvider()
+            )
+        else:
+            self.auth_provider = RequestScopedAuthContextProvider()
         self.confirmation_service = (
             confirmation_service or InMemoryRefundConfirmationService()
         )

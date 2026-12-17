@@ -91,7 +91,7 @@ class MockLedgerClient(LedgerClient):
 
         for raw_account in dataset.get("accounts", []):
             if (
-                UUID(str(raw_account["merchant_id"])) == requesting_merchant_id
+                UUID(str(raw_account["merchant_id"]).strip()) == requesting_merchant_id
                 and str(raw_account["currency"]).strip().upper() == target_currency
             ):
                 balance = MerchantBalance.model_validate(raw_account)
@@ -196,7 +196,7 @@ class RestLedgerClient(LedgerClient):
     def __init__(
         self,
         base_url: str,
-        timeout: float = 10.0,
+        timeout: float | httpx.Timeout = 10.0,
         *,
         http_client: httpx.Client | None = None,
     ) -> None:
@@ -259,6 +259,7 @@ class RestLedgerClient(LedgerClient):
                 headers=headers,
                 params={"page": page_num, "size": 100, "sort": "createdAt,desc"},
                 correlation_id=correlation_id,
+                downstream_service="ledger",
             )
             content = payload.get("content")
             if not isinstance(content, list):
@@ -333,6 +334,7 @@ class RestLedgerClient(LedgerClient):
             path=f"/api/v1/ledger/accounts/{account_id}/balance",
             headers=headers,
             correlation_id=corr_id,
+            downstream_service="ledger",
             not_found_error_factory=lambda detail, cid: LedgerAccountNotFoundError(
                 detail or f"No {target_currency} ledger account exists.",
                 correlation_id=cid,
@@ -411,6 +413,7 @@ class RestLedgerClient(LedgerClient):
                 headers=headers,
                 params={"page": 0, "size": 100, "sort": "createdAt,desc"},
                 correlation_id=corr_id,
+                downstream_service="ledger",
                 not_found_error_factory=lambda detail, cid: LedgerAccountNotFoundError(
                     detail or f"Ledger account '{account_id}' not found.",
                     correlation_id=cid,

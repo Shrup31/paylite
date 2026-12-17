@@ -4,7 +4,7 @@ import logging
 
 from fastapi import Depends, HTTPException, Request, status
 
-from app.auth.auth_context import AuthContext
+from app.auth.auth_context import AuthContext, DevAuthContextProvider
 from app.auth.jwt_handler import (
     JWTAuthenticationError,
     JWTConfigurationError,
@@ -76,13 +76,26 @@ def get_current_user(
     return user
 
 
-def get_current_auth_context(
-    request: Request,
-    current_user: AuthenticatedUser = Depends(get_current_user),
-) -> AuthContext:
-    """Return request-scoped `AuthContext` bound to the verified JWT and original token."""
+def get_current_auth_context(request: Request) -> AuthContext:
+    """Return request-scoped `AuthContext` using verified JWT in REST/JWT mode or `DevAuthContextProvider` in local mock mode."""
+    existing = getattr(request.state, "auth_context", None)
+    if isinstance(existing, AuthContext):
+        return existing
+
+    settings = getattr(request.app.state, "settings", None) or get_settings()
+    if settings.is_dev_mock_auth_enabled:
+        provider = getattr(request.app.state, "dev_auth_provider", None)
+        if not isinstance(provider, DevAuthContextProvider):
+            provider = DevAuthContextProvider()
+            request.app.state.dev_auth_provider = provider
+        dev_ctx = provider.get_current_auth_context()
+        request.state.auth_context = dev_ctx
+        return dev_ctx
+
+    token = get_bearer_token(request)
+    current_user = get_current_user(request, token=token)
     ctx = getattr(request.state, "auth_context", None)
     if isinstance(ctx, AuthContext):
         return ctx
-    return current_user.to_auth_context()
+    return current_user.to_auth_context(access_token=token)
 

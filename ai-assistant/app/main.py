@@ -10,7 +10,7 @@ from app.agent.agent import PayLiteAgent
 from app.agent.conversation_manager import InMemoryConversationManager
 from app.api.chat import router as chat_router
 from app.api.rag import router as rag_router
-from app.auth.auth_context import RequestScopedAuthContextProvider
+from app.auth.auth_context import DevAuthContextProvider, RequestScopedAuthContextProvider
 from app.auth.jwt_handler import JWTConfigurationError, JWTVerifier
 from app.clients.base import correlation_id_scope
 from app.config.settings import Settings, get_settings
@@ -35,6 +35,20 @@ def create_app(
 ) -> FastAPI:
     """Construct and configure the PayLite AI Assistant FastAPI application."""
     resolved_settings = settings or get_settings()
+    for _backend_var, _backend_val in (
+        ("PAYMENT_BACKEND", resolved_settings.payment_backend),
+        ("LEDGER_BACKEND", resolved_settings.ledger_backend),
+        ("INVOICE_BACKEND", resolved_settings.invoice_backend),
+    ):
+        if str(_backend_val).strip().lower() not in {"mock", "rest"}:
+            raise ValueError(
+                f"Invalid {_backend_var}='{_backend_val}'. Expected 'mock' or 'rest'."
+            )
+    use_dev_mock_auth = resolved_settings.is_dev_mock_auth_enabled
+    dev_auth_provider: DevAuthContextProvider | None = (
+        DevAuthContextProvider() if use_dev_mock_auth else None
+    )
+
     if mcp_dependencies is not None:
         deps = mcp_dependencies
         if not isinstance(deps.auth_provider, RequestScopedAuthContextProvider):
@@ -43,11 +57,19 @@ def create_app(
         deps = MCPDependencies(
             settings=resolved_settings,
             query_service=query_service,
-            auth_provider=RequestScopedAuthContextProvider(),
+            auth_provider=RequestScopedAuthContextProvider(fallback=dev_auth_provider),
         )
 
     resolved_jwt_verifier = jwt_verifier
-    if resolved_jwt_verifier is None:
+    if use_dev_mock_auth:
+        dev_ctx = dev_auth_provider.get_current_auth_context() if dev_auth_provider else None
+        logger.info(
+            "Authentication mode: mock development mode (DevAuthContextProvider, merchant_id=%s). "
+            "JWT verification bypassed for local mock execution.",
+            dev_ctx.merchant_id if dev_ctx else None,
+        )
+    elif resolved_jwt_verifier is None:
+        logger.info("Authentication mode: RS256 JWT mode (Module 1 Bearer verification required).")
         has_key_config = (
             resolved_settings.resolved_jwt_public_key_path is not None
             or resolved_settings.normalized_jwt_public_key_pem is not None
@@ -117,6 +139,8 @@ def create_app(
 
         application.state.settings = resolved_settings
         application.state.jwt_verifier = resolved_jwt_verifier
+        application.state.dev_auth_provider = dev_auth_provider
+        application.state.auth_mode = "mock_dev" if use_dev_mock_auth else "jwt"
         application.state.query_service = service
         application.state.mcp_dependencies = deps
         application.state.mcp_server = mcp_server
@@ -151,6 +175,8 @@ def create_app(
     )
     application.state.settings = resolved_settings
     application.state.jwt_verifier = resolved_jwt_verifier
+    application.state.dev_auth_provider = dev_auth_provider
+    application.state.auth_mode = "mock_dev" if use_dev_mock_auth else "jwt"
 
     @application.middleware("http")
     async def correlation_id_middleware(request: Request, call_next):
