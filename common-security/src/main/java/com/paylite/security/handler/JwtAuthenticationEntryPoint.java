@@ -1,16 +1,14 @@
 package com.paylite.security.handler;
 
+import java.util.UUID;
+import java.io.IOException;
+import org.jspecify.annotations.NonNull;
+import org.springframework.http.MediaType;
+import org.springframework.http.HttpHeaders;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-
-import org.jspecify.annotations.NonNull;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.web.AuthenticationEntryPoint;
-
-import java.io.IOException;
-import java.util.UUID;
 
 public class JwtAuthenticationEntryPoint implements AuthenticationEntryPoint {
 
@@ -23,13 +21,11 @@ public class JwtAuthenticationEntryPoint implements AuthenticationEntryPoint {
 
         String correlationId = response.getHeader("X-Correlation-Id");
 
-        if (correlationId == null
-                || !correlationId.matches("[A-Za-z0-9._-]{1,64}")) {
+        if (correlationId == null || !correlationId.matches("[A-Za-z0-9._-]{1,64}")) {
             correlationId = request.getHeader("X-Correlation-Id");
         }
 
-        if (correlationId == null
-                || !correlationId.matches("[A-Za-z0-9._-]{1,64}")) {
+        if (correlationId == null || !correlationId.matches("[A-Za-z0-9._-]{1,64}")) {
             correlationId = UUID.randomUUID().toString();
         }
 

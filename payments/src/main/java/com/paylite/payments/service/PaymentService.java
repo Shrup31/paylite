@@ -8,163 +8,106 @@ import com.paylite.payments.entity.PaymentStatus;
 import com.paylite.payments.exception.PaymentException;
 import com.paylite.payments.repository.PaymentRepository;
 import com.paylite.payments.util.RequestFingerprint;
-
-import org.springframework.stereotype.Service;//registers class as service
-import org.springframework.transaction.PlatformTransactionManager;//manages transAction creation,commit,rollblack
-import org.springframework.transaction.TransactionDefinition;//define transaction behaviour
-import org.springframework.transaction.support.TransactionTemplate;
-
 import java.math.BigDecimal;
-import java.time.Clock;
-import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class PaymentService {
-    //Using Transaction template for ACID
-    private final PaymentRepository paymentRepository;
-    private final IdempotencyService idempotencyService;
-    private final Clock clock;
-    private final TransactionTemplate transactionTemplate;
-    //DI
-    public PaymentService(
-            PaymentRepository paymentRepository,
-            IdempotencyService idempotencyService,
-            Clock clock,
-            PlatformTransactionManager transactionManager
-    ) {
-        this.paymentRepository = paymentRepository;
-        this.idempotencyService = idempotencyService;
-        this.clock = clock;
 
-        this.transactionTemplate =
-                new TransactionTemplate(transactionManager);
+  private final PaymentRepository paymentRepository;
+  private final IdempotencyService idempotencyService;
+  private final TransactionTemplate transactionTemplate;
 
-        this.transactionTemplate.setPropagationBehavior(
-                TransactionDefinition.PROPAGATION_REQUIRES_NEW
-        );
+  /**
+   * Initializes payment dependencies and transaction management.
+   */
+  public PaymentService(PaymentRepository paymentRepository, IdempotencyService idempotencyService,
+      PlatformTransactionManager transactionManager) {
+    this.paymentRepository = paymentRepository;
+    this.idempotencyService = idempotencyService;
+
+    this.transactionTemplate = new TransactionTemplate(transactionManager);
+    this.transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+  }
+
+  /**
+   * Initiates a payment and safely handles concurrent requests.
+   */
+  public CreatePaymentResponse createPayment(UUID merchantId, CreatePaymentRequest request, String idempotencyKey) {
+    String fingerprint = RequestFingerprint.forInitiation(request);
+
+    try {
+      return transactionTemplate.execute(status ->
+          initiatePayment(merchantId, request, idempotencyKey, fingerprint));
+
+    } catch (PaymentException exception) {
+
+      if (!"IDEMPOTENCY_CONFLICT".equals(exception.getCode())) {
+        throw exception;
+      }
+
+      // Retrieve the winning response after rollback.
+      return transactionTemplate.execute(status ->
+          findExistingResponse(merchantId, idempotencyKey, fingerprint).orElseThrow(() -> exception));
+    }
+  }
+
+  // Create the payment and idempotency record atomically.
+  private CreatePaymentResponse initiatePayment(UUID merchantId, CreatePaymentRequest request, String idempotencyKey,
+      String fingerprint) {
+    Optional<CreatePaymentResponse> existingResponse = findExistingResponse(merchantId, idempotencyKey,
+        fingerprint);
+
+    if (existingResponse.isPresent()) {
+      return existingResponse.get();
     }
 
-    // Initiate a payment and safely handle concurrent requests.
-    public CreatePaymentResponse createPayment(
-            UUID merchantId,
-            CreatePaymentRequest request,
-            String idempotencyKey
-    ) {
-        String fingerprint =
-                RequestFingerprint.forInitiation(request);
+    Payment payment = new Payment();
 
-        try {
-            return transactionTemplate.execute(status ->
-                    initiatePayment(
-                            merchantId,
-                            request,
-                            idempotencyKey,
-                            fingerprint
-                    )
-            );
+    payment.setMerchantId(merchantId);
+    payment.setAmount(request.getAmount());
+    payment.setCurrency(request.getCurrency());
+    payment.setMethod(request.getMethod());
+    payment.setMerchantReference(request.getMerchantReference());
 
-        } catch (PaymentException exception) {
+    payment.setStatus(PaymentStatus.CREATED);
+    payment.setFee(BigDecimal.ZERO.setScale(2));
 
-            if (!"IDEMPOTENCY_CONFLICT".equals(
-                    exception.getCode())) {
-                throw exception;
-            }
+    Payment savedPayment = paymentRepository.saveAndFlush(payment);
 
-            // Retrieve the winning response after rollback.
-            return transactionTemplate.execute(status ->
-                    findExistingResponse(
-                            merchantId,
-                            idempotencyKey,
-                            fingerprint
-                    ).orElseThrow(() -> exception)
-            );
-        }
-    }
-    //private helper class
-    // Create the payment and idempotency record atomically.
-    private CreatePaymentResponse initiatePayment(
-            UUID merchantId,
-            CreatePaymentRequest request,
-            String idempotencyKey,
-            String fingerprint
-    ) {
-        Optional<CreatePaymentResponse> existingResponse =
-                findExistingResponse(
-                        merchantId,
-                        idempotencyKey,
-                        fingerprint
-                );
+    CreatePaymentResponse response = toResponse(savedPayment);
 
-        if (existingResponse.isPresent()) {
-            return existingResponse.get();
-        }
+    // Store the original response in the same transaction.
+    idempotencyService.saveResponse(idempotencyKey, IdempotencyOperation.INITIATE, savedPayment, fingerprint,
+        response, 201);
 
-        Payment payment = new Payment();
+    return response;
+  }
 
-        payment.setMerchantId(merchantId);
-        payment.setAmount(request.getAmount());
-        payment.setCurrency(request.getCurrency());
-        payment.setMethod(request.getMethod());
-        payment.setMerchantReference(
-                request.getMerchantReference()
-        );
+  // Retrieve a completed response within the merchant's scope.
+  private Optional<CreatePaymentResponse> findExistingResponse(UUID merchantId, String idempotencyKey,
+      String fingerprint) {
+    return idempotencyService.findExistingResponse(merchantId, idempotencyKey, IdempotencyOperation.INITIATE,
+        fingerprint, CreatePaymentResponse.class);
+  }
 
-        payment.setStatus(PaymentStatus.CREATED);
-        payment.setFee(BigDecimal.ZERO.setScale(2));
-        payment.setCreatedAt(Instant.now(clock));
+  // Convert the payment entity into its response DTO.
+  private CreatePaymentResponse toResponse(Payment payment) {
+    CreatePaymentResponse response = new CreatePaymentResponse();
 
-        Payment savedPayment =
-                paymentRepository.save(payment);
+    response.setPaymentId(payment.getId());
+    response.setAmount(payment.getAmount());
+    response.setCurrency(payment.getCurrency());
+    response.setMethod(payment.getMethod());
+    response.setMerchantReference(payment.getMerchantReference());
+    response.setStatus(payment.getStatus());
+    response.setCreatedAt(payment.getCreatedAt());
 
-        CreatePaymentResponse response =
-                toResponse(savedPayment);
-
-        // Store the original response in the same transaction.
-        idempotencyService.saveResponse(
-                idempotencyKey,
-                IdempotencyOperation.INITIATE,
-                savedPayment,
-                fingerprint,
-                response,
-                201
-        );
-
-        return response;
-    }
-
-    // Retrieve a completed response within the merchant's scope.
-    private Optional<CreatePaymentResponse> findExistingResponse(
-            UUID merchantId,
-            String idempotencyKey,
-            String fingerprint
-    ) {
-        return idempotencyService.findExistingResponse(
-                merchantId,
-                idempotencyKey,
-                IdempotencyOperation.INITIATE,
-                fingerprint,
-                CreatePaymentResponse.class
-        );
-    }
-
-    // Convert the payment entity into its response DTO.
-    private CreatePaymentResponse toResponse(Payment payment) {
-
-        CreatePaymentResponse response =
-                new CreatePaymentResponse();
-
-        response.setPaymentId(payment.getId());
-        response.setAmount(payment.getAmount());
-        response.setCurrency(payment.getCurrency());
-        response.setMethod(payment.getMethod());
-        response.setMerchantReference(
-                payment.getMerchantReference()
-        );
-        response.setStatus(payment.getStatus());
-        response.setCreatedAt(payment.getCreatedAt());
-
-        return response;
-    }
+    return response;
+  }
 }

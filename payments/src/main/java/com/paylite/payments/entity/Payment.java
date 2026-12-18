@@ -1,139 +1,135 @@
 package com.paylite.payments.entity;
 
-import jakarta.persistence.*;
-
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
+import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.UpdateTimestamp;
 
 @Entity
 @Table(name = "payments")
 public class Payment {
 
-    @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
-    private UUID id;
+  @Id
+  @GeneratedValue(strategy = GenerationType.UUID)
+  private UUID id;
 
-    // Stores immutable merchant ownership.
-    @Column(name = "merchant_id", nullable = false, updatable = false)
-    private UUID merchantId;
+  // Stores immutable merchant ownership.
+  @Column(name = "merchant_id", nullable = false, updatable = false)
+  private UUID merchantId;
 
-    @Column(nullable = false, precision = 19, scale = 4)
-    private BigDecimal amount;
+  @Column(nullable = false, precision = 19, scale = 4)
+  private BigDecimal amount;
 
-    @Column(nullable = false, length = 3)
-    private String currency;
+  @Column(nullable = false, length = 3)
+  private String currency;
 
-    @Column(nullable = false)
-    private String method;
+  @Column(nullable = false)
+  private String method;
 
-    @Column(nullable = false, length = 100)
-    private String merchantReference;
+  @Column(nullable = false, length = 100)
+  private String merchantReference;
 
-    @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
-    private PaymentStatus status;
+  @Enumerated(EnumType.STRING)
+  @Column(nullable = false)
+  private PaymentStatus status;
 
-    @Column(nullable = false, precision = 19, scale = 4)
-    private BigDecimal fee = BigDecimal.ZERO;
+  @Column(nullable = false, precision = 19, scale = 4)
+  private BigDecimal fee = BigDecimal.ZERO;
 
-    @Column(nullable = false)
-    private Instant createdAt;
+  @CreationTimestamp
+  @Column(nullable = false, updatable = false)
+  private Instant createdAt;
 
-    @Column(name = "updated_at", nullable = false)
-    private Instant updatedAt;
+  @UpdateTimestamp
+  @Column(name = "updated_at", nullable = false)
+  private Instant updatedAt;
 
-    // Initializes the update timestamp when a payment is created.
-    @PrePersist
-    private void initializeUpdatedAt() {
-        if (updatedAt == null) {
-            updatedAt = createdAt;
-        }
-    }
+  public UUID getId() {
+    return id;
+  }
 
-    // Maintains the timestamp whenever the payment changes.
-    @PreUpdate
-    private void refreshUpdatedAt() {
-        updatedAt = Instant.now();
-    }
+  public void setId(UUID id) {
+    this.id = id;
+  }
 
-    public UUID getId() {
-        return id;
-    }
+  public UUID getMerchantId() {
+    return merchantId;
+  }
 
-    public void setId(UUID id) {
-        this.id = id;
-    }
+  public void setMerchantId(UUID merchantId) {
+    this.merchantId = merchantId;
+  }
 
-    public UUID getMerchantId() {
-        return merchantId;
-    }
+  public BigDecimal getAmount() {
+    return amount;
+  }
 
-    public void setMerchantId(UUID merchantId) {
-        this.merchantId = merchantId;
-    }
+  public void setAmount(BigDecimal amount) {
+    this.amount = amount;
+  }
 
-    public BigDecimal getAmount() {
-        return amount;
-    }
+  public String getCurrency() {
+    return currency;
+  }
 
-    public void setAmount(BigDecimal amount) {
-        this.amount = amount;
-    }
+  public void setCurrency(String currency) {
+    this.currency = currency;
+  }
 
-    public String getCurrency() {
-        return currency;
-    }
+  public String getMethod() {
+    return method;
+  }
 
-    public void setCurrency(String currency) {
-        this.currency = currency;
-    }
+  public void setMethod(String method) {
+    this.method = method;
+  }
 
-    public String getMethod() {
-        return method;
-    }
+  public String getMerchantReference() {
+    return merchantReference;
+  }
 
-    public void setMethod(String method) {
-        this.method = method;
-    }
+  public void setMerchantReference(String merchantReference) {
+    this.merchantReference = merchantReference;
+  }
 
-    public String getMerchantReference() {
-        return merchantReference;
-    }
+  public PaymentStatus getStatus() {
+    return status;
+  }
 
-    public void setMerchantReference(String merchantReference) {
-        this.merchantReference = merchantReference;
-    }
+  public void setStatus(PaymentStatus status) {
+    this.status = status;
+  }
 
-    public PaymentStatus getStatus() {
-        return status;
-    }
+  public BigDecimal getFee() {
+    return fee;
+  }
 
-    public void setStatus(PaymentStatus status) {
-        this.status = status;
-    }
+  public void setFee(BigDecimal fee) {
+    this.fee = fee;
+  }
 
-    public BigDecimal getFee() {
-        return fee;
-    }
+  public Instant getCreatedAt() {
+    return createdAt;
+  }
 
-    public void setFee(BigDecimal fee) {
-        this.fee = fee;
-    }
+  public void setCreatedAt(Instant createdAt) {
+    this.createdAt = createdAt;
+  }
 
-    public Instant getCreatedAt() {
-        return createdAt;
-    }
+  public Instant getUpdatedAt() {
+    return updatedAt;
+  }
 
-    public void setCreatedAt(Instant createdAt) {
-        this.createdAt = createdAt;
-    }
-
-    public Instant getUpdatedAt() {
-        return updatedAt;
-    }
-
-    public void setUpdatedAt(Instant updatedAt) {
-        this.updatedAt = updatedAt;
-    }
+  public void setUpdatedAt(Instant updatedAt) {
+    this.updatedAt = updatedAt;
+  }
 }

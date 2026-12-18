@@ -1,1 +1,948 @@
-{"openapi":"3.1.0","info":{"title":"PayLite Payments API","description":"Payment initiation, confirmation, cancellation, history and refunds.","version":"1.0"},"servers":[{"url":"http://localhost:8080","description":"Generated server url"}],"security":[{"bearerAuth":[]}],"paths":{"/api/payments":{"get":{"tags":["payment-controller"],"operationId":"getPaymentHistory","parameters":[{"name":"status","in":"query","required":false,"schema":{"type":"string","enum":["CREATED","AUTHORIZED","CAPTURED","FAILED","CANCELLED","PARTIALLY_REFUNDED","REFUNDED"]}},{"name":"fromDate","in":"query","required":false,"schema":{"type":"string","format":"date-time"}},{"name":"toDate","in":"query","required":false,"schema":{"type":"string","format":"date-time"}},{"name":"minAmount","in":"query","required":false,"schema":{"type":"number"}},{"name":"maxAmount","in":"query","required":false,"schema":{"type":"number"}},{"name":"page","in":"query","required":false,"schema":{"type":"integer","format":"int32","default":0}},{"name":"size","in":"query","required":false,"schema":{"type":"integer","format":"int32","default":20}},{"name":"sortBy","in":"query","required":false,"schema":{"type":"string","default":"createdAt"}},{"name":"sortDirection","in":"query","required":false,"schema":{"type":"string","default":"desc"}}],"responses":{"200":{"description":"OK","content":{"*/*":{"schema":{"$ref":"#/components/schemas/PageResponsePaymentHistoryResponse"}}}}}},"post":{"tags":["payment-controller"],"operationId":"createPayment","parameters":[{"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string"}}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CreatePaymentRequest"}}},"required":true},"responses":{"201":{"description":"Payment created","content":{"*/*":{"schema":{"$ref":"#/components/schemas/CreatePaymentResponse"}}}}}}},"/api/payments/{paymentId}/refund":{"post":{"tags":["payment-controller"],"operationId":"refundPayment","parameters":[{"name":"paymentId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string"}}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/RefundRequest"}}},"required":true},"responses":{"200":{"description":"OK","content":{"*/*":{"schema":{"$ref":"#/components/schemas/RefundResponse"}}}}}}},"/api/payments/{paymentId}/confirm":{"post":{"tags":["payment-controller"],"operationId":"confirmPayment","parameters":[{"name":"paymentId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string"}}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ConfirmPaymentRequest"}}},"required":true},"responses":{"200":{"description":"OK","content":{"*/*":{"schema":{"$ref":"#/components/schemas/ConfirmPaymentResponse"}}}}}}},"/api/payments/{paymentId}/cancel":{"post":{"tags":["payment-controller"],"operationId":"cancelPayment","parameters":[{"name":"paymentId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"200":{"description":"OK","content":{"*/*":{"schema":{"$ref":"#/components/schemas/CancelPaymentResponse"}}}}}}},"/api/internal/payments/invoice/{paymentId}/confirm":{"post":{"tags":["internal-payment-controller"],"operationId":"confirm","parameters":[{"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string"}},{"name":"paymentId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/InvoicePaymentRequest"}}},"required":true},"responses":{"200":{"description":"OK","content":{"*/*":{"schema":{"$ref":"#/components/schemas/InvoicePaymentResponse"}}}}},"security":[{"internalToken":[]}]}},"/api/internal/payments/invoice/initiate":{"post":{"tags":["internal-payment-controller"],"operationId":"initiate","parameters":[{"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string"}}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/InvoiceInitiateRequest"}}},"required":true},"responses":{"201":{"description":"Payment created","content":{"*/*":{"schema":{"$ref":"#/components/schemas/CreatePaymentResponse"}}}}},"security":[{"internalToken":[]}]}},"/api/internal/payments/invoice/confirm":{"post":{"tags":["internal-payment-controller"],"operationId":"pay","parameters":[{"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string"}}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/InvoicePaymentRequest"}}},"required":true},"responses":{"200":{"description":"OK","content":{"*/*":{"schema":{"$ref":"#/components/schemas/InvoicePaymentResponse"}}}}},"security":[{"internalToken":[]}]}},"/api/payments/{paymentId}":{"get":{"tags":["payment-controller"],"operationId":"getPayment","parameters":[{"name":"paymentId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],"responses":{"200":{"description":"OK","content":{"*/*":{"schema":{"$ref":"#/components/schemas/PaymentHistoryResponse"}}}}}}}},"components":{"schemas":{"CreatePaymentRequest":{"type":"object","properties":{"amount":{"type":"number","minimum":0.01},"currency":{"type":"string","minLength":1,"pattern":"INR|USD"},"method":{"type":"string","minLength":1,"pattern":"CARD|UPI"},"merchantReference":{"type":"string","maxLength":100,"minLength":0,"pattern":"^[A-Za-z0-9_-]+$"}},"required":["amount","currency","merchantReference","method"]},"CreatePaymentResponse":{"type":"object","properties":{"paymentId":{"type":"string","format":"uuid"},"amount":{"type":"number"},"currency":{"type":"string"},"method":{"type":"string"},"merchantReference":{"type":"string"},"status":{"type":"string","enum":["CREATED","AUTHORIZED","CAPTURED","FAILED","CANCELLED","PARTIALLY_REFUNDED","REFUNDED"]},"createdAt":{"type":"string","format":"date-time"}}},"RefundRequest":{"type":"object","properties":{"amount":{"type":"number","minimum":0.01}},"required":["amount"]},"RefundResponse":{"type":"object","properties":{"refundId":{"type":"string","format":"uuid"},"paymentId":{"type":"string","format":"uuid"},"amount":{"type":"number"},"currency":{"type":"string"},"fee":{"type":"number"},"netAmount":{"type":"number"},"totalRefundedAmount":{"type":"number"},"remainingRefundableAmount":{"type":"number"},"paymentStatus":{"type":"string","enum":["CREATED","AUTHORIZED","CAPTURED","FAILED","CANCELLED","PARTIALLY_REFUNDED","REFUNDED"]},"createdAt":{"type":"string","format":"date-time"}}},"CardPaymentRequest":{"type":"object","properties":{"number":{"type":"string","minLength":1,"pattern":"\\d{13,19}"},"expiryMonth":{"type":"integer","format":"int32","maximum":12,"minimum":1},"expiryYear":{"type":"integer","format":"int32","minimum":2000},"cvv":{"type":"string","minLength":1,"pattern":"\\d{3,4}"}},"required":["cvv","expiryMonth","expiryYear","number"]},"ConfirmPaymentRequest":{"type":"object","properties":{"card":{"$ref":"#/components/schemas/CardPaymentRequest"},"upi":{"$ref":"#/components/schemas/UpiPaymentRequest"}}},"UpiPaymentRequest":{"type":"object","properties":{"upiId":{"type":"string","minLength":1,"pattern":"^[a-zA-Z0-9._-]+@[a-zA-Z0-9]+$"}},"required":["upiId"]},"ConfirmPaymentResponse":{"type":"object","properties":{"paymentId":{"type":"string","format":"uuid"},"status":{"type":"string","enum":["CREATED","AUTHORIZED","CAPTURED","FAILED","CANCELLED","PARTIALLY_REFUNDED","REFUNDED"]},"amount":{"type":"number"},"currency":{"type":"string"},"method":{"type":"string"},"merchantReference":{"type":"string"},"fee":{"type":"number"},"netAmount":{"type":"number"},"failureReason":{"type":"string"},"confirmedAt":{"type":"string","format":"date-time"}}},"CancelPaymentResponse":{"type":"object","properties":{"paymentId":{"type":"string","format":"uuid"},"status":{"type":"string","enum":["CREATED","AUTHORIZED","CAPTURED","FAILED","CANCELLED","PARTIALLY_REFUNDED","REFUNDED"]}}},"InvoicePaymentRequest":{"type":"object","properties":{"invoiceId":{"type":"string","format":"uuid"},"merchantId":{"type":"string","format":"uuid"},"invoiceNumber":{"type":"string","maxLength":100,"minLength":0,"pattern":"^[A-Za-z0-9_-]+$"},"amount":{"type":"number","minimum":0.01},"currency":{"type":"string","minLength":1,"pattern":"INR|USD"},"method":{"type":"string","minLength":1,"pattern":"CARD|UPI"},"cardNumber":{"type":"string"},"expiryMonth":{"type":"string"},"expiryYear":{"type":"string"},"cvv":{"type":"string"},"upiId":{"type":"string"}},"required":["amount","currency","invoiceId","invoiceNumber","merchantId","method"]},"InvoicePaymentResponse":{"type":"object","properties":{"paymentId":{"type":"string","format":"uuid"},"status":{"type":"string","enum":["CREATED","AUTHORIZED","CAPTURED","FAILED","CANCELLED","PARTIALLY_REFUNDED","REFUNDED"]},"code":{"type":"string"}}},"InvoiceInitiateRequest":{"type":"object","properties":{"invoiceId":{"type":"string","format":"uuid"},"merchantId":{"type":"string","format":"uuid"},"invoiceNumber":{"type":"string","maxLength":100,"minLength":0,"pattern":"^[A-Za-z0-9_-]+$"},"amount":{"type":"number","minimum":0.01},"currency":{"type":"string","minLength":1,"pattern":"INR|USD"},"method":{"type":"string","minLength":1,"pattern":"CARD|UPI"}},"required":["amount","currency","invoiceId","invoiceNumber","merchantId","method"]},"PageResponsePaymentHistoryResponse":{"type":"object","properties":{"content":{"type":"array","items":{"$ref":"#/components/schemas/PaymentHistoryResponse"}},"page":{"type":"integer","format":"int32"},"size":{"type":"integer","format":"int32"},"totalElements":{"type":"integer","format":"int64"},"totalPages":{"type":"integer","format":"int32"},"first":{"type":"boolean"},"last":{"type":"boolean"}}},"PaymentHistoryResponse":{"type":"object","properties":{"paymentId":{"type":"string","format":"uuid"},"merchantReference":{"type":"string"},"amount":{"type":"number"},"currency":{"type":"string"},"method":{"type":"string"},"status":{"type":"string","enum":["CREATED","AUTHORIZED","CAPTURED","FAILED","CANCELLED","PARTIALLY_REFUNDED","REFUNDED"]},"fee":{"type":"number"},"createdAt":{"type":"string","format":"date-time"},"merchantId":{"type":"string","format":"uuid"},"failureReason":{"type":"string"},"cardLastFour":{"type":"string"},"updatedAt":{"type":"string","format":"date-time"}}}},"securitySchemes":{"bearerAuth":{"type":"http","scheme":"bearer","bearerFormat":"JWT"},"internalToken":{"type":"apiKey","name":"X-Internal-Token","in":"header"}}}}
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "PayLite Payments API",
+    "description": "Payment initiation, confirmation, cancellation, history and refunds.",
+    "version": "1.0"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8080",
+      "description": "Generated server url"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/api/payments": {
+      "get": {
+        "tags": [
+          "payment-controller"
+        ],
+        "operationId": "getPaymentHistory",
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "CREATED",
+                "AUTHORIZED",
+                "CAPTURED",
+                "FAILED",
+                "CANCELLED",
+                "PARTIALLY_REFUNDED",
+                "REFUNDED"
+              ]
+            }
+          },
+          {
+            "name": "fromDate",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "toDate",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            }
+          },
+          {
+            "name": "minAmount",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "maxAmount",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 0
+            }
+          },
+          {
+            "name": "size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int32",
+              "default": 20
+            }
+          },
+          {
+            "name": "sortBy",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "createdAt"
+            }
+          },
+          {
+            "name": "sortDirection",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "desc"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/PageResponsePaymentHistoryResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "payment-controller"
+        ],
+        "operationId": "createPayment",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePaymentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Payment created",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatePaymentResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/payments/{paymentId}/refund": {
+      "post": {
+        "tags": [
+          "payment-controller"
+        ],
+        "operationId": "refundPayment",
+        "parameters": [
+          {
+            "name": "paymentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefundRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefundResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/payments/{paymentId}/confirm": {
+      "post": {
+        "tags": [
+          "payment-controller"
+        ],
+        "operationId": "confirmPayment",
+        "parameters": [
+          {
+            "name": "paymentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmPaymentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfirmPaymentResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/payments/{paymentId}/cancel": {
+      "post": {
+        "tags": [
+          "payment-controller"
+        ],
+        "operationId": "cancelPayment",
+        "parameters": [
+          {
+            "name": "paymentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/CancelPaymentResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/internal/payments/invoice/{paymentId}/confirm": {
+      "post": {
+        "tags": [
+          "internal-payment-controller"
+        ],
+        "operationId": "confirm",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "paymentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoicePaymentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoicePaymentResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "internalToken": []
+          }
+        ]
+      }
+    },
+    "/api/internal/payments/invoice/initiate": {
+      "post": {
+        "tags": [
+          "internal-payment-controller"
+        ],
+        "operationId": "initiate",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoiceInitiateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Payment created",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatePaymentResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "internalToken": []
+          }
+        ]
+      }
+    },
+    "/api/internal/payments/invoice/confirm": {
+      "post": {
+        "tags": [
+          "internal-payment-controller"
+        ],
+        "operationId": "pay",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InvoicePaymentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/InvoicePaymentResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "internalToken": []
+          }
+        ]
+      }
+    },
+    "/api/payments/{paymentId}": {
+      "get": {
+        "tags": [
+          "payment-controller"
+        ],
+        "operationId": "getPayment",
+        "parameters": [
+          {
+            "name": "paymentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentHistoryResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "CreatePaymentRequest": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "minimum": 0.01
+          },
+          "currency": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "INR|USD"
+          },
+          "method": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "CARD|UPI"
+          },
+          "merchantReference": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 0,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          }
+        },
+        "required": [
+          "amount",
+          "currency",
+          "merchantReference",
+          "method"
+        ]
+      },
+      "CreatePaymentResponse": {
+        "type": "object",
+        "properties": {
+          "paymentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount": {
+            "type": "number"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "merchantReference": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "CREATED",
+              "AUTHORIZED",
+              "CAPTURED",
+              "FAILED",
+              "CANCELLED",
+              "PARTIALLY_REFUNDED",
+              "REFUNDED"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "RefundRequest": {
+        "type": "object",
+        "properties": {
+          "amount": {
+            "type": "number",
+            "minimum": 0.01
+          }
+        },
+        "required": [
+          "amount"
+        ]
+      },
+      "RefundResponse": {
+        "type": "object",
+        "properties": {
+          "refundId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "paymentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amount": {
+            "type": "number"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "fee": {
+            "type": "number"
+          },
+          "netAmount": {
+            "type": "number"
+          },
+          "totalRefundedAmount": {
+            "type": "number"
+          },
+          "remainingRefundableAmount": {
+            "type": "number"
+          },
+          "paymentStatus": {
+            "type": "string",
+            "enum": [
+              "CREATED",
+              "AUTHORIZED",
+              "CAPTURED",
+              "FAILED",
+              "CANCELLED",
+              "PARTIALLY_REFUNDED",
+              "REFUNDED"
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CardPaymentRequest": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\d{13,19}"
+          },
+          "expiryMonth": {
+            "type": "integer",
+            "format": "int32",
+            "maximum": 12,
+            "minimum": 1
+          },
+          "expiryYear": {
+            "type": "integer",
+            "format": "int32",
+            "minimum": 2000
+          },
+          "cvv": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "\\d{3,4}"
+          }
+        },
+        "required": [
+          "cvv",
+          "expiryMonth",
+          "expiryYear",
+          "number"
+        ]
+      },
+      "ConfirmPaymentRequest": {
+        "type": "object",
+        "properties": {
+          "card": {
+            "$ref": "#/components/schemas/CardPaymentRequest"
+          },
+          "upi": {
+            "$ref": "#/components/schemas/UpiPaymentRequest"
+          }
+        }
+      },
+      "UpiPaymentRequest": {
+        "type": "object",
+        "properties": {
+          "upiId": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[a-zA-Z0-9._-]+@[a-zA-Z0-9]+$"
+          }
+        },
+        "required": [
+          "upiId"
+        ]
+      },
+      "ConfirmPaymentResponse": {
+        "type": "object",
+        "properties": {
+          "paymentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "CREATED",
+              "AUTHORIZED",
+              "CAPTURED",
+              "FAILED",
+              "CANCELLED",
+              "PARTIALLY_REFUNDED",
+              "REFUNDED"
+            ]
+          },
+          "amount": {
+            "type": "number"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "merchantReference": {
+            "type": "string"
+          },
+          "fee": {
+            "type": "number"
+          },
+          "netAmount": {
+            "type": "number"
+          },
+          "failureReason": {
+            "type": "string"
+          },
+          "confirmedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "CancelPaymentResponse": {
+        "type": "object",
+        "properties": {
+          "paymentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "CREATED",
+              "AUTHORIZED",
+              "CAPTURED",
+              "FAILED",
+              "CANCELLED",
+              "PARTIALLY_REFUNDED",
+              "REFUNDED"
+            ]
+          }
+        }
+      },
+      "InvoicePaymentRequest": {
+        "type": "object",
+        "properties": {
+          "invoiceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "merchantId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "invoiceNumber": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 0,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 0.01
+          },
+          "currency": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "INR|USD"
+          },
+          "method": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "CARD|UPI"
+          },
+          "cardNumber": {
+            "type": "string"
+          },
+          "expiryMonth": {
+            "type": "string"
+          },
+          "expiryYear": {
+            "type": "string"
+          },
+          "cvv": {
+            "type": "string"
+          },
+          "upiId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount",
+          "currency",
+          "invoiceId",
+          "invoiceNumber",
+          "merchantId",
+          "method"
+        ]
+      },
+      "InvoicePaymentResponse": {
+        "type": "object",
+        "properties": {
+          "paymentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "CREATED",
+              "AUTHORIZED",
+              "CAPTURED",
+              "FAILED",
+              "CANCELLED",
+              "PARTIALLY_REFUNDED",
+              "REFUNDED"
+            ]
+          },
+          "code": {
+            "type": "string"
+          }
+        }
+      },
+      "InvoiceInitiateRequest": {
+        "type": "object",
+        "properties": {
+          "invoiceId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "merchantId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "invoiceNumber": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 0,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 0.01
+          },
+          "currency": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "INR|USD"
+          },
+          "method": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "CARD|UPI"
+          }
+        },
+        "required": [
+          "amount",
+          "currency",
+          "invoiceId",
+          "invoiceNumber",
+          "merchantId",
+          "method"
+        ]
+      },
+      "PageResponsePaymentHistoryResponse": {
+        "type": "object",
+        "properties": {
+          "content": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaymentHistoryResponse"
+            }
+          },
+          "page": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalElements": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "totalPages": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "first": {
+            "type": "boolean"
+          },
+          "last": {
+            "type": "boolean"
+          }
+        }
+      },
+      "PaymentHistoryResponse": {
+        "type": "object",
+        "properties": {
+          "paymentId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "merchantReference": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "number"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "CREATED",
+              "AUTHORIZED",
+              "CAPTURED",
+              "FAILED",
+              "CANCELLED",
+              "PARTIALLY_REFUNDED",
+              "REFUNDED"
+            ]
+          },
+          "fee": {
+            "type": "number"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "merchantId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "failureReason": {
+            "type": "string"
+          },
+          "cardLastFour": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "JWT"
+      },
+      "internalToken": {
+        "type": "apiKey",
+        "name": "X-Internal-Token",
+        "in": "header"
+      }
+    }
+  }
+}
