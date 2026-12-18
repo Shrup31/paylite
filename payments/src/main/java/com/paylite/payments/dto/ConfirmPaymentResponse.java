@@ -1,13 +1,12 @@
 package com.paylite.payments.dto;
 
+import java.util.UUID;
+import java.time.Instant;
+import java.math.BigDecimal;
 import com.paylite.payments.entity.PaymentStatus;
 
-import java.math.BigDecimal;
-import java.time.Instant;
-import java.util.UUID;
 
-
- //Represents the result of a payment confirmation.
+//Represents the result of a payment confirmation.
 public class ConfirmPaymentResponse {
 
     private UUID paymentId;
@@ -25,18 +24,9 @@ public class ConfirmPaymentResponse {
         // Required for JSON deserialization.
     }
 
-    public ConfirmPaymentResponse(
-            UUID paymentId,
-            PaymentStatus status,
-            BigDecimal amount,
-            String currency,
-            String method,
-            String merchantReference,
-            BigDecimal fee,
-            BigDecimal netAmount,
-            String failureReason,
-            Instant confirmedAt
-    ) {
+    public ConfirmPaymentResponse(UUID paymentId, PaymentStatus status, BigDecimal amount, String currency,
+                                  String method, String merchantReference, BigDecimal fee, BigDecimal netAmount,
+                                  String failureReason, Instant confirmedAt) {
         this.paymentId = paymentId;
         this.status = status;
         this.amount = amount;

@@ -1,7 +1,7 @@
 package com.paylite.payments.dto;
 
-import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.NotBlank;
 
 public class UpiPaymentRequest {
 
@@ -9,10 +9,7 @@ public class UpiPaymentRequest {
     @NotBlank(message = "UPI ID is required")
 
     // Validates the required name@bank format.
-    @Pattern(
-            regexp = "^[a-zA-Z0-9._-]+@[a-zA-Z0-9]+$",
-            message = "Invalid UPI ID format"
-    )
+    @Pattern(regexp = "^[a-zA-Z0-9._-]+@[a-zA-Z0-9]+$", message = "Invalid UPI ID format")
     private String upiId;
 
     public String getUpiId() {

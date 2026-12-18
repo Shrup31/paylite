@@ -1,8 +1,7 @@
 package com.paylite.payments.dto;
 
-import jakarta.validation.constraints.*;
-
 import java.math.BigDecimal;
+import jakarta.validation.constraints.*;
 
 public class CreatePaymentRequest {
 

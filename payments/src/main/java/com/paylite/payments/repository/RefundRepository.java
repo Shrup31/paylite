@@ -1,16 +1,13 @@
 package com.paylite.payments.repository;
 
+import java.util.UUID;
+import java.math.BigDecimal;
 import com.paylite.payments.entity.Refund;
-
-import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.data.jpa.repository.JpaRepository;
 
-import java.math.BigDecimal;
-import java.util.UUID;
-
-public interface RefundRepository
-        extends JpaRepository<Refund, UUID> {
+public interface RefundRepository extends JpaRepository<Refund, UUID> {
 
     // Calculate the total amount already refunded.
     @Query("""
@@ -18,7 +15,5 @@ public interface RefundRepository
             FROM Refund r
             WHERE r.payment.id = :paymentId
             """)
-    BigDecimal sumRefundedAmount(
-            @Param("paymentId") UUID paymentId
-    );
+    BigDecimal sumRefundedAmount(@Param("paymentId") UUID paymentId);
 }

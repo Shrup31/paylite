@@ -1,15 +1,16 @@
 package com.paylite.payments.config;
 
+import java.time.Clock;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
-import java.time.Clock;
-
 @Configuration
 public class TimeConfig {
-    //provide a system clock using the UTC timezone
+    /**
+     * provide a system clock using the UTC timezone.
+     */
     @Bean
-    public Clock clock(){
+    public Clock clock() {
         return Clock.systemUTC();
     }
 }

@@ -1,10 +1,9 @@
 package com.paylite.payments.entity;
 
-import com.paylite.payments.network.PaymentNetworkResult;
-import jakarta.persistence.*;
-
-import java.time.Instant;
 import java.util.UUID;
+import java.time.Instant;
+import jakarta.persistence.*;
+import com.paylite.payments.network.PaymentNetworkResult;
 
 //Repreasents an individual payment authorization attempt.
 @Entity
@@ -33,12 +32,7 @@ public class PaymentAttempt {
         // Required by JPA.
     }
 
-    public PaymentAttempt(
-            Payment payment,
-            PaymentNetworkResult result,
-            String cardLastFour,
-            Instant createdAt
-    ) {
+    public PaymentAttempt(Payment payment, PaymentNetworkResult result, String cardLastFour, Instant createdAt) {
         this.payment = payment;
         this.result = result;
         this.cardLastFour = cardLastFour;
