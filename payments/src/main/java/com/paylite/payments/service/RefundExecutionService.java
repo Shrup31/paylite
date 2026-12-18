@@ -17,6 +17,8 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -24,6 +26,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class RefundExecutionService {
+
+  private static final Logger LOGGER = LoggerFactory.getLogger(RefundExecutionService.class);
 
   private final PaymentRepository paymentRepository;
   private final RefundRepository refundRepository;
@@ -50,6 +54,8 @@ public class RefundExecutionService {
   @Transactional(propagation = Propagation.REQUIRES_NEW, noRollbackFor = DefinitiveRefundRejection.class)
   public RefundResponse executeRefund(UUID merchantId, UUID paymentId, BigDecimal amount, String idempotencyKey) {
 
+    LOGGER.debug("Refund execution requested: merchantId={}, paymentId={}", merchantId, paymentId);
+
     Payment payment = paymentRepository.findByIdAndMerchantIdForUpdate(paymentId, merchantId)
         .orElseThrow(() -> new PaymentException(HttpStatus.NOT_FOUND, "PAYMENT_NOT_FOUND",
             "Payment not found."));
@@ -63,6 +69,8 @@ public class RefundExecutionService {
         idempotencyKey, IdempotencyOperation.REFUND, fingerprint, RefundResponse.class);
 
     if (existingResponse.isPresent()) {
+      LOGGER.debug("Replaying completed refund response: paymentId={}", paymentId);
+
       return existingResponse.get();
     }
 
@@ -104,6 +112,8 @@ public class RefundExecutionService {
 
     UUID ledgerReference;
 
+    LOGGER.debug("Requesting Ledger refund: paymentId={}, refundId={}", paymentId, refundId);
+
     try {
       ledgerReference = ledgerClient.refund(refundId, paymentId, merchantId, payment.getCurrency(), amount,
           fee, net);
@@ -111,6 +121,9 @@ public class RefundExecutionService {
     } catch (PaymentException exception) {
 
       if (exception.getStatus().value() == 422 && "INSUFFICIENT_BALANCE".equals(exception.getCode())) {
+
+        LOGGER.warn("Ledger refund rejected: paymentId={}, refundId={}, code={}",
+            paymentId, refundId, exception.getCode());
 
         idempotencyService.completeRefundRejection(operation, exception);
 
@@ -121,6 +134,9 @@ public class RefundExecutionService {
     }
 
     Instant createdAt = Instant.now();
+
+    LOGGER.debug("Ledger refund acknowledged: paymentId={}, refundId={}, ledgerReference={}",
+        paymentId, refundId, ledgerReference);
 
     // Update the payment only after successful Ledger communication.
     if (remainingRefundable.signum() == 0) {
@@ -142,6 +158,9 @@ public class RefundExecutionService {
 
     // Complete the reservation in the same transaction as the refund.
     idempotencyService.completeOperation(operation, response, HttpStatus.OK.value());
+
+    LOGGER.debug("Refund prepared for commit: paymentId={}, refundId={}, status={}",
+        paymentId, refundId, payment.getStatus());
 
     return response;
   }

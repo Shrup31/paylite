@@ -15,6 +15,8 @@ import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -22,6 +24,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class PaymentCaptureService {
+
+  private static final Logger LOGGER = LoggerFactory.getLogger(PaymentCaptureService.class);
 
   private final PaymentRepository paymentRepository;
   private final IdempotencyService idempotencyService;
@@ -45,6 +49,8 @@ public class PaymentCaptureService {
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public ConfirmPaymentResponse capturePayment(UUID merchantId, UUID paymentId, String idempotencyKey) {
 
+    LOGGER.debug("Payment capture requested: merchantId={}, paymentId={}", merchantId, paymentId);
+
     Payment payment = paymentRepository.findByIdAndMerchantIdForUpdate(paymentId, merchantId)
         .orElseThrow(() -> new PaymentException(HttpStatus.NOT_FOUND, "PAYMENT_NOT_FOUND",
             "Payment not found."));
@@ -56,6 +62,8 @@ public class PaymentCaptureService {
         idempotencyKey, IdempotencyOperation.CONFIRM, fingerprint, ConfirmPaymentResponse.class);
 
     if (existingResponse.isPresent()) {
+      LOGGER.debug("Replaying completed confirmation response: paymentId={}", paymentId);
+
       return existingResponse.get();
     }
 
@@ -78,10 +86,14 @@ public class PaymentCaptureService {
 
     BigDecimal netAmount = amount.subtract(fee).setScale(2, RoundingMode.UNNECESSARY);
 
+    LOGGER.debug("Requesting Ledger capture: paymentId={}", paymentId);
+
     // Ledger failures roll back capture without rolling back authorization.
     ledgerClient.capture(payment.getId(), payment.getMerchantId(), payment.getCurrency(), amount, fee, netAmount);
 
     Instant capturedAt = Instant.now();
+
+    LOGGER.debug("Ledger capture acknowledged: paymentId={}", paymentId);
 
     // Transition only after successful Ledger communication.
     stateManager.capture(payment);
@@ -93,6 +105,8 @@ public class PaymentCaptureService {
         capturedAt);
 
     idempotencyService.completeOperation(operation, response, HttpStatus.OK.value());
+
+    LOGGER.debug("Payment capture prepared for commit: paymentId={}, status={}", paymentId, payment.getStatus());
 
     return response;
   }

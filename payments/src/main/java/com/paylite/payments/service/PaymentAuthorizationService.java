@@ -24,6 +24,8 @@ import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -31,6 +33,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class PaymentAuthorizationService {
+
+  private static final Logger LOGGER = LoggerFactory.getLogger(PaymentAuthorizationService.class);
 
   private final PaymentRepository paymentRepository;
   private final PaymentAttemptRepository attemptRepository;
@@ -63,6 +67,8 @@ public class PaymentAuthorizationService {
   public void authorizePayment(UUID merchantId, UUID paymentId, ConfirmPaymentRequest request,
       String idempotencyKey) {
 
+    LOGGER.debug("Payment authorization requested: merchantId={}, paymentId={}", merchantId, paymentId);
+
     // Lock the merchant-owned payment to prevent concurrent authorization.
     Payment payment = paymentRepository.findByIdAndMerchantIdForUpdate(paymentId, merchantId)
         .orElseThrow(() -> new PaymentException(HttpStatus.NOT_FOUND, "PAYMENT_NOT_FOUND",
@@ -79,10 +85,14 @@ public class PaymentAuthorizationService {
       IdempotencyKey operation = existingOperation.get();
 
       if (operation.isCompleted()) {
+        LOGGER.debug("Skipping authorization for completed confirmation: paymentId={}", paymentId);
+
         return;
       }
 
       if (payment.getStatus() == PaymentStatus.AUTHORIZED) {
+        LOGGER.debug("Resuming previously authorized payment: paymentId={}", paymentId);
+
         return;
       }
 
@@ -99,9 +109,18 @@ public class PaymentAuthorizationService {
     IdempotencyKey operation = idempotencyService.reserveOperation(idempotencyKey, IdempotencyOperation.CONFIRM,
         payment, fingerprint);
 
+    LOGGER.debug("Requesting network authorization: paymentId={}, method={}", paymentId, payment.getMethod());
+
     PaymentNetworkResult result = networkFactory.getNetwork(payment.getMethod()).authorize(networkRequest);
 
     Instant authorizedAt = Instant.now();
+
+    if (result == PaymentNetworkResult.TIMEOUT) {
+      LOGGER.warn("Payment network authorization timed out: paymentId={}, method={}", paymentId, payment.getMethod());
+    } else {
+      LOGGER.info("Payment network authorization result: paymentId={}, method={}, result={}",
+          paymentId, payment.getMethod(), result);
+    }
 
     // Retain only the last four digits of the card number.
     String cardLastFour = null;
@@ -135,7 +154,6 @@ public class PaymentAuthorizationService {
     BigDecimal zero = BigDecimal.ZERO.setScale(2);
 
     payment.setFee(zero);
-
     paymentRepository.save(payment);
 
     ConfirmPaymentResponse response = new ConfirmPaymentResponse(payment.getId(), payment.getStatus(),

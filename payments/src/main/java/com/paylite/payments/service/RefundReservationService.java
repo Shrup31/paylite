@@ -12,6 +12,8 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Optional;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
@@ -20,10 +22,15 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class RefundReservationService {
 
+  private static final Logger LOGGER = LoggerFactory.getLogger(RefundReservationService.class);
+
   private final PaymentRepository paymentRepository;
   private final RefundRepository refundRepository;
   private final IdempotencyService idempotencyService;
 
+  /**
+   * Initializes the dependencies required for refund reservation.
+   */
   public RefundReservationService(PaymentRepository paymentRepository, RefundRepository refundRepository,
       IdempotencyService idempotencyService) {
     this.paymentRepository = paymentRepository;
@@ -36,6 +43,8 @@ public class RefundReservationService {
    */
   @Transactional(propagation = Propagation.REQUIRES_NEW)
   public void reserveRefund(UUID merchantId, UUID paymentId, BigDecimal amount, String idempotencyKey) {
+
+    LOGGER.debug("Refund reservation requested: merchantId={}, paymentId={}", merchantId, paymentId);
 
     Payment payment = paymentRepository.findByIdAndMerchantIdForUpdate(paymentId, merchantId)
         .orElseThrow(() -> new PaymentException(HttpStatus.NOT_FOUND, "PAYMENT_NOT_FOUND",
@@ -57,6 +66,8 @@ public class RefundReservationService {
 
     // Reuse the existing reservation for identical retries.
     if (existingOperation.isPresent()) {
+      LOGGER.debug("Reusing existing refund operation: paymentId={}", paymentId);
+
       return;
     }
 
@@ -68,6 +79,8 @@ public class RefundReservationService {
 
     // Prevent new refunds while an earlier Ledger result is unresolved.
     if (!idempotencyService.findPendingOperations(paymentId, IdempotencyOperation.REFUND).isEmpty()) {
+
+      LOGGER.debug("Refund reservation blocked by pending operation: paymentId={}", paymentId);
 
       throw new PaymentException(HttpStatus.CONFLICT, "REFUND_PENDING",
           "An earlier refund must be resolved first.");
@@ -85,5 +98,7 @@ public class RefundReservationService {
 
     // Reserve a stable identifier for subsequent Ledger requests.
     idempotencyService.reserveOperation(idempotencyKey, IdempotencyOperation.REFUND, payment, fingerprint);
+
+    LOGGER.debug("Refund reservation prepared for commit: paymentId={}", paymentId);
   }
 }

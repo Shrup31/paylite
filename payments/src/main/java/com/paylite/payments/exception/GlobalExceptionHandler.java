@@ -29,6 +29,11 @@ public class GlobalExceptionHandler {
    */
   @ExceptionHandler(PaymentException.class)
   public ProblemDetail handlePaymentException(PaymentException exception) {
+    if (exception.getStatus().is5xxServerError() && !"LEDGER_UNAVAILABLE".equals(exception.getCode())) {
+      LOGGER.error("Payment operation failed: status={}, code={}",
+          exception.getStatus().value(), exception.getCode());
+    }
+
     return createProblem(exception.getStatus(), exception.getCode(), exception.getMessage());
   }
 
@@ -83,8 +88,14 @@ public class GlobalExceptionHandler {
   @ExceptionHandler(Exception.class)
   public ProblemDetail handleUnexpectedException(Exception exception) {
     if (exception instanceof ErrorResponse error) {
-      return createProblem(error.getStatusCode(), "HTTP_" + error.getStatusCode()
-          .value(), "Request could not be processed.");
+      HttpStatusCode status = error.getStatusCode();
+
+      if (status.is5xxServerError()) {
+        LOGGER.error("Unexpected HTTP error: status={}, errorType={}",
+            status.value(), exception.getClass().getSimpleName());
+      }
+
+      return createProblem(status, "HTTP_" + status.value(), "Request could not be processed.");
     }
 
     LOGGER.error("Unexpected payment error: {}", exception.getClass().getSimpleName());
@@ -94,6 +105,10 @@ public class GlobalExceptionHandler {
 
   // Builds a standardized RFC7807 error response.
   private ProblemDetail createProblem(HttpStatusCode status, String code, String detail) {
+    if (status.is4xxClientError()) {
+      LOGGER.debug("Payment request rejected: status={}, code={}", status.value(), code);
+    }
+
     ProblemDetail problem = ProblemDetail.forStatusAndDetail(status, detail);
 
     problem.setType(URI.create("about:blank"));

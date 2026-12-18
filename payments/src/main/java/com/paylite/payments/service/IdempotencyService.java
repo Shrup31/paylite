@@ -13,6 +13,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -21,9 +23,14 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 public class IdempotencyService {
 
+  private static final Logger LOGGER = LoggerFactory.getLogger(IdempotencyService.class);
+
   private final IdempotencyKeyRepository repository;
   private final ObjectMapper objectMapper;
 
+  /**
+   * Initializes the dependencies required for idempotency management.
+   */
   public IdempotencyService(IdempotencyKeyRepository repository, ObjectMapper objectMapper) {
     this.repository = repository;
     this.objectMapper = objectMapper;
@@ -41,6 +48,9 @@ public class IdempotencyService {
 
     existingRecord.ifPresent(idempotencyRecord -> {
       if (!Objects.equals(idempotencyRecord.getRequestFingerprint(), requestFingerprint)) {
+
+        LOGGER.debug("Idempotency request mismatch: merchantId={}, operation={}", merchantId, operation);
+
         throw new PaymentException(HttpStatus.CONFLICT, "IDEMPOTENCY_CONFLICT",
             "The key was already used for a different request.");
       }
@@ -55,19 +65,23 @@ public class IdempotencyService {
   public <T> Optional<T> findExistingResponse(UUID merchantId, String key, IdempotencyOperation operation,
       String requestFingerprint, Class<T> responseType) {
     return findOperation(merchantId, key, operation, requestFingerprint).filter(IdempotencyKey::isCompleted)
-        //method ref
         .map(idempotencyRecord -> {
-          //Refund rejected by the ledger
+
+          // Replay a definitive Ledger refund rejection.
           if (operation == IdempotencyOperation.REFUND && Integer.valueOf(422)
               .equals(idempotencyRecord.getHttpStatus())) {
+
+            LOGGER.debug("Replaying stored refund rejection: merchantId={}", merchantId);
 
             var error = objectMapper.readTree(idempotencyRecord.getResponseBody());
 
             throw new PaymentException(HttpStatus.UNPROCESSABLE_ENTITY, error.path("code")
                 .asText(), error.path("detail").asText());
           }
-          //json to response type
-          //Serialization
+
+          LOGGER.debug("Replaying completed idempotent response: merchantId={}, operation={}", merchantId, operation);
+
+          // Deserialize the stored response into the requested type.
           return objectMapper.readValue(idempotencyRecord.getResponseBody(), responseType);
         });
   }
@@ -83,13 +97,19 @@ public class IdempotencyService {
         requestFingerprint);
 
     if (existingRecord.isPresent()) {
+      LOGGER.debug("Reusing idempotency reservation: paymentId={}, operation={}", payment.getId(), operation);
+
       return existingRecord.get();
     }
 
     IdempotencyKey idempotencyRecord = new IdempotencyKey(key, operation, payment, requestFingerprint,
         Instant.now());
 
-    return persistNewRecord(idempotencyRecord);
+    IdempotencyKey savedRecord = persistNewRecord(idempotencyRecord);
+
+    LOGGER.debug("Idempotency reservation flushed: paymentId={}, operation={}", payment.getId(), operation);
+
+    return savedRecord;
   }
 
   /**
@@ -108,6 +128,8 @@ public class IdempotencyService {
     idempotencyRecord.complete(responseBody, httpStatus);
 
     repository.saveAndFlush(idempotencyRecord);
+
+    LOGGER.debug("Idempotency completion flushed: httpStatus={}", httpStatus);
   }
 
   /**
@@ -132,6 +154,9 @@ public class IdempotencyService {
         responseBody, httpStatus, Instant.now());
 
     persistNewRecord(idempotencyRecord);
+
+    LOGGER.debug("Idempotent response flushed: paymentId={}, operation={}, httpStatus={}",
+        payment.getId(), operation, httpStatus);
   }
 
   // Maps only the merchant-scoped idempotency constraint violation.
@@ -150,6 +175,8 @@ public class IdempotencyService {
           if (name != null && name.toLowerCase(Locale.ROOT)
               .contains("uk_idempotency_merchant_key_operation")) {
 
+            LOGGER.debug("Merchant-scoped idempotency constraint conflict detected");
+
             throw new PaymentException(HttpStatus.CONFLICT, "IDEMPOTENCY_CONFLICT",
                 "The key was already used for a different request.");
           }
@@ -162,9 +189,7 @@ public class IdempotencyService {
 
   // Validates the supplied idempotency key.
   private void validateKey(String key) {
-
     if (key == null || key.isBlank() || key.length() > 255) {
-
       throw new PaymentException(HttpStatus.BAD_REQUEST, "INVALID_IDEMPOTENCY_KEY",
           "Idempotency key must contain 1 to 255 characters.");
     }

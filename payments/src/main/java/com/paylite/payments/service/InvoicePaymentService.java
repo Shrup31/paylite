@@ -14,6 +14,8 @@ import jakarta.validation.Validator;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import tools.jackson.databind.ObjectMapper;
@@ -21,12 +23,17 @@ import tools.jackson.databind.ObjectMapper;
 @Service
 public class InvoicePaymentService {
 
+  private static final Logger LOGGER = LoggerFactory.getLogger(InvoicePaymentService.class);
+
   private final PaymentService paymentService;
   private final PaymentConfirmationService confirmationService;
   private final IdempotencyService idempotencyService;
   private final ObjectMapper objectMapper;
   private final Validator validator;
 
+  /**
+   * Initializes the dependencies required for invoice payment processing.
+   */
   public InvoicePaymentService(PaymentService paymentService, PaymentConfirmationService confirmationService,
       IdempotencyService idempotencyService, ObjectMapper objectMapper,
       Validator validator) {
@@ -43,6 +50,8 @@ public class InvoicePaymentService {
   public CreatePaymentResponse initiate(InvoiceInitiateRequest request, String idempotencyKey) {
     validateKey(request.invoiceId(), idempotencyKey);
 
+    LOGGER.debug("Invoice payment initiation requested: merchantId={}", request.merchantId());
+
     return paymentService.createPayment(request.merchantId(), buildPaymentRequest(request), idempotencyKey);
   }
 
@@ -51,6 +60,9 @@ public class InvoicePaymentService {
    */
   public InvoicePaymentResponse confirm(UUID paymentId, InvoicePaymentRequest request, String idempotencyKey) {
     validateKey(request.invoiceId(), idempotencyKey);
+
+    LOGGER.debug("Invoice payment confirmation requested: merchantId={}, paymentId={}",
+        request.merchantId(), paymentId);
 
     CreatePaymentRequest paymentRequest = buildPaymentRequest(toInitiateRequest(request));
 
@@ -61,6 +73,10 @@ public class InvoicePaymentService {
             "Invoice payment has not been initiated"));
 
     if (!payment.getPaymentId().equals(paymentId)) {
+
+      LOGGER.debug("Invoice payment association mismatch: merchantId={}, paymentId={}",
+          request.merchantId(), paymentId);
+
       throw new PaymentException(HttpStatus.CONFLICT, "INVOICE_PAYMENT_MISMATCH",
           "Payment does not belong to this invoice");
     }
@@ -74,9 +90,13 @@ public class InvoicePaymentService {
   public InvoicePaymentResponse pay(InvoicePaymentRequest request, String idempotencyKey) {
     validateKey(request.invoiceId(), idempotencyKey);
 
+    LOGGER.debug("Combined invoice payment requested: merchantId={}", request.merchantId());
+
     ConfirmPaymentRequest confirmation = buildConfirmation(request);
 
     CreatePaymentResponse payment = initiate(toInitiateRequest(request), idempotencyKey);
+
+    LOGGER.debug("Invoice initiation stage completed: paymentId={}", payment.getPaymentId());
 
     return executeConfirmation(payment.getPaymentId(), request.merchantId(), confirmation, idempotencyKey);
   }
@@ -100,6 +120,8 @@ public class InvoicePaymentService {
       String idempotencyKey) {
     ConfirmPaymentResponse response = confirmationService.confirmPayment(merchantId, paymentId, request,
         idempotencyKey);
+
+    LOGGER.debug("Invoice confirmation stage completed: paymentId={}, status={}", paymentId, response.getStatus());
 
     return new InvoicePaymentResponse(response.getPaymentId(), response.getStatus(), response.getFailureReason());
   }
@@ -148,7 +170,10 @@ public class InvoicePaymentService {
 
     try {
       confirmation = objectMapper.convertValue(body, ConfirmPaymentRequest.class);
-    } catch (RuntimeException _) {
+    } catch (RuntimeException exception) {
+
+      LOGGER.debug("Invoice credential conversion failed: errorType={}", exception.getClass().getSimpleName());
+
       throw invalidCredentials();
     }
 

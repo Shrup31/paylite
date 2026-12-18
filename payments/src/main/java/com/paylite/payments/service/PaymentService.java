@@ -11,6 +11,8 @@ import com.paylite.payments.util.RequestFingerprint;
 import java.math.BigDecimal;
 import java.util.Optional;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -18,6 +20,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class PaymentService {
+
+  private static final Logger LOGGER = LoggerFactory.getLogger(PaymentService.class);
 
   private final PaymentRepository paymentRepository;
   private final IdempotencyService idempotencyService;
@@ -39,11 +43,17 @@ public class PaymentService {
    * Initiates a payment and safely handles concurrent requests.
    */
   public CreatePaymentResponse createPayment(UUID merchantId, CreatePaymentRequest request, String idempotencyKey) {
+    LOGGER.debug("Payment initiation requested: merchantId={}", merchantId);
+
     String fingerprint = RequestFingerprint.forInitiation(request);
 
     try {
-      return transactionTemplate.execute(status ->
+      CreatePaymentResponse response = transactionTemplate.execute(status ->
           initiatePayment(merchantId, request, idempotencyKey, fingerprint));
+
+      LOGGER.info("Payment initiation completed: merchantId={}, paymentId={}", merchantId, response.getPaymentId());
+
+      return response;
 
     } catch (PaymentException exception) {
 
@@ -51,9 +61,15 @@ public class PaymentService {
         throw exception;
       }
 
+      LOGGER.debug("Recovering from initiation idempotency conflict: merchantId={}", merchantId);
+
       // Retrieve the winning response after rollback.
-      return transactionTemplate.execute(status ->
+      CreatePaymentResponse response = transactionTemplate.execute(status ->
           findExistingResponse(merchantId, idempotencyKey, fingerprint).orElseThrow(() -> exception));
+
+      LOGGER.debug("Concurrent payment response recovered: merchantId={}, paymentId={}", merchantId, response.getPaymentId());
+
+      return response;
     }
   }
 
@@ -64,6 +80,9 @@ public class PaymentService {
         fingerprint);
 
     if (existingResponse.isPresent()) {
+      LOGGER.debug("Replaying existing payment initiation response: merchantId={}, paymentId={}",
+          merchantId, existingResponse.get().getPaymentId());
+
       return existingResponse.get();
     }
 

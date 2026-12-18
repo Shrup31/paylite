@@ -7,6 +7,8 @@ import java.net.URISyntaxException;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
@@ -22,16 +24,19 @@ import org.springframework.web.client.RestClientResponseException;
 @ConditionalOnProperty(name = "paylite.ledger.mode", havingValue = "real")
 public class RestLedgerClient implements LedgerClient {
 
+  private static final Logger LOGGER = LoggerFactory.getLogger(RestLedgerClient.class);
+
   private final RestClient restClient;
   private final String serviceToken;
 
+  /**
+   * Initializes the Ledger client with authentication and HTTP timeouts.
+   */
   public RestLedgerClient(@Value("${paylite.ledger.base-url}") String baseUrl,
-
       @Value("${paylite.ledger.service-token}") String serviceToken,
-
       @Value("${paylite.ledger.connect-timeout:3s}") Duration connectTimeout,
-
       @Value("${paylite.ledger.read-timeout:5s}") Duration readTimeout) {
+
     if (!isValidBaseUrl(baseUrl)) {
       throw new IllegalArgumentException("In real Ledger mode, set PAYLITE_LEDGER_BASE_URL "
           + "(paylite.ledger.base-url) to an absolute HTTP(S) URL with a host.");
@@ -45,7 +50,6 @@ public class RestLedgerClient implements LedgerClient {
 
     // Configure connection and response timeouts.
     SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
-
     factory.setConnectTimeout(connectTimeout);
     factory.setReadTimeout(readTimeout);
 
@@ -57,6 +61,7 @@ public class RestLedgerClient implements LedgerClient {
     if (value == null || value.isBlank()) {
       return false;
     }
+
     try {
       URI uri = new URI(value);
       return ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
@@ -67,18 +72,26 @@ public class RestLedgerClient implements LedgerClient {
     }
   }
 
+  /**
+   * Records a payment capture in Ledger.
+   */
   @Override
   public UUID capture(UUID paymentId, UUID merchantId, String currency, BigDecimal gross, BigDecimal fee,
       BigDecimal net) {
+
     LedgerRequest request = new LedgerRequest(merchantId, currency, gross, fee, net,
         "Payment capture: " + paymentId);
 
     return postTransaction("/api/v1/ledger/capture", "capture:" + paymentId, request);
   }
 
+  /**
+   * Records a payment refund in Ledger.
+   */
   @Override
   public UUID refund(UUID refundId, UUID paymentId, UUID merchantId, String currency, BigDecimal gross,
       BigDecimal fee, BigDecimal net) {
+
     LedgerRequest request = new LedgerRequest(merchantId, currency, gross, fee, net,
         "Payment refund: " + paymentId);
 
@@ -93,41 +106,64 @@ public class RestLedgerClient implements LedgerClient {
       correlationId = UUID.randomUUID().toString();
     }
 
+    LOGGER.debug("Sending Ledger request: endpoint={}, correlationId={}", endpoint, correlationId);
+
     try {
       LedgerResponse response = restClient.post().uri(endpoint).contentType(MediaType.APPLICATION_JSON)
           .header("X-Internal-Token", serviceToken).header("Idempotency-Key", idempotencyKey)
           .header("X-Correlation-Id", correlationId).body(request).retrieve().body(LedgerResponse.class);
 
       if (response == null || response.transactionId() == null) {
+        LOGGER.error("Invalid Ledger response: endpoint={}, correlationId={}", endpoint, correlationId);
+
         throw ledgerUnavailable();
       }
+
+      LOGGER.debug("Ledger response received: endpoint={}, transactionId={}, correlationId={}",
+          endpoint, response.transactionId(), correlationId);
 
       return response.transactionId();
 
     } catch (RestClientResponseException exception) {
 
-      if ("/api/v1/ledger/refund".equals(endpoint) && exception.getStatusCode()
-          .value() == 422 && isInsufficientBalance(exception)) {
+      int status = exception.getStatusCode().value();
+
+      if ("/api/v1/ledger/refund".equals(endpoint) && status == 422
+          && isInsufficientBalance(exception, correlationId)) {
+
+        LOGGER.debug("Ledger rejected refund due to insufficient balance: status={}, correlationId={}",
+            status, correlationId);
 
         throw new PaymentException(HttpStatus.UNPROCESSABLE_ENTITY, "INSUFFICIENT_BALANCE",
             "Merchant balance is insufficient for this refund.");
       }
 
+      LOGGER.error("Unexpected Ledger HTTP response: endpoint={}, status={}, correlationId={}",
+          endpoint, status, correlationId);
+
       throw ledgerUnavailable();
 
-    } catch (RestClientException _) {
+    } catch (RestClientException exception) {
+
+      LOGGER.error("Ledger communication failed: endpoint={}, errorType={}, correlationId={}",
+          endpoint, exception.getClass().getSimpleName(), correlationId);
+
       throw ledgerUnavailable();
     }
   }
 
   // Recognizes only the definitive Ledger rejection defined by the contract.
-  private boolean isInsufficientBalance(RestClientResponseException exception) {
+  private boolean isInsufficientBalance(RestClientResponseException exception, String correlationId) {
     try {
       Map<?, ?> body = exception.getResponseBodyAs(Map.class);
 
       return body != null && "INSUFFICIENT_BALANCE".equals(body.get("code"));
 
-    } catch (RuntimeException _) {
+    } catch (RuntimeException parsingException) {
+
+      LOGGER.error("Unable to parse Ledger error response: errorType={}, correlationId={}",
+          parsingException.getClass().getSimpleName(), correlationId);
+
       return false;
     }
   }

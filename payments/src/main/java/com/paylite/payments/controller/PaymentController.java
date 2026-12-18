@@ -23,6 +23,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
@@ -32,6 +34,8 @@ import org.springframework.web.context.request.ServletRequestAttributes;
 @RestController
 public class PaymentController implements PaymentsApi {
 
+  private static final Logger LOGGER = LoggerFactory.getLogger(PaymentController.class);
+
   private final PaymentService paymentService;
   private final PaymentConfirmationService paymentConfirmationService;
   private final PaymentCancellationService paymentCancellationService;
@@ -40,6 +44,9 @@ public class PaymentController implements PaymentsApi {
   private final MerchantContext merchantContext;
   private final PaymentDtoMapper paymentDtoMapper;
 
+  /**
+   * Initializes the dependencies required for merchant payment endpoints.
+   */
   public PaymentController(PaymentService paymentService, PaymentConfirmationService paymentConfirmationService,
       PaymentCancellationService paymentCancellationService,
       PaymentHistoryService paymentHistoryService, PaymentRefundService paymentRefundService,
@@ -59,11 +66,17 @@ public class PaymentController implements PaymentsApi {
       String xCorrelationId) {
     UUID merchantId = merchantContext.getMerchantId();
 
+    LOGGER.debug("Create payment request received: merchantId={}", merchantId);
+
     var request = paymentDtoMapper.toCreateRequest(createPaymentRequest);
 
     var response = paymentService.createPayment(merchantId, request, idempotencyKey);
 
-    return ResponseEntity.status(HttpStatus.CREATED).body(paymentDtoMapper.toCreateResponse(response));
+    var responseBody = paymentDtoMapper.toCreateResponse(response);
+
+    LOGGER.debug("Create payment response prepared: paymentId={}, httpStatus=201", response.getPaymentId());
+
+    return ResponseEntity.status(HttpStatus.CREATED).body(responseBody);
   }
 
   @Override
@@ -72,29 +85,49 @@ public class PaymentController implements PaymentsApi {
       String xCorrelationId) {
     UUID merchantId = merchantContext.getMerchantId();
 
+    LOGGER.debug("Confirm payment request received: merchantId={}, paymentId={}", merchantId, paymentId);
+
     var request = paymentDtoMapper.toConfirmRequest(confirmPaymentRequest);
 
     var response = paymentConfirmationService.confirmPayment(merchantId, paymentId, request, idempotencyKey);
 
-    return ResponseEntity.ok(paymentDtoMapper.toConfirmResponse(response));
+    var responseBody = paymentDtoMapper.toConfirmResponse(response);
+
+    LOGGER.debug("Confirm payment response prepared: paymentId={}, httpStatus=200", paymentId);
+
+    return ResponseEntity.ok(responseBody);
   }
 
   @Override
   public ResponseEntity<CancelPaymentResponse> cancelPayment(UUID paymentId, String xCorrelationId) {
     UUID merchantId = merchantContext.getMerchantId();
 
+    LOGGER.debug("Cancel payment request received: merchantId={}, paymentId={}", merchantId, paymentId);
+
     var response = paymentCancellationService.cancelPayment(merchantId, paymentId);
 
-    return ResponseEntity.ok(paymentDtoMapper.toCancelResponse(response));
+    var responseBody = paymentDtoMapper.toCancelResponse(response);
+
+    LOGGER.info("Payment cancellation completed: merchantId={}, paymentId={}", merchantId, paymentId);
+
+    LOGGER.debug("Cancel payment response prepared: paymentId={}, httpStatus=200", paymentId);
+
+    return ResponseEntity.ok(responseBody);
   }
 
   @Override
   public ResponseEntity<PaymentHistoryResponse> getPayment(UUID paymentId, String xCorrelationId) {
     UUID merchantId = merchantContext.getMerchantId();
 
+    LOGGER.debug("Get payment request received: merchantId={}, paymentId={}", merchantId, paymentId);
+
     var response = paymentHistoryService.getPayment(merchantId, paymentId);
 
-    return ResponseEntity.ok(paymentDtoMapper.toHistoryResponse(response));
+    var responseBody = paymentDtoMapper.toHistoryResponse(response);
+
+    LOGGER.debug("Get payment response prepared: paymentId={}, httpStatus=200", paymentId);
+
+    return ResponseEntity.ok(responseBody);
   }
 
   @Override
@@ -104,6 +137,8 @@ public class PaymentController implements PaymentsApi {
       Integer page, Integer size, String sort, String sortBy,
       String sortDirection) {
     UUID merchantId = merchantContext.getMerchantId();
+
+    LOGGER.debug("Payment history request received: merchantId={}, page={}, size={}", merchantId, page, size);
 
     ServletRequestAttributes attributes =
         (ServletRequestAttributes) RequestContextHolder.currentRequestAttributes();
@@ -133,7 +168,11 @@ public class PaymentController implements PaymentsApi {
         paymentDtoMapper.toInstant(fromDate), paymentDtoMapper.toInstant(toDate), minAmount, maxAmount, page,
         size, sortBy, sortDirection);
 
-    return ResponseEntity.ok(paymentDtoMapper.toHistoryPage(response));
+    var responseBody = paymentDtoMapper.toHistoryPage(response);
+
+    LOGGER.debug("Payment history response prepared: merchantId={}, httpStatus=200", merchantId);
+
+    return ResponseEntity.ok(responseBody);
   }
 
   @Override
@@ -141,10 +180,16 @@ public class PaymentController implements PaymentsApi {
       RefundRequest refundRequest, String xCorrelationId) {
     UUID merchantId = merchantContext.getMerchantId();
 
+    LOGGER.debug("Refund payment request received: merchantId={}, paymentId={}", merchantId, paymentId);
+
     var request = paymentDtoMapper.toRefundRequest(refundRequest);
 
     var response = paymentRefundService.refundPayment(merchantId, paymentId, request, idempotencyKey);
 
-    return ResponseEntity.ok(paymentDtoMapper.toRefundResponse(response));
+    var responseBody = paymentDtoMapper.toRefundResponse(response);
+
+    LOGGER.debug("Refund payment response prepared: paymentId={}, httpStatus=200", paymentId);
+
+    return ResponseEntity.ok(responseBody);
   }
 }
