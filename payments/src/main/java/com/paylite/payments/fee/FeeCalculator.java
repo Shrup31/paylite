@@ -4,7 +4,7 @@ import java.math.BigDecimal;
 
 public interface FeeCalculator {
 
-    String getSupportedMethod();
+  String getSupportedMethod();
 
-    BigDecimal calculate(BigDecimal amount);
+  BigDecimal calculate(BigDecimal amount);
 }

@@ -1,51 +1,48 @@
 package com.paylite.payments.network;
 
-import org.springframework.stereotype.Component;
-
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.springframework.stereotype.Component;
 
 
 //  Resolves payment network implementations by payment method.
 @Component
 public class PaymentNetworkFactory {
 
-    private final Map<String, PaymentNetwork> networks;
+  private final Map<String, PaymentNetwork> networks;
 
-    public PaymentNetworkFactory(List<PaymentNetwork> paymentNetworks) {
+  public PaymentNetworkFactory(List<PaymentNetwork> paymentNetworks) {
 
-        Map<String, PaymentNetwork> registry = new HashMap<>();
+    Map<String, PaymentNetwork> registry = new HashMap<>();
 
-        // Register all available payment network implementations.
-        for (PaymentNetwork network : paymentNetworks) {
+    // Register all available payment network implementations.
+    for (PaymentNetwork network : paymentNetworks) {
 
-            String method = network.getSupportedMethod();
+      String method = network.getSupportedMethod();
 
-            // Prevent multiple implementations for the same method.
-            if (registry.putIfAbsent(method, network) != null) {
-                throw new IllegalStateException(
-                        "Duplicate payment network for method: " + method
-                );
-            }
-        }
-
-        // Prevent modifications after initialization.
-        this.networks = Map.copyOf(registry);
+      // Prevent multiple implementations for the same method.
+      if (registry.putIfAbsent(method, network) != null) {
+        throw new IllegalStateException("Duplicate payment network for method: " + method);
+      }
     }
 
-     // Returns the network supporting the specified payment method.
+    // Prevent modifications after initialization.
+    this.networks = Map.copyOf(registry);
+  }
 
-    public PaymentNetwork getNetwork(String method) {
+  /**
+   * Returns the network supporting the specified payment method.
+   */
 
-        PaymentNetwork network = networks.get(method);
+  public PaymentNetwork getNetwork(String method) {
 
-        if (network == null) {
-            throw new IllegalArgumentException(
-                    "Unsupported payment method: " + method
-            );
-        }
+    PaymentNetwork network = networks.get(method);
 
-        return network;
+    if (network == null) {
+      throw new IllegalArgumentException("Unsupported payment method: " + method);
     }
+
+    return network;
+  }
 }

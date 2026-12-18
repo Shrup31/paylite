@@ -1,9 +1,20 @@
 package com.paylite.payments;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+
 import com.paylite.payments.repository.PaymentRepository;
-
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
-
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -11,199 +22,157 @@ import org.springframework.http.MediaType;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-
 import tools.jackson.databind.ObjectMapper;
-
-import java.util.UUID;
-import java.util.concurrent.*;
-
-import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 @SpringBootTest(properties = "paylite.ledger.mode=fake")
 @AutoConfigureMockMvc
 class PaymentIdempotencyIntegrationTest {
 
-    private static final String BASE_URL = "/api/payments";
+  private static final String BASE_URL = "/api/payments";
 
-    private static final String MERCHANT_A =
-            "550e8400-e29b-41d4-a716-446655440000";
+  private static final String MERCHANT_A = "550e8400-e29b-41d4-a716-446655440000";
 
-    private static final String MERCHANT_B =
-            "550e8400-e29b-41d4-a716-446655440001";
+  private static final String MERCHANT_B = "550e8400-e29b-41d4-a716-446655440001";
 
-    private static final String USER_ID =
-            "11111111-1111-4111-8111-111111111111";
+  private static final String USER_ID = "11111111-1111-4111-8111-111111111111";
 
-    @Autowired
-    private MockMvc mockMvc;
+  @Autowired
+  private MockMvc mockMvc;
 
-    @Autowired
-    private ObjectMapper objectMapper;
+  @Autowired
+  private ObjectMapper objectMapper;
 
-    @Autowired
-    private PaymentRepository paymentRepository;
+  @Autowired
+  private PaymentRepository paymentRepository;
 
-    // Verify sequential retries return the original payment.
-    @Test
-    void shouldReplayIdenticalRequest() throws Exception {
+  // Verify sequential retries return the original payment.
+  @Test
+  void shouldReplayIdenticalRequest() throws Exception {
 
-        String key = UUID.randomUUID().toString();
-        long before = paymentRepository.count();
+    String key = UUID.randomUUID().toString();
+    long before = paymentRepository.count();
 
-        MvcResult first = initiate(MERCHANT_A, key, "1000.00");
-        MvcResult second = initiate(MERCHANT_A, key, "1000.00");
+    MvcResult first = initiate(MERCHANT_A, key, "1000.00");
+    MvcResult second = initiate(MERCHANT_A, key, "1000.00");
 
-        assertEquals(201, first.getResponse().getStatus());
-        assertEquals(201, second.getResponse().getStatus());
+    assertEquals(201, first.getResponse().getStatus());
+    assertEquals(201, second.getResponse().getStatus());
 
-        assertEquals(paymentId(first), paymentId(second));
-        assertEquals(before + 1, paymentRepository.count());
+    assertEquals(paymentId(first), paymentId(second));
+    assertEquals(before + 1, paymentRepository.count());
+  }
+
+  // Verify concurrent identical requests create only one payment.
+  @Test
+  void shouldReplayConcurrentRequests() throws Exception {
+
+    String key = UUID.randomUUID().toString();
+    long before = paymentRepository.count();
+
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+
+    CountDownLatch ready = new CountDownLatch(2);
+    CountDownLatch start = new CountDownLatch(1);
+
+    Callable<MvcResult> request = () -> {
+      ready.countDown();
+
+      if (!start.await(10, TimeUnit.SECONDS)) {
+        throw new IllegalStateException("Concurrent test start timed out");
+      }
+
+      return initiate(MERCHANT_A, key, "1000.00");
+    };
+
+    try {
+      Future<MvcResult> first = executor.submit(request);
+      Future<MvcResult> second = executor.submit(request);
+
+      assertTrue(ready.await(10, TimeUnit.SECONDS));
+      start.countDown();
+
+      MvcResult firstResult = first.get(20, TimeUnit.SECONDS);
+
+      MvcResult secondResult = second.get(20, TimeUnit.SECONDS);
+
+      assertEquals(201, firstResult.getResponse().getStatus());
+      assertEquals(201, secondResult.getResponse().getStatus());
+
+      assertEquals(paymentId(firstResult), paymentId(secondResult));
+
+      assertEquals(before + 1, paymentRepository.count());
+
+    } finally {
+      start.countDown();
+      executor.shutdownNow();
     }
+  }
 
-    // Verify concurrent identical requests create only one payment.
-    @Test
-    void shouldReplayConcurrentRequests() throws Exception {
+  // Verify a changed request cannot reuse an existing key.
+  @Test
+  void shouldRejectDifferentRequestWithSameKey() throws Exception {
 
-        String key = UUID.randomUUID().toString();
-        long before = paymentRepository.count();
+    String key = UUID.randomUUID().toString();
 
-        ExecutorService executor =
-                Executors.newFixedThreadPool(2);
+    MvcResult first = initiate(MERCHANT_A, key, "1000.00");
+    MvcResult second = initiate(MERCHANT_A, key, "2000.00");
 
-        CountDownLatch ready = new CountDownLatch(2);
-        CountDownLatch start = new CountDownLatch(1);
+    assertEquals(201, first.getResponse().getStatus());
+    assertEquals(409, second.getResponse().getStatus());
 
-        Callable<MvcResult> request = () -> {
-            ready.countDown();
+    assertEquals("IDEMPOTENCY_CONFLICT", objectMapper.readTree(second.getResponse().getContentAsString())
+        .get("code").asString());
+  }
 
-            if (!start.await(10, TimeUnit.SECONDS)) {
-                throw new IllegalStateException(
-                        "Concurrent test start timed out"
-                );
-            }
+  // Verify idempotency keys are isolated between merchants.
+  @Test
+  void shouldIsolateMerchantKeys() throws Exception {
 
-            return initiate(MERCHANT_A, key, "1000.00");
-        };
+    String key = UUID.randomUUID().toString();
 
-        try {
-            Future<MvcResult> first = executor.submit(request);
-            Future<MvcResult> second = executor.submit(request);
+    MvcResult first = initiate(MERCHANT_A, key, "1000.00");
+    MvcResult second = initiate(MERCHANT_B, key, "1000.00");
 
-            assertTrue(ready.await(10, TimeUnit.SECONDS));
-            start.countDown();
+    assertEquals(201, first.getResponse().getStatus());
+    assertEquals(201, second.getResponse().getStatus());
 
-            MvcResult firstResult =
-                    first.get(20, TimeUnit.SECONDS);
+    assertNotEquals(paymentId(first), paymentId(second));
+  }
 
-            MvcResult secondResult =
-                    second.get(20, TimeUnit.SECONDS);
+  // Verify equivalent monetary values produce the same response.
+  @Test
+  void shouldNormalizeEquivalentAmounts() throws Exception {
 
-            assertEquals(201, firstResult.getResponse().getStatus());
-            assertEquals(201, secondResult.getResponse().getStatus());
+    String key = UUID.randomUUID().toString();
 
-            assertEquals(
-                    paymentId(firstResult),
-                    paymentId(secondResult)
-            );
+    MvcResult first = initiate(MERCHANT_A, key, "1000");
+    MvcResult second = initiate(MERCHANT_A, key, "1000.00");
 
-            assertEquals(before + 1, paymentRepository.count());
+    assertEquals(201, first.getResponse().getStatus());
+    assertEquals(201, second.getResponse().getStatus());
 
-        } finally {
-            start.countDown();
-            executor.shutdownNow();
+    assertEquals(paymentId(first), paymentId(second));
+  }
+
+  private MvcResult initiate(String merchantId, String key, String amount) throws Exception {
+
+    String body = """
+        {
+            "amount": %s,
+            "currency": "INR",
+            "method": "CARD",
+            "merchantReference": "ORDER-001"
         }
-    }
+        """.formatted(amount);
 
-    // Verify a changed request cannot reuse an existing key.
-    @Test
-    void shouldRejectDifferentRequestWithSameKey() throws Exception {
+    return mockMvc.perform(post(BASE_URL).with(jwt().jwt(token -> token.subject(USER_ID).claim("userId", USER_ID)
+                .claim("merchantId", merchantId).claim("role", "MERCHANT_ADMIN"))
+            .authorities(new SimpleGrantedAuthority("PAYMENT_CREATE"))).header("Idempotency-Key", key)
+        .contentType(MediaType.APPLICATION_JSON).content(body)).andReturn();
+  }
 
-        String key = UUID.randomUUID().toString();
+  private String paymentId(MvcResult result) throws Exception {
 
-        MvcResult first = initiate(MERCHANT_A, key, "1000.00");
-        MvcResult second = initiate(MERCHANT_A, key, "2000.00");
-
-        assertEquals(201, first.getResponse().getStatus());
-        assertEquals(409, second.getResponse().getStatus());
-
-        assertEquals(
-                "IDEMPOTENCY_CONFLICT",
-                objectMapper.readTree(
-                        second.getResponse().getContentAsString()
-                ).get("code").asString()
-        );
-    }
-
-    // Verify idempotency keys are isolated between merchants.
-    @Test
-    void shouldIsolateMerchantKeys() throws Exception {
-
-        String key = UUID.randomUUID().toString();
-
-        MvcResult first = initiate(MERCHANT_A, key, "1000.00");
-        MvcResult second = initiate(MERCHANT_B, key, "1000.00");
-
-        assertEquals(201, first.getResponse().getStatus());
-        assertEquals(201, second.getResponse().getStatus());
-
-        assertNotEquals(paymentId(first), paymentId(second));
-    }
-
-    // Verify equivalent monetary values produce the same response.
-    @Test
-    void shouldNormalizeEquivalentAmounts() throws Exception {
-
-        String key = UUID.randomUUID().toString();
-
-        MvcResult first = initiate(MERCHANT_A, key, "1000");
-        MvcResult second = initiate(MERCHANT_A, key, "1000.00");
-
-        assertEquals(201, first.getResponse().getStatus());
-        assertEquals(201, second.getResponse().getStatus());
-
-        assertEquals(paymentId(first), paymentId(second));
-    }
-
-    private MvcResult initiate(
-            String merchantId,
-            String key,
-            String amount
-    ) throws Exception {
-
-        String body = """
-                {
-                    "amount": %s,
-                    "currency": "INR",
-                    "method": "CARD",
-                    "merchantReference": "ORDER-001"
-                }
-                """.formatted(amount);
-
-        return mockMvc.perform(
-                post(BASE_URL)
-                        .with(jwt()
-                                .jwt(token -> token
-                                        .subject(USER_ID)
-                                        .claim("userId", USER_ID)
-                                        .claim("merchantId", merchantId)
-                                        .claim("role", "MERCHANT_ADMIN"))
-                                .authorities(
-                                        new SimpleGrantedAuthority(
-                                                "PAYMENT_CREATE"
-                                        )
-                                ))
-                        .header("Idempotency-Key", key)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body)
-        ).andReturn();
-    }
-
-    private String paymentId(MvcResult result) throws Exception {
-
-        return objectMapper.readTree(
-                result.getResponse().getContentAsString()
-        ).get("paymentId").asString();
-    }
+    return objectMapper.readTree(result.getResponse().getContentAsString()).get("paymentId").asString();
+  }
 }

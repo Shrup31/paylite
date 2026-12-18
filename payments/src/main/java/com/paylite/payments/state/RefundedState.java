@@ -7,10 +7,10 @@ import org.springframework.stereotype.Component;
 @Component
 public class RefundedState implements PaymentState {
 
-    @Override
-    public PaymentStatus getStatus() {
-        return PaymentStatus.REFUNDED;
-    }
-    //The refund state classes only manage status changes.
-    //They do not validate refund amounts or process refund transactions yet.
+  @Override
+  public PaymentStatus getStatus() {
+    return PaymentStatus.REFUNDED;
+  }
+  //The refund state classes only manage status changes.
+  //They do not validate refund amounts or process refund transactions yet.
 }

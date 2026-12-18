@@ -1,13 +1,22 @@
 package com.paylite.payments;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.anyInt;
+import static org.mockito.Mockito.anyString;
+import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
 import com.paylite.payments.dto.RefundRequest;
 import com.paylite.payments.dto.RefundResponse;
-import com.paylite.payments.entity.IdempotencyOperation;
 import com.paylite.payments.entity.IdempotencyKey;
-import com.paylite.payments.service.RefundReservationService;
-import com.paylite.payments.service.RefundExecutionService;
-import org.springframework.http.HttpStatus;
-import java.util.List;
+import com.paylite.payments.entity.IdempotencyOperation;
 import com.paylite.payments.entity.Payment;
 import com.paylite.payments.entity.PaymentStatus;
 import com.paylite.payments.entity.Refund;
@@ -17,394 +26,291 @@ import com.paylite.payments.repository.PaymentRepository;
 import com.paylite.payments.repository.RefundRepository;
 import com.paylite.payments.service.IdempotencyService;
 import com.paylite.payments.service.PaymentRefundService;
+import com.paylite.payments.service.RefundExecutionService;
+import com.paylite.payments.service.RefundReservationService;
 import com.paylite.payments.state.PaymentStateManager;
-
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-
-import java.math.BigDecimal;
-import java.time.Clock;
-import java.time.Instant;
-import java.time.ZoneOffset;
-import java.util.Optional;
-import java.util.UUID;
-
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
+import org.springframework.http.HttpStatus;
 
 @ExtendWith(MockitoExtension.class)
 class PaymentRefundServiceTest {
 
-    @Mock
-    private PaymentRepository paymentRepository;
-
-    @Mock
-    private RefundRepository refundRepository;
-
-    @Mock
-    private IdempotencyService idempotencyService;
-
-    @Mock
-    private PaymentStateManager stateManager;
-
-    @Mock
-    private LedgerClient ledgerClient;
+  @Mock
+  private PaymentRepository paymentRepository;
 
-    @Mock
-    private Payment payment;
-
-    @Mock
-    private IdempotencyKey operation;
+  @Mock
+  private RefundRepository refundRepository;
 
-    private PaymentRefundService refundService;
-    private final UUID refundId = UUID.randomUUID();
+  @Mock
+  private IdempotencyService idempotencyService;
 
-    private final UUID merchantId = UUID.randomUUID();
-    private final UUID paymentId = UUID.randomUUID();
+  @Mock
+  private PaymentStateManager stateManager;
 
-    private static final String KEY = "refund-test-key";
+  @Mock
+  private LedgerClient ledgerClient;
 
-    private static final Instant NOW =
-            Instant.parse("2026-12-14T10:00:00Z");
+  @Mock
+  private Payment payment;
 
-    @BeforeEach
-    void setUp() {
-
-        Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
-
-        refundService = new PaymentRefundService(
-                new RefundReservationService(paymentRepository, refundRepository, idempotencyService),
-                new RefundExecutionService(paymentRepository, refundRepository, idempotencyService,
-                        stateManager, ledgerClient, clock)
-        );
-    }
+  @Mock
+  private IdempotencyKey operation;
 
-    // Configure a payment available for refund.
-    private void preparePayment(
-            PaymentStatus status,
-            String alreadyRefunded
-    ) {
-
-        when(paymentRepository.findByIdAndMerchantIdForUpdate(
-                paymentId, merchantId))
-                .thenReturn(Optional.of(payment));
+  private PaymentRefundService refundService;
+  private final UUID refundId = UUID.randomUUID();
 
-        when(payment.getStatus()).thenReturn(status);
+  private final UUID merchantId = UUID.randomUUID();
+  private final UUID paymentId = UUID.randomUUID();
 
-        when(payment.getAmount())
-                .thenReturn(new BigDecimal("1000.00"));
+  private static final String KEY = "refund-test-key";
 
-        when(refundRepository.sumRefundedAmount(paymentId))
-                .thenReturn(new BigDecimal(alreadyRefunded));
-    }
+  private static final Instant NOW = Instant.parse("2026-12-14T10:00:00Z");
 
-    // Configure the ledger response for a successful refund.
-    private void prepareLedger() {
+  @BeforeEach
+  void setUp() {
+    refundService = new PaymentRefundService(new RefundReservationService(paymentRepository, refundRepository,
+        idempotencyService), new RefundExecutionService(paymentRepository, refundRepository,
+        idempotencyService, stateManager, ledgerClient));
+  }
 
-        when(payment.getCurrency()).thenReturn("INR");
-        when(operation.isPending()).thenReturn(true);
-        when(operation.getId()).thenReturn(refundId);
-        when(idempotencyService.findOperation(eq(merchantId), eq(KEY),
-                eq(IdempotencyOperation.REFUND), anyString()))
-                .thenReturn(Optional.empty())
-                .thenReturn(Optional.of(operation));
+  // Configure a payment available for refund.
+  private void preparePayment(PaymentStatus status, String alreadyRefunded) {
 
-        when(ledgerClient.refund(
-                any(UUID.class),
-                eq(paymentId),
-                eq(merchantId),
-                eq("INR"),
-                any(BigDecimal.class),
-                any(BigDecimal.class),
-                any(BigDecimal.class)
-        )).thenReturn(UUID.randomUUID());
-    }
+    when(paymentRepository.findByIdAndMerchantIdForUpdate(paymentId, merchantId)).thenReturn(Optional.of(payment));
 
-    private RefundResponse refund(String amount) {
+    when(payment.getStatus()).thenReturn(status);
 
-        return refundService.refundPayment(
-                merchantId,
-                paymentId,
-                new RefundRequest(new BigDecimal(amount)),
-                KEY
-        );
-    }
+    when(payment.getAmount()).thenReturn(new BigDecimal("1000.00"));
 
-    private void assertMoney(
-            String expected,
-            BigDecimal actual
-    ) {
+    when(refundRepository.sumRefundedAmount(paymentId)).thenReturn(new BigDecimal(alreadyRefunded));
+  }
 
-        assertEquals(
-                0,
-                new BigDecimal(expected).compareTo(actual)
-        );
-    }
+  // Configure the ledger response for a successful refund.
+  private void prepareLedger() {
 
-    @Test
-    void shouldProcessPartialRefundWithoutFeeReversal() {
+    when(payment.getCurrency()).thenReturn("INR");
+    when(operation.isPending()).thenReturn(true);
+    when(operation.getId()).thenReturn(refundId);
+    when(idempotencyService.findOperation(eq(merchantId), eq(KEY), eq(IdempotencyOperation.REFUND),
+        anyString())).thenReturn(Optional.empty())
+        .thenReturn(Optional.of(operation));
 
-        preparePayment(PaymentStatus.CAPTURED, "0.00");
-        prepareLedger();
+    when(ledgerClient.refund(any(UUID.class), eq(paymentId), eq(merchantId), eq("INR"), any(BigDecimal.class),
+        any(BigDecimal.class), any(BigDecimal.class))).thenReturn(UUID.randomUUID());
+  }
 
-        RefundResponse response = refund("400.00");
+  private RefundResponse refund(String amount) {
+    return refundService.refundPayment(merchantId, paymentId, new RefundRequest(new BigDecimal(amount)), KEY);
+  }
 
-        assertMoney("400.00", response.amount());
-        assertMoney("0.00", response.fee());
-        assertMoney("400.00", response.netAmount());
-        assertMoney("400.00", response.totalRefundedAmount());
-        assertMoney("600.00", response.remainingRefundableAmount());
+  private void assertMoney(String expected, BigDecimal actual) {
+    assertEquals(0, new BigDecimal(expected).compareTo(actual));
+  }
 
-        verify(stateManager).partialRefund(payment);
+  @Test
+  void shouldProcessPartialRefundWithoutFeeReversal() {
 
-        verify(stateManager, never()).fullRefund(payment);
+    preparePayment(PaymentStatus.CAPTURED, "0.00");
+    prepareLedger();
 
-        verify(refundRepository).save(any(Refund.class));
+    RefundResponse response = refund("400.00");
 
-        verify(ledgerClient).refund(
-                eq(response.refundId()),
-                eq(paymentId),
-                eq(merchantId),
-                eq("INR"),
-                eq(new BigDecimal("400.00")),
-                eq(new BigDecimal("0.00")),
-                eq(new BigDecimal("400.00"))
-        );
-    }
+    assertMoney("400.00", response.amount());
+    assertMoney("0.00", response.fee());
+    assertMoney("400.00", response.netAmount());
+    assertMoney("400.00", response.totalRefundedAmount());
+    assertMoney("600.00", response.remainingRefundableAmount());
 
-    @Test
-    void shouldProcessFullRefundWithoutFeeReversal() {
+    verify(stateManager).partialRefund(payment);
 
-        preparePayment(PaymentStatus.CAPTURED, "0.00");
-        prepareLedger();
+    verify(stateManager, never()).fullRefund(payment);
 
-        RefundResponse response = refund("1000.00");
+    verify(refundRepository).save(any(Refund.class));
 
-        assertMoney("1000.00", response.amount());
-        assertMoney("0.00", response.fee());
-        assertMoney("1000.00", response.netAmount());
-        assertMoney("0.00", response.remainingRefundableAmount());
+    verify(ledgerClient).refund(eq(response.refundId()), eq(paymentId), eq(merchantId), eq("INR"),
+        eq(new BigDecimal("400.00")), eq(new BigDecimal("0.00")), eq(new BigDecimal("400.00")));
+  }
 
-        verify(stateManager).fullRefund(payment);
+  @Test
+  void shouldProcessFullRefundWithoutFeeReversal() {
 
-        verify(stateManager, never()).partialRefund(payment);
+    preparePayment(PaymentStatus.CAPTURED, "0.00");
+    prepareLedger();
 
-        verify(refundRepository).save(any(Refund.class));
-    }
+    RefundResponse response = refund("1000.00");
 
-    @Test
-    void shouldCompleteRemainingRefund() {
+    assertMoney("1000.00", response.amount());
+    assertMoney("0.00", response.fee());
+    assertMoney("1000.00", response.netAmount());
+    assertMoney("0.00", response.remainingRefundableAmount());
 
-        preparePayment(
-                PaymentStatus.PARTIALLY_REFUNDED,
-                "700.00"
-        );
+    verify(stateManager).fullRefund(payment);
 
-        prepareLedger();
+    verify(stateManager, never()).partialRefund(payment);
 
-        RefundResponse response = refund("300.00");
+    verify(refundRepository).save(any(Refund.class));
+  }
 
-        assertMoney("1000.00", response.totalRefundedAmount());
-        assertMoney("0.00", response.remainingRefundableAmount());
-        assertMoney("0.00", response.fee());
+  @Test
+  void shouldCompleteRemainingRefund() {
 
-        verify(stateManager).fullRefund(payment);
-    }
+    preparePayment(PaymentStatus.PARTIALLY_REFUNDED, "700.00");
 
-    @Test
-    void shouldRejectExcessiveRefund() {
+    prepareLedger();
 
-        preparePayment(
-                PaymentStatus.PARTIALLY_REFUNDED,
-                "700.00"
-        );
+    RefundResponse response = refund("300.00");
 
-        assertThrows(
-                PaymentException.class,
-                () -> refund("400.00")
-        );
+    assertMoney("1000.00", response.totalRefundedAmount());
+    assertMoney("0.00", response.remainingRefundableAmount());
+    assertMoney("0.00", response.fee());
 
-        verifyNoInteractions(ledgerClient, stateManager);
+    verify(stateManager).fullRefund(payment);
+  }
 
-        verify(refundRepository, never())
-                .save(any(Refund.class));
-    }
+  @Test
+  void shouldRejectExcessiveRefund() {
 
-    @Test
-    void shouldRejectUnavailablePayment() {
+    preparePayment(PaymentStatus.PARTIALLY_REFUNDED, "700.00");
 
-        when(paymentRepository.findByIdAndMerchantIdForUpdate(
-                paymentId, merchantId))
-                .thenReturn(Optional.empty());
+    assertThrows(PaymentException.class, () -> refund("400.00"));
 
-        assertThrows(
-                PaymentException.class,
-                () -> refund("100.00")
-        );
+    verifyNoInteractions(ledgerClient, stateManager);
 
-        verifyNoInteractions(
-                ledgerClient,
-                refundRepository,
-                stateManager
-        );
-    }
-
-    @Test
-    void shouldRejectZeroRefundAmount() {
+    verify(refundRepository, never()).save(any(Refund.class));
+  }
 
-        when(paymentRepository.findByIdAndMerchantIdForUpdate(
-                paymentId, merchantId))
-                .thenReturn(Optional.of(payment));
+  @Test
+  void shouldRejectUnavailablePayment() {
 
-        assertThrows(
-                PaymentException.class,
-                () -> refund("0.00")
-        );
-
-        verifyNoInteractions(ledgerClient, refundRepository);
-    }
-
-    @Test
-    void shouldRejectNegativeRefundAmount() {
-
-        when(paymentRepository.findByIdAndMerchantIdForUpdate(
-                paymentId, merchantId))
-                .thenReturn(Optional.of(payment));
-
-        assertThrows(
-                PaymentException.class,
-                () -> refund("-100.00")
-        );
-
-        verifyNoInteractions(ledgerClient, refundRepository);
-    }
-
-    @Test
-    void shouldRejectInvalidDecimalPrecision() {
-
-        when(paymentRepository.findByIdAndMerchantIdForUpdate(
-                paymentId, merchantId))
-                .thenReturn(Optional.of(payment));
-
-        assertThrows(
-                PaymentException.class,
-                () -> refund("0.001")
-        );
-
-        verifyNoInteractions(ledgerClient, refundRepository);
-    }
-
-    @Test
-    void shouldRejectRefundBeforeCapture() {
-
-        when(paymentRepository.findByIdAndMerchantIdForUpdate(
-                paymentId, merchantId))
-                .thenReturn(Optional.of(payment));
-
-        when(payment.getStatus())
-                .thenReturn(PaymentStatus.CREATED);
-
-        assertThrows(
-                PaymentException.class,
-                () -> refund("100.00")
-        );
-
-        verifyNoInteractions(
-                ledgerClient,
-                refundRepository,
-                stateManager
-        );
-    }
-
-    @Test
-    void shouldReturnExistingIdempotentResponse() {
-
-        RefundResponse existing = new RefundResponse(
-                UUID.randomUUID(),
-                paymentId,
-                new BigDecimal("400.00"),
-                "INR",
-                new BigDecimal("0.00"),
-                new BigDecimal("400.00"),
-                new BigDecimal("400.00"),
-                new BigDecimal("600.00"),
-                PaymentStatus.PARTIALLY_REFUNDED,
-                NOW
-        );
-
-        when(paymentRepository.findByIdAndMerchantIdForUpdate(
-                paymentId, merchantId))
-                .thenReturn(Optional.of(payment));
-
-        when(idempotencyService.findOperation(eq(merchantId), eq(KEY),
-                eq(IdempotencyOperation.REFUND), anyString()))
-                .thenReturn(Optional.of(operation));
-
-        when(idempotencyService.findExistingResponse(
-                eq(merchantId),
-                eq(KEY),
-                eq(IdempotencyOperation.REFUND),
-                anyString(),
-                eq(RefundResponse.class)
-        )).thenReturn(Optional.of(existing));
-
-        RefundResponse response = refund("400.00");
-
-        assertSame(existing, response);
-
-        verifyNoInteractions(
-                ledgerClient,
-                refundRepository,
-                stateManager
-        );
-    }
-
-    @Test
-    void shouldBlockNewRefundWhilePreviousRefundIsPending() {
-        when(paymentRepository.findByIdAndMerchantIdForUpdate(paymentId, merchantId))
-                .thenReturn(Optional.of(payment));
-        when(payment.getStatus()).thenReturn(PaymentStatus.CAPTURED);
-        when(idempotencyService.findPendingOperations(paymentId, IdempotencyOperation.REFUND))
-                .thenReturn(List.of(operation));
-
-        PaymentException error = assertThrows(PaymentException.class, () -> refund("100.00"));
-        assertEquals("REFUND_PENDING", error.getCode());
-        verifyNoInteractions(ledgerClient, refundRepository, stateManager);
-    }
-
-    @Test
-    void shouldReuseRefundIdentifierAfterLedgerFailure() {
-        preparePayment(PaymentStatus.CAPTURED, "0.00");
-        when(payment.getCurrency()).thenReturn("INR");
-        when(operation.isPending()).thenReturn(true);
-        when(operation.getId()).thenReturn(refundId);
-        when(idempotencyService.findOperation(eq(merchantId), eq(KEY),
-                eq(IdempotencyOperation.REFUND), anyString()))
-                .thenReturn(Optional.empty())
-                .thenReturn(Optional.of(operation));
-        when(ledgerClient.refund(eq(refundId), eq(paymentId), eq(merchantId), eq("INR"),
-                eq(new BigDecimal("400.00")), eq(new BigDecimal("0.00")),
-                eq(new BigDecimal("400.00"))))
-                .thenThrow(new PaymentException(HttpStatus.SERVICE_UNAVAILABLE,
-                        "LEDGER_UNAVAILABLE", "Ledger unavailable."))
-                .thenReturn(UUID.randomUUID());
-
-        PaymentException error = assertThrows(PaymentException.class, () -> refund("400.00"));
-        assertEquals("LEDGER_UNAVAILABLE", error.getCode());
-        verify(refundRepository, never()).save(any(Refund.class));
-        verifyNoInteractions(stateManager);
-        verify(idempotencyService, never()).completeOperation(any(), any(), anyInt());
-
-        RefundResponse response = refund("400.00");
-        assertEquals(refundId, response.refundId());
-        verify(ledgerClient, times(2)).refund(eq(refundId), eq(paymentId), eq(merchantId),
-                eq("INR"), eq(new BigDecimal("400.00")), eq(new BigDecimal("0.00")),
-                eq(new BigDecimal("400.00")));
-        verify(refundRepository).save(any(Refund.class));
-        verify(idempotencyService).completeOperation(eq(operation), eq(response), eq(200));
-    }
+    when(paymentRepository.findByIdAndMerchantIdForUpdate(paymentId, merchantId)).thenReturn(Optional.empty());
+
+    assertThrows(PaymentException.class, () -> refund("100.00"));
+
+    verifyNoInteractions(ledgerClient, refundRepository, stateManager);
+  }
+
+  @Test
+  void shouldRejectZeroRefundAmount() {
+
+    when(paymentRepository.findByIdAndMerchantIdForUpdate(paymentId, merchantId)).thenReturn(Optional.of(payment));
+
+    assertThrows(PaymentException.class, () -> refund("0.00"));
+
+    verifyNoInteractions(ledgerClient, refundRepository);
+  }
+
+  @Test
+  void shouldRejectNegativeRefundAmount() {
+
+    when(paymentRepository.findByIdAndMerchantIdForUpdate(paymentId, merchantId)).thenReturn(Optional.of(payment));
+
+    assertThrows(PaymentException.class, () -> refund("-100.00"));
+
+    verifyNoInteractions(ledgerClient, refundRepository);
+  }
+
+  @Test
+  void shouldRejectInvalidDecimalPrecision() {
+
+    when(paymentRepository.findByIdAndMerchantIdForUpdate(paymentId, merchantId)).thenReturn(Optional.of(payment));
+
+    assertThrows(PaymentException.class, () -> refund("0.001"));
+
+    verifyNoInteractions(ledgerClient, refundRepository);
+  }
+
+  @Test
+  void shouldRejectRefundBeforeCapture() {
+
+    when(paymentRepository.findByIdAndMerchantIdForUpdate(paymentId, merchantId)).thenReturn(Optional.of(payment));
+
+    when(payment.getStatus()).thenReturn(PaymentStatus.CREATED);
+
+    assertThrows(PaymentException.class, () -> refund("100.00"));
+
+    verifyNoInteractions(ledgerClient, refundRepository, stateManager);
+  }
+
+  @Test
+  void shouldReturnExistingIdempotentResponse() {
+
+    RefundResponse existing = new RefundResponse(UUID.randomUUID(), paymentId, new BigDecimal("400.00"), "INR",
+        new BigDecimal("0.00"), new BigDecimal("400.00"), new BigDecimal("400.00"), new BigDecimal("600.00"),
+        PaymentStatus.PARTIALLY_REFUNDED, NOW);
+
+    when(paymentRepository.findByIdAndMerchantIdForUpdate(paymentId, merchantId)).thenReturn(Optional.of(payment));
+
+    when(idempotencyService.findOperation(eq(merchantId), eq(KEY), eq(IdempotencyOperation.REFUND),
+        anyString())).thenReturn(Optional.of(operation));
+
+    when(idempotencyService.findExistingResponse(eq(merchantId), eq(KEY), eq(IdempotencyOperation.REFUND),
+        anyString(), eq(RefundResponse.class))).thenReturn(Optional.of(existing));
+
+    RefundResponse response = refund("400.00");
+
+    assertSame(existing, response);
+
+    verifyNoInteractions(ledgerClient, refundRepository, stateManager);
+  }
+
+  @Test
+  void shouldBlockNewRefundWhilePreviousRefundIsPending() {
+
+    when(paymentRepository.findByIdAndMerchantIdForUpdate(paymentId, merchantId)).thenReturn(Optional.of(payment));
+    when(payment.getStatus()).thenReturn(PaymentStatus.CAPTURED);
+    when(idempotencyService.findPendingOperations(paymentId, IdempotencyOperation.REFUND))
+        .thenReturn(List.of(operation));
+
+    PaymentException error = assertThrows(PaymentException.class, () -> refund("100.00"));
+
+    assertEquals("REFUND_PENDING", error.getCode());
+
+    verifyNoInteractions(ledgerClient, refundRepository, stateManager);
+  }
+
+  @Test
+  void shouldReuseRefundIdentifierAfterLedgerFailure() {
+
+    preparePayment(PaymentStatus.CAPTURED, "0.00");
+
+    when(payment.getCurrency()).thenReturn("INR");
+    when(operation.isPending()).thenReturn(true);
+    when(operation.getId()).thenReturn(refundId);
+    when(idempotencyService.findOperation(eq(merchantId), eq(KEY), eq(IdempotencyOperation.REFUND),
+        anyString())).thenReturn(Optional.empty())
+        .thenReturn(Optional.of(operation));
+
+    when(ledgerClient.refund(eq(refundId), eq(paymentId), eq(merchantId), eq("INR"),
+        eq(new BigDecimal("400.00")), eq(new BigDecimal("0.00")), eq(new BigDecimal("400.00"))))
+        .thenThrow(new PaymentException(HttpStatus.SERVICE_UNAVAILABLE, "LEDGER_UNAVAILABLE",
+            "Ledger unavailable."))
+        .thenReturn(UUID.randomUUID());
+
+    PaymentException error = assertThrows(PaymentException.class, () -> refund("400.00"));
+
+    assertEquals("LEDGER_UNAVAILABLE", error.getCode());
+
+    verify(refundRepository, never()).save(any(Refund.class));
+    verifyNoInteractions(stateManager);
+    verify(idempotencyService, never()).completeOperation(any(), any(), anyInt());
+
+    RefundResponse response = refund("400.00");
+
+    assertEquals(refundId, response.refundId());
+
+    verify(ledgerClient, times(2)).refund(eq(refundId), eq(paymentId), eq(merchantId), eq("INR"),
+        eq(new BigDecimal("400.00")), eq(new BigDecimal("0.00")), eq(new BigDecimal("400.00")));
+
+    verify(refundRepository).save(any(Refund.class));
+    verify(idempotencyService).completeOperation(eq(operation), eq(response), eq(200));
+  }
 }

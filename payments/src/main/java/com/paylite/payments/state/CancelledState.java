@@ -7,8 +7,8 @@ import org.springframework.stereotype.Component;
 @Component
 public class CancelledState implements PaymentState {
 
-    @Override
-    public PaymentStatus getStatus() {
-        return PaymentStatus.CANCELLED;
-    }
+  @Override
+  public PaymentStatus getStatus() {
+    return PaymentStatus.CANCELLED;
+  }
 }

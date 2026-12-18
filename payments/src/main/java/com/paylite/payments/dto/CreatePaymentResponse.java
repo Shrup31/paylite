@@ -1,71 +1,73 @@
 package com.paylite.payments.dto;
-import java.time.Instant;
+
 import com.paylite.payments.entity.PaymentStatus;
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.util.UUID;
 
 public class CreatePaymentResponse {
-    private UUID paymentId;
-    private BigDecimal amount;
-    private String currency;
-    private String method;
-    private String merchantReference;
-    private PaymentStatus status;
-    private Instant createdAt;
 
-    public UUID getPaymentId() {
-        return paymentId;
-    }
+  private UUID paymentId;
+  private BigDecimal amount;
+  private String currency;
+  private String method;
+  private String merchantReference;
+  private PaymentStatus status;
+  private Instant createdAt;
 
-    public void setPaymentId(UUID paymentId) {
-        this.paymentId = paymentId;
-    }
+  public UUID getPaymentId() {
+    return paymentId;
+  }
 
-    public BigDecimal getAmount() {
-        return amount;
-    }
+  public void setPaymentId(UUID paymentId) {
+    this.paymentId = paymentId;
+  }
 
-    public void setAmount(BigDecimal amount) {
-        this.amount = amount;
-    }
+  public BigDecimal getAmount() {
+    return amount;
+  }
 
-    public String getCurrency() {
-        return currency;
-    }
+  public void setAmount(BigDecimal amount) {
+    this.amount = amount;
+  }
 
-    public void setCurrency(String currency) {
-        this.currency = currency;
-    }
+  public String getCurrency() {
+    return currency;
+  }
 
-    public String getMethod() {
-        return method;
-    }
+  public void setCurrency(String currency) {
+    this.currency = currency;
+  }
 
-    public void setMethod(String method) {
-        this.method = method;
-    }
+  public String getMethod() {
+    return method;
+  }
 
-    public String getMerchantReference() {
-        return merchantReference;
-    }
+  public void setMethod(String method) {
+    this.method = method;
+  }
 
-    public void setMerchantReference(String merchantReference) {
-        this.merchantReference = merchantReference;
-    }
+  public String getMerchantReference() {
+    return merchantReference;
+  }
 
-    public PaymentStatus getStatus() {
-        return status;
-    }
+  public void setMerchantReference(String merchantReference) {
+    this.merchantReference = merchantReference;
+  }
 
-    public void setStatus(PaymentStatus status) {
-        this.status = status;
-    }
+  public PaymentStatus getStatus() {
+    return status;
+  }
 
-    public Instant getCreatedAt() {
-        return createdAt;
-    }
+  public void setStatus(PaymentStatus status) {
+    this.status = status;
+  }
 
-    public void setCreatedAt(Instant createdAt) {
-        this.createdAt = createdAt;
-    }
+  public Instant getCreatedAt() {
+    return createdAt;
+  }
+
+  public void setCreatedAt(Instant createdAt) {
+    this.createdAt = createdAt;
+  }
 }
