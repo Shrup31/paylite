@@ -8,7 +8,6 @@ import jakarta.persistence.*;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
-
 import java.time.Instant;
 import java.util.UUID;
 
@@ -17,35 +16,36 @@ import java.util.UUID;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class Account {
-    @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
-    private UUID id;
-    @Column(name = "merchant_id")
-    private UUID merchantId;
-    @Column(name = "account_name", nullable = false)
-    private String accountName;
-    @Enumerated(EnumType.STRING)
-    @Column(name = "account_type", nullable = false)
-    private AccountType accountType;
-    @Enumerated(EnumType.STRING)
-    @Column(name = "normal_balance", nullable = false)
-    private NormalBalance normalBalance;
-    @Enumerated(EnumType.STRING)
-    @Column(nullable = false, length = 3)
-    private Currency currency;
-    @Enumerated(EnumType.STRING)
-    @Column(nullable = false)
-    private AccountStatus status;
-    @Column(name = "created_at", nullable = false, updatable = false)
-    private Instant createdAt;
 
-    public Account(UUID merchantId, String name, AccountType type, NormalBalance normal, Currency currency) {
-        this.merchantId = merchantId;
-        accountName = name;
-        accountType = type;
-        normalBalance = normal;
-        this.currency = currency;
-        status = AccountStatus.ACTIVE;
-        createdAt = Instant.now();
-    }
+  @Id
+  @GeneratedValue(strategy = GenerationType.UUID)
+  private UUID id;
+  @Column(name = "merchant_id")
+  private UUID merchantId;
+  @Column(name = "account_name", nullable = false)
+  private String accountName;
+  @Enumerated(EnumType.STRING)
+  @Column(name = "account_type", nullable = false)
+  private AccountType accountType;
+  @Enumerated(EnumType.STRING)
+  @Column(name = "normal_balance", nullable = false)
+  private NormalBalance normalBalance;
+  @Enumerated(EnumType.STRING)
+  @Column(nullable = false, length = 3)
+  private Currency currency;
+  @Enumerated(EnumType.STRING)
+  @Column(nullable = false)
+  private AccountStatus status;
+  @Column(name = "created_at", nullable = false, updatable = false)
+  private Instant createdAt;
+
+  public Account(UUID merchantId, String name, AccountType type, NormalBalance normal, Currency currency) {
+    this.merchantId = merchantId;
+    accountName = name;
+    accountType = type;
+    normalBalance = normal;
+    this.currency = currency;
+    status = AccountStatus.ACTIVE;
+    createdAt = Instant.now();
+  }
 }

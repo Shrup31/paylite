@@ -10,24 +10,24 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
-
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 public interface AccountRepository extends JpaRepository<Account, UUID> {
-    @Lock(LockModeType.PESSIMISTIC_WRITE)
-    @Query("select a from Account a where a.id in :ids order by a.id")
-    List<Account> lockAllByIdIn(@Param("ids") Collection<UUID> ids);
 
-    Optional<Account> findByMerchantIdAndCurrencyAndAccountType(UUID m, Currency c, AccountType t);
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select a from Account a where a.id in :ids order by a.id")
+  List<Account> lockAllByIdIn(@Param("ids") Collection<UUID> ids);
 
-    Optional<Account> findByAccountTypeAndAccountNameAndCurrency(AccountType t, String n, Currency c);
+  Optional<Account> findByMerchantIdAndCurrencyAndAccountType(UUID m, Currency c, AccountType t);
 
-    Optional<Account> findFirstByAccountTypeAndCurrency(AccountType t, Currency c);
+  Optional<Account> findByAccountTypeAndAccountNameAndCurrency(AccountType t, String n, Currency c);
 
-    long countByMerchantId(UUID merchantId);
+  Optional<Account> findFirstByAccountTypeAndCurrency(AccountType t, Currency c);
 
-    Page<Account> findByMerchantId(UUID m, Pageable p);
+  long countByMerchantId(UUID merchantId);
+
+  Page<Account> findByMerchantId(UUID m, Pageable p);
 }

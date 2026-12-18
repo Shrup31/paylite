@@ -8,19 +8,19 @@ import org.springframework.stereotype.Component;
 @Component
 public class CurrentUserProvider {
 
-    public CurrentUser get() {
+  public CurrentUser get() {
 
-        var authentication = SecurityContextHolder
-                .getContext()
-                .getAuthentication();
+    var authentication = SecurityContextHolder
+        .getContext()
+        .getAuthentication();
 
-        if (authentication == null
-                || !authentication.isAuthenticated()
-                || !(authentication.getPrincipal() instanceof Jwt jwt)) {
+    if (authentication == null
+        || !authentication.isAuthenticated()
+        || !(authentication.getPrincipal() instanceof Jwt jwt)) {
 
-            throw new AccessDeniedException("JWT principal unavailable");
-        }
-
-        return CurrentUser.from(jwt);
+      throw new AccessDeniedException("JWT principal unavailable");
     }
+
+    return CurrentUser.from(jwt);
+  }
 }

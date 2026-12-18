@@ -7,9 +7,10 @@ import org.springframework.security.oauth2.jwt.JwtDecoder;
 
 @TestConfiguration
 public class TestSecurityConfig {
-    @Bean
-    @Primary
-    JwtDecoder jwtDecoder() {
-        return TestJwt.decoder();
-    }
+
+  @Bean
+  @Primary
+  JwtDecoder jwtDecoder() {
+    return TestJwt.decoder();
+  }
 }

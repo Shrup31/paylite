@@ -22,16 +22,17 @@
 
 ## Final Accounting Results
 
-| Description | Amount |
-|---|---:|
-| Total captured | INR 1,100.00 |
-| Total refunded | INR 1,000.00 |
-| Merchant balance | INR 78.00 |
-| Platform fee retained | INR 22.00 |
-| Total debits | INR 2,100.00 |
-| Total credits | INR 2,100.00 |
-| Trial balance difference | INR 0.00 |
+| Description              |       Amount |
+|--------------------------|-------------:|
+| Total captured           | INR 1,100.00 |
+| Total refunded           | INR 1,000.00 |
+| Merchant balance         |    INR 78.00 |
+| Platform fee retained    |    INR 22.00 |
+| Total debits             | INR 2,100.00 |
+| Total credits            | INR 2,100.00 |
+| Trial balance difference |     INR 0.00 |
 
 ## Limitations
 
-Tests were performed in a local simulated payment environment. No real money was processed. Broader live outage-recovery scenarios and other consumer integrations remain separate verification activities.
+Tests were performed in a local simulated payment environment. No real money was processed. Broader live outage-recovery scenarios and other consumer integrations remain separate verification
+activities.
