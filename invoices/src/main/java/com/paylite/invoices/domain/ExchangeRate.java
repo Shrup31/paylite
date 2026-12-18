@@ -12,34 +12,34 @@ import java.time.Instant;
 @Table(name = "exchange_rates")
 public class ExchangeRate {
 
-    @Id
-    @Column(length = 3)
-    private String currency;
+  @Id
+  @Column(length = 3)
+  private String currency;
 
-    @Column(name = "inr_rate", nullable = false, precision = 19, scale = 8)
-    private BigDecimal inrRate;
+  @Column(name = "inr_rate", nullable = false, precision = 19, scale = 8)
+  private BigDecimal inrRate;
 
-    @Column(name = "fetched_at", nullable = false)
-    private Instant fetchedAt;
+  @Column(name = "fetched_at", nullable = false)
+  private Instant fetchedAt;
 
-    protected ExchangeRate() {
-    }
+  protected ExchangeRate() {
+  }
 
-    public ExchangeRate(String currency, BigDecimal inrRate, Instant fetchedAt) {
-        this.currency = currency;
-        this.inrRate = inrRate;
-        this.fetchedAt = fetchedAt;
-    }
+  public ExchangeRate(String currency, BigDecimal inrRate, Instant fetchedAt) {
+    this.currency = currency;
+    this.inrRate = inrRate;
+    this.fetchedAt = fetchedAt;
+  }
 
-    public String getCurrency() {
-        return currency;
-    }
+  public String getCurrency() {
+    return currency;
+  }
 
-    public BigDecimal getInrRate() {
-        return inrRate;
-    }
+  public BigDecimal getInrRate() {
+    return inrRate;
+  }
 
-    public Instant getFetchedAt() {
-        return fetchedAt;
-    }
+  public Instant getFetchedAt() {
+    return fetchedAt;
+  }
 }

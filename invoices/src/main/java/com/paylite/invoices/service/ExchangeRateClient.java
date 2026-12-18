@@ -4,5 +4,5 @@ import java.math.BigDecimal;
 
 public interface ExchangeRateClient {
 
-    BigDecimal fetchRateToInr(String currency);
+  BigDecimal fetchRateToInr(String currency);
 }

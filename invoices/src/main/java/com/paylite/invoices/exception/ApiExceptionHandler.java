@@ -21,57 +21,57 @@ import java.util.stream.Collectors;
 @RestControllerAdvice
 public class ApiExceptionHandler {
 
-    @ExceptionHandler(ApiException.class)
-    ResponseEntity<ProblemDetail> handleApiException(ApiException exception, HttpServletRequest request) {
-        return problem(exception.getStatus(), exception.getCode(), exception.getMessage(), request.getRequestURI());
-    }
+  @ExceptionHandler(ApiException.class)
+  ResponseEntity<ProblemDetail> handleApiException(ApiException exception, HttpServletRequest request) {
+    return problem(exception.getStatus(), exception.getCode(), exception.getMessage(), request.getRequestURI());
+  }
 
-    @ExceptionHandler(MethodArgumentNotValidException.class)
-    ResponseEntity<ProblemDetail> handleValidation(MethodArgumentNotValidException exception,
-                                                   HttpServletRequest request) {
-        Map<String, String> errors = new LinkedHashMap<>();
-        exception.getBindingResult().getFieldErrors().forEach(error ->
-                errors.putIfAbsent(error.getField(), error.getDefaultMessage()));
-        ProblemDetail detail = createProblem(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
-                "One or more request fields are invalid", request.getRequestURI());
-        detail.setProperty("fieldErrors", errors);
-        return ResponseEntity.badRequest().body(detail);
-    }
+  @ExceptionHandler(MethodArgumentNotValidException.class)
+  ResponseEntity<ProblemDetail> handleValidation(MethodArgumentNotValidException exception,
+      HttpServletRequest request) {
+    Map<String, String> errors = new LinkedHashMap<>();
+    exception.getBindingResult().getFieldErrors().forEach(error ->
+        errors.putIfAbsent(error.getField(), error.getDefaultMessage()));
+    ProblemDetail detail = createProblem(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED",
+        "One or more request fields are invalid", request.getRequestURI());
+    detail.setProperty("fieldErrors", errors);
+    return ResponseEntity.badRequest().body(detail);
+  }
 
-    @ExceptionHandler(ConstraintViolationException.class)
-    ResponseEntity<ProblemDetail> handleConstraintViolation(ConstraintViolationException exception,
-                                                             HttpServletRequest request) {
-        String message = exception.getConstraintViolations().stream()
-                .map(violation -> violation.getPropertyPath() + ": " + violation.getMessage())
-                .collect(Collectors.joining("; "));
-        return problem(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", message, request.getRequestURI());
-    }
+  @ExceptionHandler(ConstraintViolationException.class)
+  ResponseEntity<ProblemDetail> handleConstraintViolation(ConstraintViolationException exception,
+      HttpServletRequest request) {
+    String message = exception.getConstraintViolations().stream()
+        .map(violation -> violation.getPropertyPath() + ": " + violation.getMessage())
+        .collect(Collectors.joining("; "));
+    return problem(HttpStatus.BAD_REQUEST, "VALIDATION_FAILED", message, request.getRequestURI());
+  }
 
-    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})
-    ResponseEntity<ProblemDetail> handleUnreadableRequest(Exception exception, HttpServletRequest request) {
-        return problem(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Request body or parameter is invalid",
-                request.getRequestURI());
-    }
+  @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})
+  ResponseEntity<ProblemDetail> handleUnreadableRequest(Exception exception, HttpServletRequest request) {
+    return problem(HttpStatus.BAD_REQUEST, "INVALID_REQUEST", "Request body or parameter is invalid",
+        request.getRequestURI());
+  }
 
-    @ExceptionHandler(DataIntegrityViolationException.class)
-    ResponseEntity<ProblemDetail> handleConflict(DataIntegrityViolationException exception,
-                                                 HttpServletRequest request) {
-        return problem(HttpStatus.CONFLICT, "INVOICE_CONFLICT", "The requested change conflicts with existing data",
-                request.getRequestURI());
-    }
+  @ExceptionHandler(DataIntegrityViolationException.class)
+  ResponseEntity<ProblemDetail> handleConflict(DataIntegrityViolationException exception,
+      HttpServletRequest request) {
+    return problem(HttpStatus.CONFLICT, "INVOICE_CONFLICT", "The requested change conflicts with existing data",
+        request.getRequestURI());
+  }
 
-    private ResponseEntity<ProblemDetail> problem(HttpStatus status, String code, String message, String path) {
-        return ResponseEntity.status(status).body(createProblem(status, code, message, path));
-    }
+  private ResponseEntity<ProblemDetail> problem(HttpStatus status, String code, String message, String path) {
+    return ResponseEntity.status(status).body(createProblem(status, code, message, path));
+  }
 
-    private ProblemDetail createProblem(HttpStatus status, String code, String message, String path) {
-        ProblemDetail detail = ProblemDetail.forStatusAndDetail(status, message);
-        detail.setType(URI.create("about:blank"));
-        detail.setTitle(status.getReasonPhrase());
-        detail.setInstance(URI.create(path.replaceAll(
-                "(/api/public/payment-links/)[^/?]+", "$1redacted")));
-        detail.setProperty("code", code);
-        detail.setProperty("correlationId", MDC.get("correlationId"));
-        return detail;
-    }
+  private ProblemDetail createProblem(HttpStatus status, String code, String message, String path) {
+    ProblemDetail detail = ProblemDetail.forStatusAndDetail(status, message);
+    detail.setType(URI.create("about:blank"));
+    detail.setTitle(status.getReasonPhrase());
+    detail.setInstance(URI.create(path.replaceAll(
+        "(/api/public/payment-links/)[^/?]+", "$1redacted")));
+    detail.setProperty("code", code);
+    detail.setProperty("correlationId", MDC.get("correlationId"));
+    return detail;
+  }
 }

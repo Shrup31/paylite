@@ -8,5 +8,5 @@ import java.util.UUID;
 
 public interface PaymentLinkRepository extends JpaRepository<PaymentLink, UUID> {
 
-    Optional<PaymentLink> findByTokenHash(String tokenHash);
+  Optional<PaymentLink> findByTokenHash(String tokenHash);
 }

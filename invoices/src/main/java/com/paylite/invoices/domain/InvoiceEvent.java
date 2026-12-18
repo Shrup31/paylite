@@ -12,29 +12,29 @@ import java.util.UUID;
 @Table(name = "invoice_events")
 public class InvoiceEvent {
 
-    @Id
-    private UUID id;
+  @Id
+  private UUID id;
 
-    @Column(name = "invoice_id", nullable = false)
-    private UUID invoiceId;
+  @Column(name = "invoice_id", nullable = false)
+  private UUID invoiceId;
 
-    @Column(name = "event_type", nullable = false, length = 48)
-    private String eventType;
+  @Column(name = "event_type", nullable = false, length = 48)
+  private String eventType;
 
-    @Column(name = "occurred_at", nullable = false)
-    private Instant occurredAt;
+  @Column(name = "occurred_at", nullable = false)
+  private Instant occurredAt;
 
-    @Column(length = 500)
-    private String details;
+  @Column(length = 500)
+  private String details;
 
-    protected InvoiceEvent() {
-    }
+  protected InvoiceEvent() {
+  }
 
-    public InvoiceEvent(UUID invoiceId, String eventType, String details) {
-        this.id = UUID.randomUUID();
-        this.invoiceId = invoiceId;
-        this.eventType = eventType;
-        this.details = details;
-        this.occurredAt = Instant.now();
-    }
+  public InvoiceEvent(UUID invoiceId, String eventType, String details) {
+    this.id = UUID.randomUUID();
+    this.invoiceId = invoiceId;
+    this.eventType = eventType;
+    this.details = details;
+    this.occurredAt = Instant.now();
+  }
 }
