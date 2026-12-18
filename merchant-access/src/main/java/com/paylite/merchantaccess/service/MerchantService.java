@@ -2,321 +2,295 @@ package com.paylite.merchantaccess.service;
 
 import com.paylite.merchantaccess.dto.request.MerchantRegistrationRequest;
 import com.paylite.merchantaccess.dto.response.MerchantRegistrationResponse;
-
 import com.paylite.merchantaccess.entity.Merchant;
 import com.paylite.merchantaccess.entity.Role;
 import com.paylite.merchantaccess.entity.User;
-
 import com.paylite.merchantaccess.enums.AuditEventType;
 import com.paylite.merchantaccess.enums.AuditOutcome;
 import com.paylite.merchantaccess.enums.ErrorCode;
 import com.paylite.merchantaccess.enums.RoleType;
-
 import com.paylite.merchantaccess.event.MerchantRegisteredEvent;
-
 import com.paylite.merchantaccess.exception.ApiException;
-
 import com.paylite.merchantaccess.mapper.MerchantMapper;
-
 import com.paylite.merchantaccess.repository.MerchantRepository;
 import com.paylite.merchantaccess.repository.RoleRepository;
 import com.paylite.merchantaccess.repository.UniqueConstraints;
 import com.paylite.merchantaccess.repository.UserRepository;
-
 import com.paylite.merchantaccess.validation.PasswordPolicy;
-
-import org.springframework.context.ApplicationEventPublisher;
-
-import org.springframework.dao.DataIntegrityViolationException;
-
-import org.springframework.http.HttpStatus;
-
-import org.springframework.security.crypto.password.PasswordEncoder;
-
-import org.springframework.stereotype.Service;
-
-import org.springframework.transaction.annotation.Transactional;
-
 import java.time.Clock;
 import java.time.Instant;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class MerchantService {
 
-    private final MerchantRepository merchantRepository;
+  private final MerchantRepository merchantRepository;
 
-    private final UserRepository userRepository;
+  private final UserRepository userRepository;
 
-    private final RoleRepository roleRepository;
+  private final RoleRepository roleRepository;
 
-    private final PasswordEncoder passwordEncoder;
+  private final PasswordEncoder passwordEncoder;
 
-    private final PasswordPolicy passwordPolicy;
+  private final PasswordPolicy passwordPolicy;
 
-    private final AuditService auditService;
+  private final AuditService auditService;
 
-    private final MerchantMapper merchantMapper;
+  private final MerchantMapper merchantMapper;
 
-    private final ApplicationEventPublisher eventPublisher;
+  private final ApplicationEventPublisher eventPublisher;
 
-    private final Clock clock;
+  private final Clock clock;
 
 
-    public MerchantService(
+  public MerchantService(
 
-            MerchantRepository merchantRepository,
+      MerchantRepository merchantRepository,
 
-            UserRepository userRepository,
+      UserRepository userRepository,
 
-            RoleRepository roleRepository,
+      RoleRepository roleRepository,
 
-            PasswordEncoder passwordEncoder,
+      PasswordEncoder passwordEncoder,
 
-            PasswordPolicy passwordPolicy,
+      PasswordPolicy passwordPolicy,
 
-            AuditService auditService,
+      AuditService auditService,
 
-            MerchantMapper merchantMapper,
+      MerchantMapper merchantMapper,
 
-            ApplicationEventPublisher eventPublisher,
+      ApplicationEventPublisher eventPublisher,
 
-            Clock clock
+      Clock clock
 
-    ) {
+  ) {
 
-        this.merchantRepository = merchantRepository;
+    this.merchantRepository = merchantRepository;
 
-        this.userRepository = userRepository;
+    this.userRepository = userRepository;
 
-        this.roleRepository = roleRepository;
+    this.roleRepository = roleRepository;
 
-        this.passwordEncoder = passwordEncoder;
+    this.passwordEncoder = passwordEncoder;
 
-        this.passwordPolicy = passwordPolicy;
+    this.passwordPolicy = passwordPolicy;
 
-        this.auditService = auditService;
+    this.auditService = auditService;
 
-        this.merchantMapper = merchantMapper;
+    this.merchantMapper = merchantMapper;
 
-        this.eventPublisher = eventPublisher;
+    this.eventPublisher = eventPublisher;
 
-        this.clock = clock;
+    this.clock = clock;
+  }
+
+
+  @Transactional
+  public MerchantRegistrationResponse register(
+      MerchantRegistrationRequest request
+  ) {
+
+    // STEP 1: Validate password
+
+    passwordPolicy.validate(
+        request.password()
+    );
+
+    // STEP 2: Check duplicate merchant email
+
+    if (merchantRepository.existsByEmail(
+        request.merchantEmail()
+    )) {
+
+      throw merchantEmailExists();
     }
 
+    // STEP 3: Check duplicate user email
 
-    @Transactional
-    public MerchantRegistrationResponse register(
-            MerchantRegistrationRequest request
-    ) {
+    if (userRepository.existsByEmail(
+        request.adminEmail()
+    )) {
 
-        // STEP 1: Validate password
-
-        passwordPolicy.validate(
-                request.password()
-        );
-
-
-        // STEP 2: Check duplicate merchant email
-
-        if (merchantRepository.existsByEmail(
-                request.merchantEmail()
-        )) {
-
-            throw merchantEmailExists();
-        }
-
-
-        // STEP 3: Check duplicate user email
-
-        if (userRepository.existsByEmail(
-                request.adminEmail()
-        )) {
-
-            throw userEmailExists();
-        }
-
-
-        // STEP 4: Retrieve the predefined admin role
-
-        Role adminRole = roleRepository
-
-                .findByName(
-                        RoleType.MERCHANT_ADMIN
-                )
-
-                .orElseThrow(() ->
-
-                        new ApiException(
-
-                                HttpStatus.INTERNAL_SERVER_ERROR,
-
-                                ErrorCode.INTERNAL_SERVER_ERROR,
-
-                                "Required merchant role is unavailable"
-                        )
-                );
-
-
-        // STEP 5: Hash the password
-
-        String passwordHash =
-                passwordEncoder.encode(
-                        request.password()
-                );
-
-
-        // STEP 6: Obtain current UTC timestamp
-
-        Instant now = clock.instant();
-
-
-        // STEP 7: Create merchant with PENDING status
-
-        Merchant merchant = new Merchant(
-
-                request.merchantName(),
-
-                request.merchantEmail(),
-
-                now
-        );
-
-
-        // STEP 8: Save merchant
-
-        Merchant savedMerchant;
-
-        try {
-
-            savedMerchant =
-                    merchantRepository.saveAndFlush(
-                            merchant
-                    );
-
-        } catch (DataIntegrityViolationException exception) {
-
-            if (UniqueConstraints.isViolation(
-                    exception,
-                    "uq_merchants_email"
-            )) {
-
-                throw merchantEmailExists();
-            }
-
-            throw exception;
-        }
-
-
-        // STEP 9: Create the first merchant administrator
-
-        User admin = new User(
-
-                savedMerchant,
-
-                adminRole,
-
-                request.adminEmail(),
-
-                passwordHash,
-
-                request.adminName(),
-
-                now
-        );
-
-
-        // STEP 10: Save administrator
-
-        User savedAdmin;
-
-        try {
-
-            savedAdmin =
-                    userRepository.saveAndFlush(
-                            admin
-                    );
-
-        } catch (DataIntegrityViolationException exception) {
-
-            if (UniqueConstraints.isViolation(
-                    exception,
-                    "uq_users_email"
-            )) {
-
-                throw userEmailExists();
-            }
-
-            throw exception;
-        }
-
-
-        // STEP 11: Record audit event
-
-        auditService.record(
-
-                AuditEventType.MERCHANT_REGISTERED,
-
-                AuditOutcome.SUCCESS,
-
-                savedAdmin.getId(),
-
-                savedMerchant.getId(),
-
-                "MERCHANT",
-
-                savedMerchant.getId(),
-
-                "Merchant registered with PENDING status"
-        );
-
-
-        // STEP 12: Publish welcome email event
-        // Email listener executes after commit.
-
-        eventPublisher.publishEvent(
-
-                new MerchantRegisteredEvent(
-
-                        savedMerchant.getId(),
-
-                        savedAdmin.getEmail()
-                )
-        );
-
-
-        // STEP 13: Convert entities to response DTO
-
-        return merchantMapper.toRegistrationResponse(
-
-                savedMerchant,
-
-                savedAdmin
-        );
+      throw userEmailExists();
     }
 
+    // STEP 4: Retrieve the predefined admin role
 
-    private ApiException merchantEmailExists() {
+    Role adminRole = roleRepository
 
-        return new ApiException(
+        .findByName(
+            RoleType.MERCHANT_ADMIN
+        )
 
-                HttpStatus.CONFLICT,
+        .orElseThrow(() ->
 
-                ErrorCode.MERCHANT_EMAIL_EXISTS,
+            new ApiException(
 
-                "Merchant email already exists"
+                HttpStatus.INTERNAL_SERVER_ERROR,
+
+                ErrorCode.INTERNAL_SERVER_ERROR,
+
+                "Required merchant role is unavailable"
+            )
         );
+
+    // STEP 5: Hash the password
+
+    String passwordHash =
+        passwordEncoder.encode(
+            request.password()
+        );
+
+    // STEP 6: Obtain current UTC timestamp
+
+    Instant now = clock.instant();
+
+    // STEP 7: Create merchant with PENDING status
+
+    Merchant merchant = new Merchant(
+
+        request.merchantName(),
+
+        request.merchantEmail(),
+
+        now
+    );
+
+    // STEP 8: Save merchant
+
+    Merchant savedMerchant;
+
+    try {
+
+      savedMerchant =
+          merchantRepository.saveAndFlush(
+              merchant
+          );
+
+    } catch (DataIntegrityViolationException exception) {
+
+      if (UniqueConstraints.isViolation(
+          exception,
+          "uq_merchants_email"
+      )) {
+
+        throw merchantEmailExists();
+      }
+
+      throw exception;
     }
 
+    // STEP 9: Create the first merchant administrator
 
-    private ApiException userEmailExists() {
+    User admin = new User(
 
-        return new ApiException(
+        savedMerchant,
 
-                HttpStatus.CONFLICT,
+        adminRole,
 
-                ErrorCode.USER_EMAIL_EXISTS,
+        request.adminEmail(),
 
-                "User email already exists"
-        );
+        passwordHash,
+
+        request.adminName(),
+
+        now
+    );
+
+    // STEP 10: Save administrator
+
+    User savedAdmin;
+
+    try {
+
+      savedAdmin =
+          userRepository.saveAndFlush(
+              admin
+          );
+
+    } catch (DataIntegrityViolationException exception) {
+
+      if (UniqueConstraints.isViolation(
+          exception,
+          "uq_users_email"
+      )) {
+
+        throw userEmailExists();
+      }
+
+      throw exception;
     }
+
+    // STEP 11: Record audit event
+
+    auditService.record(
+
+        AuditEventType.MERCHANT_REGISTERED,
+
+        AuditOutcome.SUCCESS,
+
+        savedAdmin.getId(),
+
+        savedMerchant.getId(),
+
+        "MERCHANT",
+
+        savedMerchant.getId(),
+
+        "Merchant registered with PENDING status"
+    );
+
+    // STEP 12: Publish welcome email event
+    // Email listener executes after commit.
+
+    eventPublisher.publishEvent(
+
+        new MerchantRegisteredEvent(
+
+            savedMerchant.getId(),
+
+            savedAdmin.getEmail()
+        )
+    );
+
+    // STEP 13: Convert entities to response DTO
+
+    return merchantMapper.toRegistrationResponse(
+
+        savedMerchant,
+
+        savedAdmin
+    );
+  }
+
+
+  private ApiException merchantEmailExists() {
+
+    return new ApiException(
+
+        HttpStatus.CONFLICT,
+
+        ErrorCode.MERCHANT_EMAIL_EXISTS,
+
+        "Merchant email already exists"
+    );
+  }
+
+
+  private ApiException userEmailExists() {
+
+    return new ApiException(
+
+        HttpStatus.CONFLICT,
+
+        ErrorCode.USER_EMAIL_EXISTS,
+
+        "User email already exists"
+    );
+  }
 }

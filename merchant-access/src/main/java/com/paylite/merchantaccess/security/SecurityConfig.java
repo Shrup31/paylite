@@ -1,37 +1,28 @@
 package com.paylite.merchantaccess.security;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-
 import com.paylite.merchantaccess.enums.ErrorCode;
 import com.paylite.merchantaccess.exception.ProblemDetailsFactory;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
-
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
-
+import java.io.IOException;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
-
-import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.authorization.AuthorityAuthorizationManager;
 import org.springframework.security.authorization.AuthorizationManagers;
-
-import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
-
+import org.springframework.security.config.annotation.web.builders.HttpSecurity;
+import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
-
 import org.springframework.security.config.http.SessionCreationPolicy;
-
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
-
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.AuthenticationEntryPoint;
@@ -42,238 +33,236 @@ import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.filter.OncePerRequestFilter;
 
-import java.io.IOException;
-
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity
 public class SecurityConfig {
 
-    private final ProblemDetailsFactory problemFactory;
+  private final ProblemDetailsFactory problemFactory;
 
-    private final ObjectMapper objectMapper;
-
-
-    public SecurityConfig(
-            ProblemDetailsFactory problemFactory,
-            ObjectMapper objectMapper
-    ) {
-
-        this.problemFactory = problemFactory;
-
-        this.objectMapper = objectMapper;
-    }
+  private final ObjectMapper objectMapper;
 
 
-    @Bean
-    public PasswordEncoder passwordEncoder() {
+  public SecurityConfig(
+      ProblemDetailsFactory problemFactory,
+      ObjectMapper objectMapper
+  ) {
 
-        return new BCryptPasswordEncoder(12);
-    }
+    this.problemFactory = problemFactory;
+
+    this.objectMapper = objectMapper;
+  }
 
 
-    @Bean
-    public SecurityFilterChain securityFilterChain(
-            HttpSecurity http,
-            JwtAuthenticationConverter payliteJwtAuthenticationConverter
-    ) throws Exception {
+  @Bean
+  public PasswordEncoder passwordEncoder() {
 
-        var paths = PathPatternRequestMatcher.withDefaults();
-        var tokenExchanges = new OrRequestMatcher(
-                paths.matcher(HttpMethod.POST, "/api/v1/auth/login"),
-                paths.matcher(HttpMethod.POST, "/api/v1/auth/refresh"),
-                paths.matcher(HttpMethod.POST, "/api/v1/auth/logout")
-        );
-        var approvalRoutes = new OrRequestMatcher(
-                paths.matcher(HttpMethod.POST, "/api/v1/platform/merchants/{merchantId}/approve"),
-                paths.matcher(HttpMethod.POST, "/api/v1/platform/merchants/{merchantId}/reject")
-        );
-        var suspensionRoutes = new OrRequestMatcher(
-                paths.matcher(HttpMethod.POST, "/api/v1/platform/merchants/{merchantId}/suspend"),
-                paths.matcher(HttpMethod.POST, "/api/v1/platform/merchants/{merchantId}/reactivate")
-        );
-        var listUsers = paths.matcher(HttpMethod.GET, "/api/v1/users");
-        var editUsers = new OrRequestMatcher(
-                paths.matcher(HttpMethod.POST, "/api/v1/users"),
-                paths.matcher(HttpMethod.PATCH, "/api/v1/users/{userId}")
-        );
-        var disableUser = paths.matcher(HttpMethod.POST, "/api/v1/users/{userId}/disable");
-        var teamRoutes = new OrRequestMatcher(listUsers, editUsers, disableUser);
-        var bearerTokens = new DefaultBearerTokenResolver();
-        AuthenticationEntryPoint bearerRequired = (request, response, exception) ->
-                writeProblem(request, response, HttpStatus.UNAUTHORIZED, ErrorCode.INVALID_TOKEN,
-                        "Authentication required");
+    return new BCryptPasswordEncoder(12);
+  }
 
-        http
 
-                // This stage uses a stateless JSON API.
-                .csrf(AbstractHttpConfigurer::disable)
+  @Bean
+  public SecurityFilterChain securityFilterChain(
+      HttpSecurity http,
+      JwtAuthenticationConverter payliteJwtAuthenticationConverter
+  ) throws Exception {
 
-                .formLogin(AbstractHttpConfigurer::disable)
+    var paths = PathPatternRequestMatcher.withDefaults();
+    var tokenExchanges = new OrRequestMatcher(
+        paths.matcher(HttpMethod.POST, "/api/v1/auth/login"),
+        paths.matcher(HttpMethod.POST, "/api/v1/auth/refresh"),
+        paths.matcher(HttpMethod.POST, "/api/v1/auth/logout")
+    );
+    var approvalRoutes = new OrRequestMatcher(
+        paths.matcher(HttpMethod.POST, "/api/v1/platform/merchants/{merchantId}/approve"),
+        paths.matcher(HttpMethod.POST, "/api/v1/platform/merchants/{merchantId}/reject")
+    );
+    var suspensionRoutes = new OrRequestMatcher(
+        paths.matcher(HttpMethod.POST, "/api/v1/platform/merchants/{merchantId}/suspend"),
+        paths.matcher(HttpMethod.POST, "/api/v1/platform/merchants/{merchantId}/reactivate")
+    );
+    var listUsers = paths.matcher(HttpMethod.GET, "/api/v1/users");
+    var editUsers = new OrRequestMatcher(
+        paths.matcher(HttpMethod.POST, "/api/v1/users"),
+        paths.matcher(HttpMethod.PATCH, "/api/v1/users/{userId}")
+    );
+    var disableUser = paths.matcher(HttpMethod.POST, "/api/v1/users/{userId}/disable");
+    var teamRoutes = new OrRequestMatcher(listUsers, editUsers, disableUser);
+    var bearerTokens = new DefaultBearerTokenResolver();
+    AuthenticationEntryPoint bearerRequired = (request, response, exception) ->
+        writeProblem(request, response, HttpStatus.UNAUTHORIZED, ErrorCode.INVALID_TOKEN,
+            "Authentication required");
 
-                .httpBasic(AbstractHttpConfigurer::disable)
+    http
 
-                .logout(AbstractHttpConfigurer::disable)
+        // This stage uses a stateless JSON API.
+        .csrf(AbstractHttpConfigurer::disable)
 
-                .requestCache(AbstractHttpConfigurer::disable)
+        .formLogin(AbstractHttpConfigurer::disable)
 
-                .sessionManagement(session ->
+        .httpBasic(AbstractHttpConfigurer::disable)
 
-                        session.sessionCreationPolicy(
+        .logout(AbstractHttpConfigurer::disable)
 
-                                SessionCreationPolicy.STATELESS
-                        )
-                )
+        .requestCache(AbstractHttpConfigurer::disable)
 
-                .authorizeHttpRequests(auth -> auth
+        .sessionManagement(session ->
 
-                        .requestMatchers(tokenExchanges).permitAll()
+            session.sessionCreationPolicy(
 
-                        // Public merchant registration
-                        .requestMatchers(
-                                HttpMethod.POST,
-                                "/api/v1/merchants/register"
-                        )
-                        .permitAll()
+                SessionCreationPolicy.STATELESS
+            )
+        )
 
-                        // Development health endpoint
-                        .requestMatchers(
-                                HttpMethod.GET,
-                                "/api/health"
-                        )
-                        .permitAll()
+        .authorizeHttpRequests(auth -> auth
 
-                        // Swagger documentation
-                        .requestMatchers(
-                                HttpMethod.GET,
+            .requestMatchers(tokenExchanges).permitAll()
 
-                                "/swagger-ui.html",
+            // Public merchant registration
+            .requestMatchers(
+                HttpMethod.POST,
+                "/api/v1/merchants/register"
+            )
+            .permitAll()
 
-                                "/swagger-ui/**",
+            // Development health endpoint
+            .requestMatchers(
+                HttpMethod.GET,
+                "/api/health"
+            )
+            .permitAll()
 
-                                "/v3/api-docs",
+            // Swagger documentation
+            .requestMatchers(
+                HttpMethod.GET,
 
-                                "/v3/api-docs/**"
-                        )
-                        .permitAll()
+                "/swagger-ui.html",
 
-                        .requestMatchers(approvalRoutes)
-                        .access(AuthorizationManagers.allOf(
-                                AuthorityAuthorizationManager.hasRole("PLATFORM_ADMIN"),
-                                AuthorityAuthorizationManager.hasAuthority("PERMISSION_MERCHANT_APPROVE")))
-                        .requestMatchers(suspensionRoutes)
-                        .access(AuthorizationManagers.allOf(
-                                AuthorityAuthorizationManager.hasRole("PLATFORM_ADMIN"),
-                                AuthorityAuthorizationManager.hasAuthority("PERMISSION_MERCHANT_SUSPEND")))
-                        .requestMatchers(teamRoutes)
-                        .access(AuthorizationManagers.allOf(
-                                AuthorityAuthorizationManager.hasRole("MERCHANT_ADMIN"),
-                                AuthorityAuthorizationManager.hasAuthority("PERMISSION_USER_MANAGE")))
+                "/swagger-ui/**",
 
-                        // Future business routes must opt in with their required authorities.
-                        .anyRequest()
-                        .denyAll()
-                )
+                "/v3/api-docs",
 
-                .exceptionHandling(errors -> errors
+                "/v3/api-docs/**"
+            )
+            .permitAll()
 
-                        .authenticationEntryPoint(bearerRequired)
+            .requestMatchers(approvalRoutes)
+            .access(AuthorizationManagers.allOf(
+                AuthorityAuthorizationManager.hasRole("PLATFORM_ADMIN"),
+                AuthorityAuthorizationManager.hasAuthority("PERMISSION_MERCHANT_APPROVE")))
+            .requestMatchers(suspensionRoutes)
+            .access(AuthorizationManagers.allOf(
+                AuthorityAuthorizationManager.hasRole("PLATFORM_ADMIN"),
+                AuthorityAuthorizationManager.hasAuthority("PERMISSION_MERCHANT_SUSPEND")))
+            .requestMatchers(teamRoutes)
+            .access(AuthorizationManagers.allOf(
+                AuthorityAuthorizationManager.hasRole("MERCHANT_ADMIN"),
+                AuthorityAuthorizationManager.hasAuthority("PERMISSION_USER_MANAGE")))
 
-                        .accessDeniedHandler(
+            // Future business routes must opt in with their required authorities.
+            .anyRequest()
+            .denyAll()
+        )
 
-                                (request, response, exception) ->
+        .exceptionHandling(errors -> errors
 
-                                        writeProblem(
+            .authenticationEntryPoint(bearerRequired)
 
-                                                request,
+            .accessDeniedHandler(
 
-                                                response,
+                (request, response, exception) ->
 
-                                                HttpStatus.FORBIDDEN,
+                    writeProblem(
 
-                                                ErrorCode.ACCESS_DENIED,
+                        request,
 
-                                                "Access denied"
-                                        )
-                        )
-                )
-                .oauth2ResourceServer(resource -> resource
-                        .authenticationEntryPoint(bearerRequired)
-                        .bearerTokenResolver(request -> tokenExchanges.matches(request)
-                                ? null : bearerTokens.resolve(request))
-                        .jwt(jwt -> jwt.jwtAuthenticationConverter(payliteJwtAuthenticationConverter)))
-                .addFilterAfter(rejectUnexpectedInput(
-                                new OrRequestMatcher(approvalRoutes, suspensionRoutes, listUsers, disableUser),
-                                new OrRequestMatcher(approvalRoutes, suspensionRoutes, editUsers, disableUser)),
-                        AuthorizationFilter.class);
+                        response,
 
-        return http.build();
-    }
+                        HttpStatus.FORBIDDEN,
 
-    // Check raw input after Bearer authorization and before MVC can parse a multipart request.
-    private OncePerRequestFilter rejectUnexpectedInput(RequestMatcher bodyless, RequestMatcher noQuery) {
-        return new OncePerRequestFilter() {
-            @Override
-            protected boolean shouldNotFilter(HttpServletRequest request) {
-                return !bodyless.matches(request) && !noQuery.matches(request);
-            }
+                        ErrorCode.ACCESS_DENIED,
 
-            @Override
-            protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
-                                            FilterChain chain) throws ServletException, IOException {
-                if ((noQuery.matches(request) && request.getQueryString() != null)
-                        || (bodyless.matches(request) && (request.getContentLengthLong() > 0
-                        || request.getInputStream().read() != -1))) {
-                    writeProblem(request, response, HttpStatus.BAD_REQUEST, ErrorCode.VALIDATION_ERROR,
-                            "Unexpected request body or query parameters");
-                    return;
-                }
-                chain.doFilter(request, response);
-            }
-        };
-    }
+                        "Access denied"
+                    )
+            )
+        )
+        .oauth2ResourceServer(resource -> resource
+            .authenticationEntryPoint(bearerRequired)
+            .bearerTokenResolver(request -> tokenExchanges.matches(request)
+                ? null : bearerTokens.resolve(request))
+            .jwt(jwt -> jwt.jwtAuthenticationConverter(payliteJwtAuthenticationConverter)))
+        .addFilterAfter(rejectUnexpectedInput(
+                new OrRequestMatcher(approvalRoutes, suspensionRoutes, listUsers, disableUser),
+                new OrRequestMatcher(approvalRoutes, suspensionRoutes, editUsers, disableUser)),
+            AuthorizationFilter.class);
 
-    private void writeProblem(
-            HttpServletRequest request,
-            HttpServletResponse response,
-            HttpStatus status,
-            ErrorCode code,
-            String message
-    ) throws IOException {
+    return http.build();
+  }
 
-        ProblemDetail problem =
-                problemFactory.create(
+  // Check raw input after Bearer authorization and before MVC can parse a multipart request.
+  private OncePerRequestFilter rejectUnexpectedInput(RequestMatcher bodyless, RequestMatcher noQuery) {
+    return new OncePerRequestFilter() {
+      @Override
+      protected boolean shouldNotFilter(HttpServletRequest request) {
+        return !bodyless.matches(request) && !noQuery.matches(request);
+      }
 
-                        status,
-
-                        code.name(),
-
-                        message,
-
-                        request
-                );
-
-        response.setStatus(
-                status.value()
-        );
-
-        response.setContentType(
-                MediaType.APPLICATION_PROBLEM_JSON_VALUE
-        );
-
-        if (status == HttpStatus.UNAUTHORIZED) {
-
-            response.setHeader(
-                    "WWW-Authenticate",
-                    "Bearer"
-            );
+      @Override
+      protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
+          FilterChain chain) throws ServletException, IOException {
+        if ((noQuery.matches(request) && request.getQueryString() != null)
+            || (bodyless.matches(request) && (request.getContentLengthLong() > 0
+            || request.getInputStream().read() != -1))) {
+          writeProblem(request, response, HttpStatus.BAD_REQUEST, ErrorCode.VALIDATION_ERROR,
+              "Unexpected request body or query parameters");
+          return;
         }
+        chain.doFilter(request, response);
+      }
+    };
+  }
 
-        objectMapper.writeValue(
+  private void writeProblem(
+      HttpServletRequest request,
+      HttpServletResponse response,
+      HttpStatus status,
+      ErrorCode code,
+      String message
+  ) throws IOException {
 
-                response.getOutputStream(),
+    ProblemDetail problem =
+        problemFactory.create(
 
-                problem
+            status,
+
+            code.name(),
+
+            message,
+
+            request
         );
+
+    response.setStatus(
+        status.value()
+    );
+
+    response.setContentType(
+        MediaType.APPLICATION_PROBLEM_JSON_VALUE
+    );
+
+    if (status == HttpStatus.UNAUTHORIZED) {
+
+      response.setHeader(
+          "WWW-Authenticate",
+          "Bearer"
+      );
     }
+
+    objectMapper.writeValue(
+
+        response.getOutputStream(),
+
+        problem
+    );
+  }
 }

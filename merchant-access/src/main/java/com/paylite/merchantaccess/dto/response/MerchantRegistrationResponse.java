@@ -7,17 +7,18 @@ import java.util.UUID;
 
 public record MerchantRegistrationResponse(
 
-        UUID merchantId,
+    UUID merchantId,
 
-        UUID adminUserId,
+    UUID adminUserId,
 
-        String merchantName,
+    String merchantName,
 
-        String merchantEmail,
+    String merchantEmail,
 
-        MerchantStatus status,
+    MerchantStatus status,
 
-        Instant createdAt
+    Instant createdAt
 
 ) {
+
 }

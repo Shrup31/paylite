@@ -9,15 +9,15 @@ import java.io.IOException;
 
 public final class StrictStringDeserializer extends StdScalarDeserializer<String> {
 
-    public StrictStringDeserializer() {
-        super(String.class);
-    }
+  public StrictStringDeserializer() {
+    super(String.class);
+  }
 
-    @Override
-    public String deserialize(JsonParser parser, DeserializationContext context) throws IOException {
-        if (!parser.hasToken(JsonToken.VALUE_STRING)) {
-            return context.reportInputMismatch(String.class, "Expected a JSON string");
-        }
-        return parser.getText();
+  @Override
+  public String deserialize(JsonParser parser, DeserializationContext context) throws IOException {
+    if (!parser.hasToken(JsonToken.VALUE_STRING)) {
+      return context.reportInputMismatch(String.class, "Expected a JSON string");
     }
+    return parser.getText();
+  }
 }

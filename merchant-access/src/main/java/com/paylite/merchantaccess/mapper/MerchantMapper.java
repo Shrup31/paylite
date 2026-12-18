@@ -10,24 +10,24 @@ import org.springframework.stereotype.Component;
 @Component
 public class MerchantMapper {
 
-    public MerchantRegistrationResponse toRegistrationResponse(
-            Merchant merchant,
-            User admin
-    ) {
+  public MerchantRegistrationResponse toRegistrationResponse(
+      Merchant merchant,
+      User admin
+  ) {
 
-        return new MerchantRegistrationResponse(
+    return new MerchantRegistrationResponse(
 
-                merchant.getId(),
+        merchant.getId(),
 
-                admin.getId(),
+        admin.getId(),
 
-                merchant.getName(),
+        merchant.getName(),
 
-                merchant.getEmail(),
+        merchant.getEmail(),
 
-                merchant.getStatus(),
+        merchant.getStatus(),
 
-                merchant.getCreatedAt()
-        );
-    }
+        merchant.getCreatedAt()
+    );
+  }
 }
