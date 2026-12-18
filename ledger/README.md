@@ -53,15 +53,15 @@ the configured Maven distribution when required.
 
 BOAT is configured in `ledger/pom.xml`:
 
-| Property | Value |
-| --- | --- |
-| Plugin | com.backbase.oss:boat-maven-plugin |
-| Version | 0.19.3 |
-| Goal | generate-spring-boot-embedded |
-| Phase | generate-sources |
-| Input | ../api-spec/ledger-api-v1.yaml |
-| Output | target/generated-sources/openapi |
-| API package | com.paylite.ledger.generated.api |
+| Property      | Value                              |
+|---------------|------------------------------------|
+| Plugin        | com.backbase.oss:boat-maven-plugin |
+| Version       | 0.19.3                             |
+| Goal          | generate-spring-boot-embedded      |
+| Phase         | generate-sources                   |
+| Input         | ../api-spec/ledger-api-v1.yaml     |
+| Output        | target/generated-sources/openapi   |
+| API package   | com.paylite.ledger.generated.api   |
 | Model package | com.paylite.ledger.generated.model |
 
 The generated Java sources are under:
@@ -200,19 +200,19 @@ separately handle terminal rejection correctly. Never return false success.
 
 ## 6. API endpoints and security
 
-| Method | Path | Required authority |
-| --- | --- | --- |
-| POST | /api/v1/ledger/capture | X-Internal-Token |
-| POST | /api/v1/ledger/refund | X-Internal-Token |
-| POST | /api/v1/ledger/transactions/{id}/reverse | PLATFORM_ADMIN + LEDGER_REVERSE |
-| POST | /api/v1/ledger/payouts | PLATFORM_ADMIN + PAYOUT_CREATE |
-| POST | /api/v1/ledger/accounts | PLATFORM_ADMIN |
-| GET | /api/v1/ledger/accounts | LEDGER_READ; merchant-scoped unless platform admin |
-| GET | /api/v1/ledger/accounts/{id} | LEDGER_READ; account owner or platform admin |
-| GET | /api/v1/ledger/accounts/{id}/balance | LEDGER_READ; account owner or platform admin |
-| GET | /api/v1/ledger/accounts/{id}/statement | LEDGER_READ; account owner or platform admin |
-| GET | /api/v1/ledger/reports/daily-summary | LEDGER_READ; merchant owner or platform admin |
-| GET | /api/v1/ledger/reports/trial-balance | PLATFORM_ADMIN + TRIAL_BALANCE_READ |
+| Method | Path                                     | Required authority                                 |
+|--------|------------------------------------------|----------------------------------------------------|
+| POST   | /api/v1/ledger/capture                   | X-Internal-Token                                   |
+| POST   | /api/v1/ledger/refund                    | X-Internal-Token                                   |
+| POST   | /api/v1/ledger/transactions/{id}/reverse | PLATFORM_ADMIN + LEDGER_REVERSE                    |
+| POST   | /api/v1/ledger/payouts                   | PLATFORM_ADMIN + PAYOUT_CREATE                     |
+| POST   | /api/v1/ledger/accounts                  | PLATFORM_ADMIN                                     |
+| GET    | /api/v1/ledger/accounts                  | LEDGER_READ; merchant-scoped unless platform admin |
+| GET    | /api/v1/ledger/accounts/{id}             | LEDGER_READ; account owner or platform admin       |
+| GET    | /api/v1/ledger/accounts/{id}/balance     | LEDGER_READ; account owner or platform admin       |
+| GET    | /api/v1/ledger/accounts/{id}/statement   | LEDGER_READ; account owner or platform admin       |
+| GET    | /api/v1/ledger/reports/daily-summary     | LEDGER_READ; merchant owner or platform admin      |
+| GET    | /api/v1/ledger/reports/trial-balance     | PLATFORM_ADMIN + TRIAL_BALANCE_READ                |
 
 Money-moving POSTs require a nonblank Idempotency-Key of at most 100
 characters. A new posting returns 201; an exact replay returns 200;

@@ -2,15 +2,12 @@ package com.paylite.ledger.mapper;
 
 import com.paylite.ledger.dto.Responses;
 import com.paylite.ledger.generated.model.*;
-
 import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.Validation;
 import jakarta.validation.ValidatorFactory;
-
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -21,354 +18,354 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class LedgerApiMapperTest {
 
-    private static ValidatorFactory factory;
-    private static LedgerApiMapper mapper;
+  private static ValidatorFactory factory;
+  private static LedgerApiMapper mapper;
 
-    @BeforeAll
-    static void setUp() {
+  @BeforeAll
+  static void setUp() {
 
-        factory = Validation.buildDefaultValidatorFactory();
+    factory = Validation.buildDefaultValidatorFactory();
 
-        mapper = new LedgerApiMapper(
-                factory.getValidator()
-        );
-    }
+    mapper = new LedgerApiMapper(
+        factory.getValidator()
+    );
+  }
 
-    @AfterAll
-    static void tearDown() {
+  @AfterAll
+  static void tearDown() {
 
-        factory.close();
-    }
+    factory.close();
+  }
 
-    private CaptureRequest validCapture() {
+  private CaptureRequest validCapture() {
 
-        var request = new CaptureRequest();
+    var request = new CaptureRequest();
 
-        request.setMerchantId(UUID.randomUUID());
-        request.setCurrency(Currency.INR);
+    request.setMerchantId(UUID.randomUUID());
+    request.setCurrency(Currency.INR);
 
-        request.setAmount(new BigDecimal("1000.00"));
-        request.setFee(new BigDecimal("20.00"));
-        request.setNet(new BigDecimal("980.00"));
+    request.setAmount(new BigDecimal("1000.00"));
+    request.setFee(new BigDecimal("20.00"));
+    request.setNet(new BigDecimal("980.00"));
 
-        request.setDescription("Payment capture");
+    request.setDescription("Payment capture");
 
-        return request;
-    }
+    return request;
+  }
 
-    // TEST 1: Valid capture mapping
+  // TEST 1: Valid capture mapping
 
-    @Test
-    void shouldMapCaptureRequest() {
+  @Test
+  void shouldMapCaptureRequest() {
 
-        var request = validCapture();
+    var request = validCapture();
 
-        var result = mapper.toInternal(request);
+    var result = mapper.toInternal(request);
 
-        assertEquals(
-                request.getMerchantId(),
-                result.merchantId()
-        );
+    assertEquals(
+        request.getMerchantId(),
+        result.merchantId()
+    );
 
-        assertEquals(
-                com.paylite.ledger.enums.Currency.INR,
-                result.currency()
-        );
+    assertEquals(
+        com.paylite.ledger.enums.Currency.INR,
+        result.currency()
+    );
 
-        assertEquals(
-                new BigDecimal("1000.00"),
-                result.amount()
-        );
+    assertEquals(
+        new BigDecimal("1000.00"),
+        result.amount()
+    );
 
-        assertEquals(
-                new BigDecimal("20.00"),
-                result.fee()
-        );
+    assertEquals(
+        new BigDecimal("20.00"),
+        result.fee()
+    );
 
-        assertEquals(
-                new BigDecimal("980.00"),
-                result.net()
-        );
+    assertEquals(
+        new BigDecimal("980.00"),
+        result.net()
+    );
 
-        assertEquals(
-                "Payment capture",
-                result.description()
-        );
-    }
+    assertEquals(
+        "Payment capture",
+        result.description()
+    );
+  }
 
-    // TEST 2: Reject invalid monetary precision
+  // TEST 2: Reject invalid monetary precision
 
-    @Test
-    void shouldRejectInvalidPrecision() {
+  @Test
+  void shouldRejectInvalidPrecision() {
 
-        var request = validCapture();
+    var request = validCapture();
 
-        request.setAmount(new BigDecimal("1000.001"));
+    request.setAmount(new BigDecimal("1000.001"));
 
-        assertThrows(
-                ConstraintViolationException.class,
-                () -> mapper.toInternal(request)
-        );
-    }
+    assertThrows(
+        ConstraintViolationException.class,
+        () -> mapper.toInternal(request)
+    );
+  }
 
-    // TEST 3: Reject negative amount
+  // TEST 3: Reject negative amount
 
-    @Test
-    void shouldRejectNegativeAmount() {
+  @Test
+  void shouldRejectNegativeAmount() {
 
-        var request = validCapture();
+    var request = validCapture();
 
-        request.setAmount(new BigDecimal("-100.00"));
+    request.setAmount(new BigDecimal("-100.00"));
 
-        assertThrows(
-                ConstraintViolationException.class,
-                () -> mapper.toInternal(request)
-        );
-    }
+    assertThrows(
+        ConstraintViolationException.class,
+        () -> mapper.toInternal(request)
+    );
+  }
 
-    // TEST 4: Reject missing merchant ID
+  // TEST 4: Reject missing merchant ID
 
-    @Test
-    void shouldRejectMissingMerchantId() {
+  @Test
+  void shouldRejectMissingMerchantId() {
 
-        var request = validCapture();
+    var request = validCapture();
 
-        request.setMerchantId(null);
+    request.setMerchantId(null);
 
-        assertThrows(
-                ConstraintViolationException.class,
-                () -> mapper.toInternal(request)
-        );
-    }
+    assertThrows(
+        ConstraintViolationException.class,
+        () -> mapper.toInternal(request)
+    );
+  }
 
-    // TEST 5: Reject missing currency
+  // TEST 5: Reject missing currency
 
-    @Test
-    void shouldRejectMissingCurrency() {
+  @Test
+  void shouldRejectMissingCurrency() {
 
-        var request = validCapture();
+    var request = validCapture();
 
-        request.setCurrency(null);
+    request.setCurrency(null);
 
-        assertThrows(
-                ConstraintViolationException.class,
-                () -> mapper.toInternal(request)
-        );
-    }
+    assertThrows(
+        ConstraintViolationException.class,
+        () -> mapper.toInternal(request)
+    );
+  }
 
-    // TEST 6: Reject blank reversal reason
+  // TEST 6: Reject blank reversal reason
 
-    @Test
-    void shouldRejectBlankReversalReason() {
+  @Test
+  void shouldRejectBlankReversalReason() {
 
-        var request = new ReverseRequest();
+    var request = new ReverseRequest();
 
-        request.setReason("   ");
+    request.setReason("   ");
 
-        assertThrows(
-                ConstraintViolationException.class,
-                () -> mapper.toInternal(request)
-        );
-    }
+    assertThrows(
+        ConstraintViolationException.class,
+        () -> mapper.toInternal(request)
+    );
+  }
 
-    // TEST 7: Map payout bank enum
+  // TEST 7: Map payout bank enum
 
-    @Test
-    void shouldMapPayoutBank() {
+  @Test
+  void shouldMapPayoutBank() {
 
-        var request = new PayoutRequest();
+    var request = new PayoutRequest();
 
-        request.setMerchantId(UUID.randomUUID());
-        request.setCurrency(Currency.INR);
-        request.setAmount(new BigDecimal("500.00"));
-        request.setBank(BankName.HDFC);
-        request.setDescription("Merchant payout");
+    request.setMerchantId(UUID.randomUUID());
+    request.setCurrency(Currency.INR);
+    request.setAmount(new BigDecimal("500.00"));
+    request.setBank(BankName.HDFC);
+    request.setDescription("Merchant payout");
 
-        var result = mapper.toInternal(request);
+    var result = mapper.toInternal(request);
 
-        assertEquals(
-                com.paylite.ledger.dto.Requests.BankName.HDFC,
-                result.bank()
-        );
-    }
+    assertEquals(
+        com.paylite.ledger.dto.Requests.BankName.HDFC,
+        result.bank()
+    );
+  }
 
-    // TEST 8: Map journal entry
+  // TEST 8: Map journal entry
 
-    @Test
-    void shouldMapEntryResponse() {
+  @Test
+  void shouldMapEntryResponse() {
 
-        UUID accountId = UUID.randomUUID();
+    UUID accountId = UUID.randomUUID();
 
-        var entry = new Responses.EntryResponse(
-                accountId,
-                "Merchant Payable",
-                com.paylite.ledger.enums.EntryType.CREDIT,
-                new BigDecimal("980.00")
-        );
+    var entry = new Responses.EntryResponse(
+        accountId,
+        "Merchant Payable",
+        com.paylite.ledger.enums.EntryType.CREDIT,
+        new BigDecimal("980.00")
+    );
 
-        var result = mapper.toApiEntry(entry);
+    var result = mapper.toApiEntry(entry);
 
-        assertEquals(accountId, result.getAccountId());
+    assertEquals(accountId, result.getAccountId());
 
-        assertEquals(
-                "Merchant Payable",
-                result.getAccountName()
-        );
+    assertEquals(
+        "Merchant Payable",
+        result.getAccountName()
+    );
 
-        assertEquals(
-                EntryType.CREDIT,
-                result.getEntryType()
-        );
+    assertEquals(
+        EntryType.CREDIT,
+        result.getEntryType()
+    );
 
-        assertEquals(
-                new BigDecimal("980.00"),
-                result.getAmount()
-        );
-    }
+    assertEquals(
+        new BigDecimal("980.00"),
+        result.getAmount()
+    );
+  }
 
-    // TEST 9: Ledger response and idempotency
+  // TEST 9: Ledger response and idempotency
 
-    @Test
-    void shouldMapLedgerResponse() {
+  @Test
+  void shouldMapLedgerResponse() {
 
-        UUID transactionId = UUID.randomUUID();
+    UUID transactionId = UUID.randomUUID();
 
-        Instant createdAt =
-                Instant.parse("2026-12-15T06:30:00Z");
+    Instant createdAt =
+        Instant.parse("2026-12-15T06:30:00Z");
 
-        var internal = new Responses.LedgerResponse(
-                transactionId,
-                "capture-test-001",
-                com.paylite.ledger.enums.TransactionType.CAPTURE,
-                com.paylite.ledger.enums.Currency.INR,
-                new BigDecimal("1000.00"),
-                new BigDecimal("1000.00"),
-                createdAt,
-                List.of(),
-                true
-        );
+    var internal = new Responses.LedgerResponse(
+        transactionId,
+        "capture-test-001",
+        com.paylite.ledger.enums.TransactionType.CAPTURE,
+        com.paylite.ledger.enums.Currency.INR,
+        new BigDecimal("1000.00"),
+        new BigDecimal("1000.00"),
+        createdAt,
+        List.of(),
+        true
+    );
 
-        var result = mapper.toApi(internal);
+    var result = mapper.toApi(internal);
 
-        assertEquals(
-                transactionId,
-                result.getTransactionId()
-        );
+    assertEquals(
+        transactionId,
+        result.getTransactionId()
+    );
 
-        assertEquals(
-                "capture-test-001",
-                result.getReferenceId()
-        );
+    assertEquals(
+        "capture-test-001",
+        result.getReferenceId()
+    );
 
-        assertEquals(
-                TransactionType.CAPTURE,
-                result.getType()
-        );
+    assertEquals(
+        TransactionType.CAPTURE,
+        result.getType()
+    );
 
-        assertEquals(
-                Currency.INR,
-                result.getCurrency()
-        );
+    assertEquals(
+        Currency.INR,
+        result.getCurrency()
+    );
 
-        assertEquals(
-                new BigDecimal("1000.00"),
-                result.getTotalDebit()
-        );
+    assertEquals(
+        new BigDecimal("1000.00"),
+        result.getTotalDebit()
+    );
 
-        assertEquals(
-                new BigDecimal("1000.00"),
-                result.getTotalCredit()
-        );
+    assertEquals(
+        new BigDecimal("1000.00"),
+        result.getTotalCredit()
+    );
 
-        assertEquals(
-                createdAt.atOffset(ZoneOffset.UTC),
-                result.getCreatedAt()
-        );
+    assertEquals(
+        createdAt.atOffset(ZoneOffset.UTC),
+        result.getCreatedAt()
+    );
 
-        assertTrue(result.getIdempotentReplay());
-    }
+    assertTrue(result.getIdempotentReplay());
+  }
 
-    // TEST 10: Nullable merchant ID
+  // TEST 10: Nullable merchant ID
 
-    @Test
-    void shouldPreserveNullMerchantId() {
+  @Test
+  void shouldPreserveNullMerchantId() {
 
-        var internal = new Responses.AccountResponse(
-                UUID.randomUUID(),
-                null,
-                "Platform Bank",
-                com.paylite.ledger.enums.AccountType.PLATFORM_BANK,
-                com.paylite.ledger.enums.NormalBalance.DEBIT,
-                com.paylite.ledger.enums.Currency.INR,
-                com.paylite.ledger.enums.AccountStatus.ACTIVE,
-                Instant.now()
-        );
+    var internal = new Responses.AccountResponse(
+        UUID.randomUUID(),
+        null,
+        "Platform Bank",
+        com.paylite.ledger.enums.AccountType.PLATFORM_BANK,
+        com.paylite.ledger.enums.NormalBalance.DEBIT,
+        com.paylite.ledger.enums.Currency.INR,
+        com.paylite.ledger.enums.AccountStatus.ACTIVE,
+        Instant.now()
+    );
 
-        var result = mapper.toApi(internal);
+    var result = mapper.toApi(internal);
 
-        assertNull(result.getMerchantId());
+    assertNull(result.getMerchantId());
 
-        assertEquals(
-                AccountType.PLATFORM_BANK,
-                result.getAccountType()
-        );
-    }
+    assertEquals(
+        AccountType.PLATFORM_BANK,
+        result.getAccountType()
+    );
+  }
 
-    // TEST 11: Pagination metadata
+  // TEST 11: Pagination metadata
 
-    @Test
-    void shouldMapAccountPagination() {
+  @Test
+  void shouldMapAccountPagination() {
 
-        var internal =
-                new Responses.PageResponse<
-                        Responses.AccountResponse>(
-                        List.of(),
-                        0,
-                        20,
-                        0L,
-                        0
-                );
-
-        var result = mapper.toApiAccountPage(internal);
-
-        assertEquals(0, result.getPage());
-        assertEquals(20, result.getSize());
-        assertEquals(0L, result.getTotalElements());
-        assertEquals(0, result.getTotalPages());
-        assertEquals(true, result.getFirst());
-        assertEquals(true, result.getLast());
-
-        var statement = mapper.toApiStatementPage(new Responses.PageResponse<>(List.of(), 4, 20, 25L, 2));
-        assertEquals(false, statement.getFirst());
-        assertEquals(true, statement.getLast());
-        assertEquals(25L, statement.getTotalElements());
-
-        assertTrue(result.getContent().isEmpty());
-    }
-
-    // TEST 12: Trial balance list
-
-    @Test
-    void shouldMapTrialBalanceList() {
-
-        var internal = new Responses.TrialBalanceLine(
-                com.paylite.ledger.enums.Currency.INR,
-                new BigDecimal("1000.00"),
-                new BigDecimal("1000.00"),
-                true
+    var internal =
+        new Responses.PageResponse<
+            Responses.AccountResponse>(
+            List.of(),
+            0,
+            20,
+            0L,
+            0
         );
 
-        var result = mapper.toApiTrialBalance(
-                List.of(internal)
-        );
+    var result = mapper.toApiAccountPage(internal);
 
-        assertEquals(1, result.size());
+    assertEquals(0, result.getPage());
+    assertEquals(20, result.getSize());
+    assertEquals(0L, result.getTotalElements());
+    assertEquals(0, result.getTotalPages());
+    assertEquals(true, result.getFirst());
+    assertEquals(true, result.getLast());
 
-        assertEquals(
-                Currency.INR,
-                result.get(0).getCurrency()
-        );
+    var statement = mapper.toApiStatementPage(new Responses.PageResponse<>(List.of(), 4, 20, 25L, 2));
+    assertEquals(false, statement.getFirst());
+    assertEquals(true, statement.getLast());
+    assertEquals(25L, statement.getTotalElements());
 
-        assertTrue(result.get(0).getBalanced());
-    }
+    assertTrue(result.getContent().isEmpty());
+  }
+
+  // TEST 12: Trial balance list
+
+  @Test
+  void shouldMapTrialBalanceList() {
+
+    var internal = new Responses.TrialBalanceLine(
+        com.paylite.ledger.enums.Currency.INR,
+        new BigDecimal("1000.00"),
+        new BigDecimal("1000.00"),
+        true
+    );
+
+    var result = mapper.toApiTrialBalance(
+        List.of(internal)
+    );
+
+    assertEquals(1, result.size());
+
+    assertEquals(
+        Currency.INR,
+        result.get(0).getCurrency()
+    );
+
+    assertTrue(result.get(0).getBalanced());
+  }
 }
