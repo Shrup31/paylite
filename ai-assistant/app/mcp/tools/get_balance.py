@@ -3,6 +3,7 @@
 import logging
 import time
 
+from app.auth.authorization import authorize_tool_execution
 from app.clients.base import resolve_correlation_id
 from app.clients.exceptions import PayLiteClientError
 from app.mcp.dependencies import MCPDependencies
@@ -23,7 +24,7 @@ def execute_get_balance(
 
     try:
         auth = deps.auth_provider.get_current_auth_context()
-        auth.require_permission("BALANCE_READ")
+        authorize_tool_execution(auth, "get_balance")
 
         balance = deps.ledger_client.get_balance(
             auth.to_merchant_context(),

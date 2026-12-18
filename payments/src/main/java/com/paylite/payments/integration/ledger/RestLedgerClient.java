@@ -14,6 +14,8 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import java.math.BigDecimal;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
@@ -41,6 +43,13 @@ public class RestLedgerClient implements LedgerClient {
             @Value("${paylite.ledger.read-timeout:5s}")
             Duration readTimeout
     ) {
+        if (!isValidBaseUrl(baseUrl)) {
+            throw new IllegalArgumentException(
+                    "In real Ledger mode, set PAYLITE_LEDGER_BASE_URL " +
+                    "(paylite.ledger.base-url) to an absolute HTTP(S) URL with a host."
+            );
+        }
+
         if (serviceToken.isBlank()) {
             throw new IllegalArgumentException(
                     "Ledger service token is required."
@@ -60,6 +69,25 @@ public class RestLedgerClient implements LedgerClient {
                 .baseUrl(baseUrl)
                 .requestFactory(factory)
                 .build();
+    }
+
+    // Validate before accepting payments. Never include a supplied URL in an error.
+    private static boolean isValidBaseUrl(String value) {
+        if (value == null || value.isBlank()) {
+            return false;
+        }
+        try {
+            URI uri = new URI(value);
+            return ("http".equalsIgnoreCase(uri.getScheme())
+                    || "https".equalsIgnoreCase(uri.getScheme()))
+                    && uri.getHost() != null
+                    && uri.getRawUserInfo() == null
+                    && uri.getRawQuery() == null
+                    && uri.getRawFragment() == null
+                    && uri.getPort() != 0 && uri.getPort() <= 65535;
+        } catch (URISyntaxException invalidUrl) {
+            return false;
+        }
     }
 
     @Override

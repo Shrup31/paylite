@@ -20,11 +20,35 @@ export function Chat() {
     [historyPending, setHistoryPending] = useState(false);
   const retry = useRef<{ text: string; key: string } | null>(null),
     lock = useRef(false);
+  const [excerpts, setExcerpts] = useState<
+    Assistant["PolicySearchResponse"]["results"] | null
+  >(null);
+  async function searchPolicies() {
+    if (lock.current || !input.trim() || pending || historyPending) return;
+    lock.current = true;
+    setBusy(true);
+    setError(null);
+    setExcerpts(null);
+    try {
+      const result = await request<Assistant["PolicySearchResponse"]>(
+        "assistant",
+        "/api/v1/rag/search",
+        { method: "POST", body: { question: input.trim() } },
+      );
+      setExcerpts(result.results);
+    } catch (e) {
+      setError(e);
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }
   async function send(text: string) {
     if (!text.trim() || lock.current) return;
     lock.current = true;
     setBusy(true);
     setError(null);
+    setExcerpts(null);
     const key = retry.current?.text === text ? retry.current.key : newKey();
     retry.current = { text, key };
     try {
@@ -73,6 +97,8 @@ export function Chat() {
         "/api/v1/chat/history/" + id(historyId.trim()),
       );
       setConversation(r.conversation_id);
+      setExcerpts(null);
+      setInput("");
       setMessages(
         r.messages.map((m) => ({ role: m.role, content: m.content })),
       );
@@ -103,6 +129,7 @@ export function Chat() {
             onClick={() => {
               setConversation("");
               setMessages([]);
+              setExcerpts(null);
               setInput("");
               setPending(null);
               setHistoryPending(false);
@@ -116,9 +143,8 @@ export function Chat() {
       />
       <Panel title="Merchant assistant">
         <div className="warning">
-          Local demo only: this backend snapshot uses a fixed development
-          identity, not verified merchant JWTs. Keep the AI service on mock mode
-          until its authentication is implemented.
+          Check the payment and amount before confirming a refund.
+          Search policies to read source excerpts without the language model.
         </div>
         <div className="chat-log" aria-live="polite">
           {messages.length === 0 ? (
@@ -183,7 +209,7 @@ export function Chat() {
                 className="primary"
                 disabled={busy || Date.parse(pending.expires_at) <= Date.now()}
                 onClick={() => {
-                  if (window.confirm("Confirm this exact simulated refund?"))
+                  if (window.confirm("Submit this refund for the selected payment?"))
                     void send("Confirm");
                 }}
               >
@@ -226,6 +252,31 @@ export function Chat() {
             {busy ? "Working…" : "Send"}
           </button>
         </form>
+        <button
+          type="button"
+          onClick={searchPolicies}
+          disabled={busy || !input.trim() || !!pending || historyPending}
+        >
+          Search policies
+        </button>
+        {excerpts && (
+          <section aria-live="polite">
+            <h3>Policy excerpts</h3>
+            {excerpts.length === 0 && <p>No matching policy excerpts found.</p>}
+            {excerpts.map((item) => (
+              <details key={item.chunk_id} open={item === excerpts[0]}>
+                <summary>
+                  {item.source}
+                  {item.page_number ? " · Page " + item.page_number : ""} ·{" "}
+                  {item.chunk_id}
+                </summary>
+                <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+                  {item.text}
+                </p>
+              </details>
+            ))}
+          </section>
+        )}
         {conversation && (
           <p className="muted mono">Conversation ID: {conversation}</p>
         )}

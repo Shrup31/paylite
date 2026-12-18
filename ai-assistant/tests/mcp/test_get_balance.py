@@ -44,3 +44,29 @@ def test_get_balance_handles_ledger_failure_safely(mcp_deps: MCPDependencies) ->
     assert res.success is False
     assert res.error_code == "MOCK_DATA_ERROR"
     assert "C:/internal" not in (res.message or "")
+
+
+def test_get_balance_requires_ledger_read_and_merchant_scope(
+    mcp_deps: MCPDependencies,
+) -> None:
+    from uuid import UUID
+    from app.auth.auth_context import AuthContext
+
+    mcp_deps.auth_provider = StaticAuthContextProvider(
+        make_auth_context(MERCHANT_1_ID, permissions=["PAYMENT_READ", "ASSISTANT_USE"])
+    )
+    denied = execute_get_balance(currency="INR", deps=mcp_deps)
+    assert denied.success is False
+    assert denied.error_code == "PERMISSION_DENIED"
+
+    mcp_deps.auth_provider = StaticAuthContextProvider(
+        AuthContext(
+            user_id=UUID("99999999-9999-4999-8999-999999999999"),
+            merchant_id=None,
+            role="PLATFORM_ADMIN",
+            permissions=["LEDGER_READ"],
+        )
+    )
+    admin_denied = execute_get_balance(currency="INR", deps=mcp_deps)
+    assert admin_denied.success is False
+    assert admin_denied.error_code == "MERCHANT_SCOPE_REQUIRED"

@@ -37,6 +37,17 @@ import java.util.Map;
 @EnableMethodSecurity
 public class SecurityConfig {
 
+    private static void writeProblem(ObjectMapper mapper, HttpServletResponse res, int status,
+                                     String code, String detail) throws IOException {
+        res.setStatus(status);
+        if (status == 401 && !res.containsHeader("WWW-Authenticate")) res.setHeader("WWW-Authenticate", "Bearer");
+        res.setContentType("application/problem+json");
+        mapper.writeValue(res.getOutputStream(), Map.of(
+                "title", HttpStatus.valueOf(status).getReasonPhrase(),
+                "correlationId", MDC.get("correlationId"),
+                "status", status, "detail", detail, "code", code));
+    }
+
     @Bean
     JwtDecoder ledgerJwtDecoder(
             @Value("${spring.security.oauth2.resourceserver.jwt.public-key-location}") Resource publicKey,
@@ -55,22 +66,11 @@ public class SecurityConfig {
         return decoder;
     }
 
-    private static void writeProblem(ObjectMapper mapper, HttpServletResponse res, int status,
-                                     String code, String detail) throws IOException {
-        res.setStatus(status);
-        if (status == 401 && !res.containsHeader("WWW-Authenticate")) res.setHeader("WWW-Authenticate", "Bearer");
-        res.setContentType("application/problem+json");
-        mapper.writeValue(res.getOutputStream(), Map.of(
-                "title", HttpStatus.valueOf(status).getReasonPhrase(),
-                "correlationId", MDC.get("correlationId"),
-                "status", status, "detail", detail, "code", code));
-    }
-
     @Bean
     @Order(1)
     SecurityFilterChain postingChain(HttpSecurity http, ObjectMapper mapper,
-            @Value("${paylite.ledger.internal-token}") String token,
-            @Value("${paylite.ledger.legacy-bearer-enabled:${PAYLITE_LEDGER_LEGACY_BEARER_ENABLED:false}}") boolean legacyBearerEnabled) throws Exception {
+                                     @Value("${paylite.ledger.internal-token}") String token,
+                                     @Value("${paylite.ledger.legacy-bearer-enabled:${PAYLITE_LEDGER_LEGACY_BEARER_ENABLED:false}}") boolean legacyBearerEnabled) throws Exception {
         return http.securityMatchers(s -> s.requestMatchers(HttpMethod.POST,
                         "/api/v1/ledger/capture", "/api/v1/ledger/refund"))
                 .csrf(c -> c.disable())

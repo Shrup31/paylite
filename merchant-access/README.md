@@ -31,7 +31,7 @@ Maven copies the approved YAML onto the classpath for local execution and packag
 
 ## Run locally
 
-Use Java 21 and Maven from `merchant-access/`. The application uses Spring Boot 3.5.16, Spring Security 6.5.11, Hibernate, Liquibase and H2 in PostgreSQL compatibility mode. It listens on `127.0.0.1:8081`. The default H2 development database is `./data/merchant-access-local`. Liquibase applies the schema and Hibernate validates it.
+Use Java 21 and Maven from `merchant-access/`. The application uses Spring Boot 3.5.16, Spring Security 6.5.11, Hibernate, Liquibase and PostgreSQL. It listens on `127.0.0.1:8081`. The default `postgres` profile connects to the `merchant_access` schema in `localhost:5432/paylite` as `paylite_merchant`. Set `PAYLITE_PG_PASSWORD` for this role. The optional `h2` profile uses `./data/merchant-access-local`. Liquibase applies the schema and Hibernate validates it.
 
 ### Configure RSA keys
 
@@ -178,6 +178,7 @@ The RS256 payload carries `userId`, `merchantId`, `role`, `permissions`, `iss`, 
 For a disposable run in the shell where the key locations are configured, set the following before starting the app. Use a synthetic bootstrap identity for this run.
 
 ```powershell
+$env:SPRING_PROFILES_ACTIVE = 'h2'
 $env:SPRING_DATASOURCE_URL = 'jdbc:h2:mem:merchant_access_smoke;MODE=PostgreSQL;DEFAULT_NULL_ORDERING=HIGH;INIT=CREATE SCHEMA IF NOT EXISTS MERCHANT_ACCESS'
 $env:PAYLITE_EMAIL_LOG_DIRECTORY = Join-Path ([IO.Path]::GetTempPath()) ('paylite-smoke-' + [guid]::NewGuid())
 ```

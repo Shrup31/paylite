@@ -9,9 +9,9 @@ import com.paylite.payments.exception.PaymentException;
 import com.paylite.payments.repository.PaymentRepository;
 import com.paylite.payments.util.RequestFingerprint;
 
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
+import org.springframework.stereotype.Service;//registers class as service
+import org.springframework.transaction.PlatformTransactionManager;//manages transAction creation,commit,rollblack
+import org.springframework.transaction.TransactionDefinition;//define transaction behaviour
 import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
@@ -22,12 +22,12 @@ import java.util.UUID;
 
 @Service
 public class PaymentService {
-
+    //Using Transaction template for ACID
     private final PaymentRepository paymentRepository;
     private final IdempotencyService idempotencyService;
     private final Clock clock;
     private final TransactionTemplate transactionTemplate;
-
+    //DI
     public PaymentService(
             PaymentRepository paymentRepository,
             IdempotencyService idempotencyService,
@@ -82,7 +82,7 @@ public class PaymentService {
             );
         }
     }
-
+    //private helper class
     // Create the payment and idempotency record atomically.
     private CreatePaymentResponse initiatePayment(
             UUID merchantId,

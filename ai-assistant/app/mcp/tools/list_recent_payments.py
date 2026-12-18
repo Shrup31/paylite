@@ -3,6 +3,7 @@
 import logging
 import time
 
+from app.auth.authorization import authorize_tool_execution
 from app.clients.base import resolve_correlation_id
 from app.clients.exceptions import PayLiteClientError
 from app.mcp.dependencies import MCPDependencies
@@ -42,7 +43,7 @@ def execute_list_recent_payments(
 
     try:
         auth = deps.auth_provider.get_current_auth_context()
-        auth.require_permission("PAYMENT_READ")
+        authorize_tool_execution(auth, "list_recent_payments")
 
         if limit < 1 or limit > _MAX_LIMIT:
             raise InvalidToolInputError(

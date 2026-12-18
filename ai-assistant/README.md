@@ -11,7 +11,7 @@ Generation (RAG) and tool calling over PayLite domain services.
 
 - `app/api/` — HTTP API endpoints (`chat.py` for conversational AI chat & history; `rag.py` for direct RAG policy queries).
 - `app/agent/` — AI Agent orchestration (`agent.py`), MCP tool validation (`tool_selector.py`), conversation history & pending refund state (`conversation_manager.py`), and agent prompts (`prompt_templates.py`).
-- `app/auth/` — Development-only `AuthContextProvider` (`auth_context.py`); `jwt_handler.py` reserved for Module 1 JWT verification.
+- `app/auth/` verifies Merchant Access JWTs and supplies scoped tool permissions.
 - `app/rag/` — Document indexing (`document_loader.py`, `preprocessor.py`, `text_splitter.py`, `embeddings.py`, `vector_store.py`, `indexer.py`, `models.py`) and RAG query pipeline (`query_processor.py`, `retriever.py`, `reranker.py`, `context_builder.py`, `citation_handler.py`, `query_service.py`, `schemas/`).
 - `app/llm/` — Modular Ollama HTTP client (`llm_client.py`) and RAG prompt templates (`prompt_templates.py`).
 - `app/mcp/` — Model Context Protocol (MCP) server and tool definitions (`search_policies`, `get_payment_status`,
@@ -36,9 +36,9 @@ Generation (RAG) and tool calling over PayLite domain services.
 - **LLM & Runtime:** Ollama (`qwen3:4b`) via HTTP API (`httpx`)
 - **MCP Server:** Official MCP Python SDK (`mcp==2.3.0`, `MCPServer`) supporting Streamable HTTP (`/mcp`) and `stdio` transports
 - **HTTP Client:** HTTPX
-- **Authentication:** PyJWT (`PyJWT[crypto]`) (reserved for upcoming JWT integration)
+- **Authentication** uses PyJWT with RS256 and the Merchant Access public key.
 - **Testing:** `pytest`, `pytest-asyncio`
-- *(Module 1 RS256 JWT verification is postponed and will replace `DevAuthContextProvider` in the next phase.)*
+
 
 ## Directory Structure Overview
 
@@ -231,10 +231,10 @@ Key environment variables:
 - `TOP_K`, `RERANK_TOP_K`, `MIN_SIMILARITY_SCORE`, `MIN_RERANK_SCORE` — FAISS dense retrieval Top-K (`10`), Cross-Encoder Top-K (`5`), and optional score thresholds.
 - `RERANKER_MODEL`, `RERANKER_LOCAL_FILES_ONLY` — Cross-Encoder model (`cross-encoder/ms-marco-MiniLM-L-6-v2`) and local-cache loading flag.
 - `MAX_CONTEXT_CHUNKS`, `MAX_CONTEXT_CHARACTERS` — Context window chunk and character limits.
-- `JWT_PUBLIC_KEY_PATH`, `JWT_ALGORITHM` — JWT verification configuration.
-- `PAYMENT_BACKEND`, `LEDGER_BACKEND`, `INVOICE_BACKEND` — Adapter mode (`mock` or `rest`, defaulting to `mock`).
+- Set `PAYLITE_JWT_PUBLIC_KEY_LOCATION` to the same public key file URI as Merchant Access. Use matching `PAYLITE_JWT_ISSUER` and `PAYLITE_JWT_AUDIENCE` values.
+- `PAYMENT_BACKEND`, `LEDGER_BACKEND`, `INVOICE_BACKEND` — The example environment selects `rest`. Without configuration the application defaults to `mock`.
 - `MOCK_DATA_DIR`, `USE_MOCK_BACKEND`, `MOCK_BACKEND_PATH` — Root mock data directory (`../tools`, resolved relative to `ai-assistant/`).
-- `PAYMENTS_API_URL`, `LEDGER_API_URL`, `INVOICES_API_URL` — PayLite backend module URLs for future REST mode.
+- `PAYMENTS_API_URL`, `LEDGER_API_URL`, `INVOICES_API_URL` — PayLite backend module URLs for REST mode.
 - `CHAT_HISTORY_PATH`, `CHAT_HISTORY_LIMIT`, `AGENT_MAX_TOOL_CALLS` — Conversation history limits and agent max tool-call loop guard.
 - `MCP_TRANSPORT`, `MCP_SERVER_COMMAND`, `MCP_SERVER_URL`, `MCP_TIMEOUT` — MCP client transport (`in_memory`, `stdio`, or `streamable-http`) and connection settings.
 
@@ -266,13 +266,21 @@ See [`../tools/README.md`](../tools/README.md) for the exact JSON schemas and co
 
 ### Switching from Mock to Real Java REST APIs
 
-Client selection is centralized in `app/clients/factory.py` (`get_payment_client`, `get_ledger_client`, `get_invoice_client`). Once the Java modules are running and `RestPaymentClient` / `RestLedgerClient` / `RestInvoiceClient` are wired in the integration phase, switch modes via `.env` without changing callers:
+Set these values in `ai-assistant/.env`, replacing the public key path with the one used by Merchant Access. Restart the assistant and sign in as a merchant admin. Ask for recent payments or an INR balance and compare the result with Payments or Ledger.
 
 ```env
 PAYMENT_BACKEND=rest
 LEDGER_BACKEND=rest
 INVOICE_BACKEND=rest
+USE_MOCK_BACKEND=false
+REQUIRE_JWT_ON_STARTUP=true
+PAYLITE_JWT_PUBLIC_KEY_LOCATION=file:///absolute/path/to/public.pem
+PAYMENTS_API_URL=http://127.0.0.1:8082
+LEDGER_API_URL=http://127.0.0.1:8083
+MCP_TRANSPORT=in_memory
 ```
+
+Payment and balance tools forward the current merchant’s access token. Confirmed refunds update Payments and Ledger. Invoice lookup is unavailable in chat. For an isolated demo, set all three backend selectors to `mock`, `USE_MOCK_BACKEND=true` and `REQUIRE_JWT_ON_STARTUP=false`. This demo bypasses JWT checks and must stay on loopback.
 
 ### Running Client Tests
 
@@ -384,7 +392,7 @@ The MCP server (`app/mcp/server.py`) uses `MCPServer` from `mcp==2.3.0` and expo
 | `get_balance` | `LedgerClient.get_balance` | Authoritative merchant wallet balance (`INR`/`USD`) from ledger |
 | `create_refund` | `PaymentClient.create_refund` + `RefundConfirmationService` | Two-step confirmed full or partial refund execution |
 
-- **Temporary Authentication (`app/auth/auth_context.py`):** `DevAuthContextProvider` supplies a fixed development test merchant (`11111111-1111-4111-8111-111111111111`) matching `tools/mock_*.json` and refuses to run when `APP_ENV=production`. Tool schemas never accept `merchant_id` so JWT verification can replace `AuthContextProvider` later without changing tool signatures.
+- Standalone demo MCP uses a fixed synthetic identity. Authenticated HTTP chat creates in-memory tools scoped to the verified merchant and keeps the standalone MCP endpoint disabled.
 - **Two-Step Refund Confirmation (`app/mcp/confirmation.py`):** Calling `create_refund` without `confirmation_token` validates eligibility and returns `CONFIRMATION_REQUIRED` with a short-lived, single-use token bound to `(merchant_id, payment_id, amount, idempotency_key)`. Re-invoking `create_refund` with `confirmation_token` executes the refund and marks the token consumed. *(The local `InMemoryRefundConfirmationService` is single-process only; replace with a shared store for multi-worker deployments.)*
 
 ### Running the MCP Server Standalone
@@ -419,14 +427,15 @@ User ─▶ FastAPI Chat API (/api/v1/chat) ─▶ ChatService ─▶ PayLiteAge
                                                                                  │
                                                                                  ▼
                                                                      Existing PayLite MCP Server
-                                                                 (RAG + Payment/Ledger Mock Clients)
+                                                                 (RAG + Payment/Ledger Clients)
 ```
 
 - **MCP Client & Dynamic Discovery (`app/mcp/client.py`):** Supports `in_memory` (default inside FastAPI), `stdio` (subprocess `python -m app.mcp.server --transport stdio`), and `streamable-http` (`http://127.0.0.1:8000/mcp/`). Discovers all five registered MCP tools dynamically and blocks any LLM-supplied identity keys (`merchant_id`, `user_id`, `role`, `permissions`).
 - **Agent Execution Loop (`app/agent/agent.py`, `app/agent/tool_selector.py`):** Validates every LLM `AgentDecision` against the discovered MCP tool schemas, supports multi-step tool calls up to `AGENT_MAX_TOOL_CALLS` (`5`), stops duplicate identical tool calls, preserves `search_policies` citations, and never calls tools for ordinary greetings.
 - **Conversation History (`app/agent/conversation_manager.py`):** `InMemoryConversationManager` tracks bounded conversation turns (`CHAT_HISTORY_LIMIT=20`), isolates conversations per `merchant_id` from `AuthContext`, and stores `PendingRefundState` in trusted server-side memory.
 - **Two-Step Refund Confirmation:** When `create_refund` returns `CONFIRMATION_REQUIRED`, the agent stores the confirmation token server-side and asks the merchant for explicit confirmation. Only upon explicit affirmation does the agent supply the trusted token to `create_refund`; LLM-invented tokens, `confirmed=true` flags, or mismatched payment IDs/amounts are rejected.
-- **Development AuthContext Note (JWT Postponed):** All chat and MCP endpoints currently use the development-only `DevAuthContextProvider` (`app/auth/auth_context.py`). Do **not** expose this unauthenticated API to production or untrusted networks; RS256 Module 1 JWT verification will replace `AuthContextProvider` in the next phase without modifying tool schemas or agent logic.
+- **Frontend sessions** require `ASSISTANT_USE` and a merchant JWT. Configure the public key and use `MCP_TRANSPORT=in_memory`. Use the REST configuration above to query the signed-in merchant’s payments and balances.
+- **Policy search** at `POST /api/v1/rag/search` accepts a JSON `question` and returns indexed excerpts and citations without calling Ollama. Generated chat still requires Ollama.
 - **Known Limitations:** `InMemoryConversationManager` and `InMemoryRefundConfirmationService` are process-local in-memory stores (not shared across multiple server workers or restarts). Also, if running `MCP_TRANSPORT=stdio` with ephemeral per-call connections, confirmation tokens created in one subprocess would not persist across separate subprocesses—use `in_memory` (default), `streamable-http`, or a persistent `PayLiteMCPClient` session for multi-turn refund confirmations.
 
 ### Chat API Endpoints

@@ -67,7 +67,7 @@ The example uses port 8082. The default port is 8080.
 | SERVER_PORT | Application port |
 | PAYLITE_JWT_PUBLIC_KEY_LOCATION | RSA public key location |
 | PAYLITE_LEDGER_MODE | fake or real Ledger mode |
-| PAYLITE_LEDGER_BASE_URL | Ledger service URL |
+| PAYLITE_LEDGER_BASE_URL | Required in real mode. Use the absolute HTTP(S) base URL of Ledger. |
 | PAYLITE_LEDGER_SERVICE_TOKEN | Ledger authentication token |
 | PAYLITE_INTERNAL_TOKEN | Internal invoice authentication token |
 
@@ -320,8 +320,18 @@ $env:PAYLITE_LEDGER_BASE_URL = "http://localhost:8083"
 $env:PAYLITE_LEDGER_SERVICE_TOKEN = "<valid-ledger-service-token>"
 ```
 
-The service token must be accepted by Ledger and provide
-the required posting permission.
+For a local Ledger on macOS or Linux, set these variables in the launcher
+that starts Payments. Keep the existing service token configuration.
+
+```sh
+export PAYLITE_LEDGER_MODE=real
+export PAYLITE_LEDGER_BASE_URL=http://127.0.0.1:8083
+```
+
+Restart Payments after changing the environment. The client appends the
+capture or refund path. Leave credentials, query strings and fragments out
+of the base URL. Payments sends its service token in `X-Internal-Token`,
+which must match Ledger's `PAYLITE_LEDGER_INTERNAL_TOKEN`.
 
 Ledger endpoints:
 

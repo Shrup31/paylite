@@ -1,8 +1,9 @@
 databaseChangeLog:
   - include:
-      file: 001-create-tables.sql
-      relativeToChangelogFile: true
+      file: db/changelog/001-create-tables.sql
 
   - include:
-      file: 002-seed-roles-permissions.sql
-      relativeToChangelogFile: true
+      file: db/changelog/002-seed-roles-permissions.sql
+
+  - include:
+      file: db/changelog/003-seed-platform-admin.sql

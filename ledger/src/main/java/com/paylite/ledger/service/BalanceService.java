@@ -15,7 +15,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
-
+//Calculates a balance from journal entries instead of storing a separate balance value in the account table.
 @Service
 @RequiredArgsConstructor
 public class BalanceService {

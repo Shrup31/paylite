@@ -8,11 +8,15 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
+import httpx
+
 from app.clients.base import (
     MerchantIdentity,
+    build_downstream_auth_headers,
     get_file_lock,
     paginate_items,
     read_json_file,
+    request_downstream_json,
     resolve_correlation_id,
     resolve_merchant_id,
     resolve_uuid,
@@ -21,7 +25,7 @@ from app.clients.base import (
     write_json_file_atomic,
 )
 from app.clients.exceptions import (
-    BackendNotImplementedError,
+    DownstreamBadResponseError,
     IdempotencyConflictError,
     InsufficientRefundableAmountError,
     InvalidClientRequestError,
@@ -444,11 +448,68 @@ class MockPaymentClient(PaymentClient):
 
 
 class RestPaymentClient(PaymentClient):
-    """Placeholder REST adapter for Module 2 (Payments) pending Day 4 integration."""
+    """HTTP REST adapter integrating with Module 2 (Payments) APIs."""
 
-    def __init__(self, base_url: str, timeout: float = 10.0) -> None:
+    def __init__(
+        self,
+        base_url: str,
+        timeout: float | httpx.Timeout = 10.0,
+        *,
+        http_client: httpx.Client | None = None,
+    ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self._owns_http_client = http_client is None
+        self._http_client = http_client or httpx.Client(
+            timeout=timeout,
+            limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+        )
+
+    def close(self) -> None:
+        """Close the owned pooled HTTP client if created by this instance."""
+        if self._owns_http_client and self._http_client is not None:
+            self._http_client.close()
+
+    @staticmethod
+    def _build_headers(
+        merchant_id: MerchantIdentity,
+        *,
+        correlation_id: str | None = None,
+        idempotency_key: str | None = None,
+        content_type: str | None = None,
+    ) -> dict[str, str]:
+        """Construct request-scoped Bearer headers for Module 2 REST requests."""
+        headers = build_downstream_auth_headers(merchant_id, correlation_id=correlation_id)
+        if idempotency_key:
+            headers["Idempotency-Key"] = idempotency_key
+        if content_type:
+            headers["Content-Type"] = content_type
+        return headers
+
+    @staticmethod
+    def _map_payment_record(
+        raw: dict[str, Any],
+        *,
+        correlation_id: str,
+    ) -> PaymentRecord:
+        try:
+            mapped = {
+                "payment_id": raw["paymentId"],
+                "merchant_id": raw["merchantId"],
+                "amount": str(raw["amount"]),
+                "currency": raw["currency"],
+                "payment_method": raw["method"],
+                "status": raw["status"],
+                "merchant_reference": raw["merchantReference"],
+                "decline_code": raw.get("failureReason"),
+                "card_last_four": raw.get("cardLastFour"),
+                "platform_fee": str(raw["fee"]) if raw.get("fee") is not None else "0.00",
+                "created_at": raw["createdAt"],
+                "updated_at": raw.get("updatedAt") or raw["createdAt"],
+            }
+            return PaymentRecord.model_validate(mapped)
+        except Exception as exc:
+            raise DownstreamBadResponseError(correlation_id=correlation_id) from exc
 
     def get_payment_status(
         self,
@@ -457,10 +518,29 @@ class RestPaymentClient(PaymentClient):
         *,
         correlation_id: str | None = None,
     ) -> PaymentRecord:
-        raise BackendNotImplementedError(
-            "RestPaymentClient is not yet enabled; Module 2 read/refund REST contracts are pending integration.",
-            correlation_id=correlation_id,
+        corr_id = resolve_correlation_id(correlation_id)
+        target_payment_id = resolve_uuid(payment_id, "payment_id", correlation_id=corr_id)
+        requesting_merchant_id = resolve_merchant_id(merchant_id, correlation_id=corr_id)
+        headers = self._build_headers(merchant_id, correlation_id=corr_id)
+
+        payload = request_downstream_json(
+            http_client=self._http_client,
+            base_url=self.base_url,
+            timeout=self.timeout,
+            method="GET",
+            path=f"/api/payments/{target_payment_id}",
+            headers=headers,
+            correlation_id=corr_id,
+            downstream_service="payments",
+            not_found_error_factory=lambda detail, cid: PaymentNotFoundError(
+                detail or f"Payment '{target_payment_id}' was not found.",
+                correlation_id=cid,
+            ),
         )
+        record = self._map_payment_record(payload, correlation_id=corr_id)
+        if record.merchant_id != requesting_merchant_id:
+            raise MerchantAccessDeniedError(correlation_id=corr_id)
+        return record
 
     def list_recent_payments(
         self,
@@ -473,9 +553,70 @@ class RestPaymentClient(PaymentClient):
         created_to: datetime | None = None,
         correlation_id: str | None = None,
     ) -> PaginatedPayments:
-        raise BackendNotImplementedError(
-            "RestPaymentClient is not yet enabled; Module 2 read/refund REST contracts are pending integration.",
-            correlation_id=correlation_id,
+        corr_id = resolve_correlation_id(correlation_id)
+        requesting_merchant_id = resolve_merchant_id(merchant_id, correlation_id=corr_id)
+        validate_pagination(limit, page, correlation_id=corr_id)
+
+        params: dict[str, Any] = {
+            "page": page - 1,
+            "size": limit,
+            "sortBy": "createdAt",
+            "sortDirection": "desc",
+        }
+        if status is not None:
+            try:
+                status_filter = status if isinstance(status, PaymentStatus) else PaymentStatus(status)
+            except ValueError as exc:
+                raise InvalidClientRequestError(
+                    f"Unsupported payment status filter: '{status}'.",
+                    correlation_id=corr_id,
+                ) from exc
+            params["status"] = status_filter.value
+        if created_from is not None:
+            params["fromDate"] = created_from.isoformat().replace("+00:00", "Z")
+        if created_to is not None:
+            params["toDate"] = created_to.isoformat().replace("+00:00", "Z")
+
+        headers = self._build_headers(merchant_id, correlation_id=corr_id)
+        payload = request_downstream_json(
+            http_client=self._http_client,
+            base_url=self.base_url,
+            timeout=self.timeout,
+            method="GET",
+            path="/api/payments",
+            headers=headers,
+            params=params,
+            correlation_id=corr_id,
+            downstream_service="payments",
+        )
+
+        raw_content = payload.get("content")
+        if not isinstance(raw_content, list):
+            raise DownstreamBadResponseError(correlation_id=corr_id)
+
+        items: list[PaymentRecord] = []
+        for entry in raw_content:
+            if not isinstance(entry, dict):
+                raise DownstreamBadResponseError(correlation_id=corr_id)
+            record = self._map_payment_record(entry, correlation_id=corr_id)
+            if record.merchant_id != requesting_merchant_id:
+                raise MerchantAccessDeniedError(correlation_id=corr_id)
+            items.append(record)
+
+        try:
+            raw_page = int(payload.get("page", page - 1))
+            raw_size = int(payload.get("size", limit))
+            total_elements = int(payload.get("totalElements", len(items)))
+            total_pages = int(payload.get("totalPages", 0))
+        except (TypeError, ValueError) as exc:
+            raise DownstreamBadResponseError(correlation_id=corr_id) from exc
+
+        return PaginatedPayments(
+            items=items,
+            page=max(raw_page + 1, 1),
+            limit=max(raw_size, 1),
+            total_items=max(total_elements, 0),
+            total_pages=max(total_pages, 0),
         )
 
     def get_remaining_refundable_amount(
@@ -485,10 +626,18 @@ class RestPaymentClient(PaymentClient):
         *,
         correlation_id: str | None = None,
     ) -> Decimal:
-        raise BackendNotImplementedError(
-            "RestPaymentClient is not yet enabled; Module 2 read/refund REST contracts are pending integration.",
-            correlation_id=correlation_id,
-        )
+        corr_id = resolve_correlation_id(correlation_id)
+        payment = self.get_payment_status(payment_id, merchant_id, correlation_id=corr_id)
+        if payment.status == PaymentStatus.REFUNDED:
+            return Decimal("0.00")
+        if payment.status in _NON_REFUNDABLE_STATES:
+            raise InvalidPaymentStateError(
+                f"Payment '{payment.payment_id}' with status '{payment.status.value}' cannot be refunded.",
+                correlation_id=corr_id,
+            )
+        # Note: Module 2 PaymentHistoryResponse does not expose remainingRefundableAmount
+        # for PARTIALLY_REFUNDED payments; Module 2 enforces the exact limit on POST /refund.
+        return payment.amount
 
     def create_refund(
         self,
@@ -500,7 +649,64 @@ class RestPaymentClient(PaymentClient):
         reason: str | None = None,
         correlation_id: str | None = None,
     ) -> RefundRecord:
-        raise BackendNotImplementedError(
-            "RestPaymentClient is not yet enabled; Module 2 read/refund REST contracts are pending integration.",
-            correlation_id=correlation_id,
+        corr_id = resolve_correlation_id(correlation_id)
+        target_payment_id = resolve_uuid(payment_id, "payment_id", correlation_id=corr_id)
+        requesting_merchant_id = resolve_merchant_id(merchant_id, correlation_id=corr_id)
+
+        if not isinstance(idempotency_key, str) or not idempotency_key.strip():
+            raise InvalidClientRequestError(
+                "idempotency_key must be a non-empty string.",
+                correlation_id=corr_id,
+            )
+        clean_key = idempotency_key.strip()
+
+        try:
+            refund_amount = quantize_money(amount)
+        except (TypeError, ValueError) as exc:
+            raise InvalidClientRequestError(
+                f"Invalid refund amount: {exc}",
+                correlation_id=corr_id,
+            ) from exc
+        if refund_amount <= Decimal("0.00"):
+            raise InvalidClientRequestError(
+                "Refund amount must be greater than 0.00.",
+                correlation_id=corr_id,
+            )
+
+        headers = self._build_headers(
+            merchant_id,
+            correlation_id=corr_id,
+            idempotency_key=clean_key,
+            content_type="application/json",
         )
+        # Emit an exact decimal JSON number for BigDecimal compatibility.
+        body = f'{{"amount": {refund_amount:.2f}}}'
+        payload = request_downstream_json(
+            http_client=self._http_client,
+            base_url=self.base_url,
+            timeout=self.timeout,
+            method="POST",
+            path=f"/api/payments/{target_payment_id}/refund",
+            headers=headers,
+            content=body,
+            correlation_id=corr_id,
+            downstream_service="payments",
+            not_found_error_factory=lambda detail, cid: PaymentNotFoundError(
+                detail or f"Payment '{target_payment_id}' was not found.",
+                correlation_id=cid,
+            ),
+        )
+        try:
+            return RefundRecord(
+                refund_id=UUID(str(payload["refundId"])),
+                payment_id=UUID(str(payload["paymentId"])),
+                merchant_id=requesting_merchant_id,
+                amount=str(payload["amount"]),
+                currency=str(payload["currency"]),
+                status=RefundStatus.PROCESSED,
+                idempotency_key=clean_key,
+                reason=reason,
+                created_at=payload["createdAt"],
+            )
+        except Exception as exc:
+            raise DownstreamBadResponseError(correlation_id=corr_id) from exc
