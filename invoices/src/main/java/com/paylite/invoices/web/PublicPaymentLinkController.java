@@ -16,19 +16,19 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api/public/payment-links")
 public class PublicPaymentLinkController {
 
-    private final InvoiceService invoiceService;
+  private final InvoiceService invoiceService;
 
-    public PublicPaymentLinkController(InvoiceService invoiceService) {
-        this.invoiceService = invoiceService;
-    }
+  public PublicPaymentLinkController(InvoiceService invoiceService) {
+    this.invoiceService = invoiceService;
+  }
 
-    @GetMapping("/{token}")
-    public PublicInvoiceResponse get(@PathVariable String token) {
-        return invoiceService.getPublicInvoice(token);
-    }
+  @GetMapping("/{token}")
+  public PublicInvoiceResponse get(@PathVariable String token) {
+    return invoiceService.getPublicInvoice(token);
+  }
 
-    @PostMapping("/{token}/payments")
-    public PaymentResultResponse pay(@PathVariable String token, @Valid @RequestBody PayRequest request) {
-        return invoiceService.pay(token, request);
-    }
+  @PostMapping("/{token}/payments")
+  public PaymentResultResponse pay(@PathVariable String token, @Valid @RequestBody PayRequest request) {
+    return invoiceService.pay(token, request);
+  }
 }

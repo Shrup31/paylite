@@ -7,5 +7,5 @@ import java.util.Optional;
 
 public interface ExchangeRateRepository extends JpaRepository<ExchangeRate, String> {
 
-    Optional<ExchangeRate> findByCurrency(String currency);
+  Optional<ExchangeRate> findByCurrency(String currency);
 }
