@@ -1,8 +1,8 @@
 package com.paylite.payments.dto;
 
-import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.AssertTrue;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 
 public class ConfirmPaymentRequest {
 
@@ -22,10 +22,10 @@ public class ConfirmPaymentRequest {
         return upi;
     }
 
-    // Ensures exactly one payment method is provided
-    //Jackson may treat this method as anothor json property as starts with is.
+    /**
+     * Ensures exactly one payment method is provided.
+     */
     @JsonIgnore
-    //The method always should return true.
     @AssertTrue(message = "Provide either card or UPI details")
     public boolean isExactlyOneMethodProvided() {
         //XOR used
