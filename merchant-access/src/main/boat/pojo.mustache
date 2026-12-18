@@ -3,37 +3,37 @@
 
 public class {{classname}} {
 {{#vars}}
-    {{#isEnum}}
-{{>enumClass}}
-    {{/isEnum}}
-    @JsonProperty(value = "{{baseName}}"{{#isWriteOnly}}, access = JsonProperty.Access.WRITE_ONLY{{/isWriteOnly}})
-    {{! PasswordPolicy and BcryptLength enforce byte limits after normalization and role checks. }}
-    {{#isWriteOnly}}@jakarta.validation.constraints.NotBlank {{/isWriteOnly}}{{^isPassword}}{{>beanValidation}}{{/isPassword}}
-    private {{{datatypeWithEnum}}} {{name}};
+  {{#isEnum}}
+    {{>enumClass}}
+  {{/isEnum}}
+  @JsonProperty(value = "{{baseName}}"{{#isWriteOnly}}, access = JsonProperty.Access.WRITE_ONLY{{/isWriteOnly}})
+  {{! PasswordPolicy and BcryptLength enforce byte limits after normalization and role checks. }}
+  {{#isWriteOnly}}@jakarta.validation.constraints.NotBlank {{/isWriteOnly}}{{^isPassword}}{{>beanValidation}}{{/isPassword}}
+  private {{{datatypeWithEnum}}} {{name}};
 {{/vars}}
 
-    public {{classname}}() {}
+public {{classname}}() {}
 {{#hasRequired}}
 
-    public {{classname}}({{#requiredVars}}{{{datatypeWithEnum}}} {{name}}{{^-last}}, {{/-last}}{{/requiredVars}}) {
-    {{#requiredVars}}
-        this.{{name}} = {{name}};
-    {{/requiredVars}}
-    }
+  public {{classname}}({{#requiredVars}}{{{datatypeWithEnum}}} {{name}}{{^-last}}, {{/-last}}{{/requiredVars}}) {
+  {{#requiredVars}}
+    this.{{name}} = {{name}};
+  {{/requiredVars}}
+  }
 {{/hasRequired}}
 {{#vars}}
 
-    public {{{datatypeWithEnum}}} {{getter}}() {
-        return {{name}};
-    }
+  public {{{datatypeWithEnum}}} {{getter}}() {
+  return {{name}};
+  }
 
-    public void {{setter}}({{{datatypeWithEnum}}} {{name}}) {
-        this.{{name}} = {{name}};
-    }
+  public void {{setter}}({{{datatypeWithEnum}}} {{name}}) {
+  this.{{name}} = {{name}};
+  }
 {{/vars}}
 
-    @Override
-    public String toString() {
-        return "{{classname}}[REDACTED]";
-    }
+@Override
+public String toString() {
+return "{{classname}}[REDACTED]";
+}
 }

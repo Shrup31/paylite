@@ -2,12 +2,12 @@ package com.paylite.merchantaccess.email;
 
 public interface EmailSender {
 
-    void send(
+  void send(
 
-            String recipient,
+      String recipient,
 
-            String subject,
+      String subject,
 
-            String body
-    );
+      String body
+  );
 }

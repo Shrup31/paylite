@@ -4,17 +4,17 @@ import java.util.UUID;
 
 public record MerchantRegisteredEvent(
 
-        UUID merchantId,
+    UUID merchantId,
 
-        String adminEmail
+    String adminEmail
 
 ) {
 
-    @Override
-    public String toString() {
+  @Override
+  public String toString() {
 
-        return "MerchantRegisteredEvent[merchantId="
-                + merchantId
-                + "]";
-    }
+    return "MerchantRegisteredEvent[merchantId="
+        + merchantId
+        + "]";
+  }
 }

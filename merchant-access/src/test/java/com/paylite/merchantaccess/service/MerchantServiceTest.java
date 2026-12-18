@@ -1,275 +1,250 @@
 package com.paylite.merchantaccess.service;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
 import com.paylite.merchantaccess.dto.request.MerchantRegistrationRequest;
-
 import com.paylite.merchantaccess.enums.ErrorCode;
-
 import com.paylite.merchantaccess.exception.ApiException;
-
 import com.paylite.merchantaccess.mapper.MerchantMapper;
-
 import com.paylite.merchantaccess.repository.MerchantRepository;
 import com.paylite.merchantaccess.repository.RoleRepository;
 import com.paylite.merchantaccess.repository.UserRepository;
-
 import com.paylite.merchantaccess.validation.PasswordPolicy;
-
+import java.time.Clock;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.Spy;
-
 import org.mockito.junit.jupiter.MockitoExtension;
-
 import org.springframework.context.ApplicationEventPublisher;
-
 import org.springframework.http.HttpStatus;
-
 import org.springframework.security.crypto.password.PasswordEncoder;
-
-import java.time.Clock;
-
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-
-import static org.mockito.ArgumentMatchers.any;
-
-import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
 class MerchantServiceTest {
 
-    @Mock
-    private MerchantRepository merchantRepository;
+  @Mock
+  private MerchantRepository merchantRepository;
 
-    @Mock
-    private UserRepository userRepository;
+  @Mock
+  private UserRepository userRepository;
 
-    @Mock
-    private RoleRepository roleRepository;
+  @Mock
+  private RoleRepository roleRepository;
 
-    @Mock
-    private PasswordEncoder passwordEncoder;
+  @Mock
+  private PasswordEncoder passwordEncoder;
 
-    @Mock
-    private AuditService auditService;
+  @Mock
+  private AuditService auditService;
 
-    @Mock
-    private MerchantMapper merchantMapper;
+  @Mock
+  private MerchantMapper merchantMapper;
 
-    @Mock
-    private ApplicationEventPublisher eventPublisher;
+  @Mock
+  private ApplicationEventPublisher eventPublisher;
 
-    @Mock
-    private Clock clock;
-
-
-    @Spy
-    private PasswordPolicy passwordPolicy =
-            new PasswordPolicy();
+  @Mock
+  private Clock clock;
 
 
-    @InjectMocks
-    private MerchantService merchantService;
+  @Spy
+  private PasswordPolicy passwordPolicy =
+      new PasswordPolicy();
 
 
-    @Test
-    void shouldRejectDuplicateMerchantEmail() {
-
-        MerchantRegistrationRequest request =
-                validRequest();
+  @InjectMocks
+  private MerchantService merchantService;
 
 
-        when(
-                merchantRepository.existsByEmail(
-                        request.merchantEmail()
-                )
+  @Test
+  void shouldRejectDuplicateMerchantEmail() {
+
+    MerchantRegistrationRequest request =
+        validRequest();
+
+    when(
+        merchantRepository.existsByEmail(
+            request.merchantEmail()
         )
-                .thenReturn(true);
+    )
+        .thenReturn(true);
 
+    ApiException exception =
+        assertThrows(
 
-        ApiException exception =
-                assertThrows(
+            ApiException.class,
 
-                        ApiException.class,
-
-                        () -> merchantService.register(
-                                request
-                        )
-                );
-
-
-        assertEquals(
-
-                HttpStatus.CONFLICT,
-
-                exception.getStatus()
+            () -> merchantService.register(
+                request
+            )
         );
 
-        assertEquals(
+    assertEquals(
 
-                ErrorCode.MERCHANT_EMAIL_EXISTS,
+        HttpStatus.CONFLICT,
 
-                exception.getErrorCode()
-        );
+        exception.getStatus()
+    );
+
+    assertEquals(
+
+        ErrorCode.MERCHANT_EMAIL_EXISTS,
+
+        exception.getErrorCode()
+    );
+
+    verify(
+        merchantRepository,
+        never()
+    )
+        .saveAndFlush(any());
+
+    verifyNoInteractions(
+
+        userRepository,
+
+        passwordEncoder,
+
+        auditService,
+
+        eventPublisher
+    );
+  }
 
 
-        verify(
-                merchantRepository,
-                never()
+  @Test
+  void shouldRejectDuplicateUserEmail() {
+
+    MerchantRegistrationRequest request =
+        validRequest();
+
+    when(
+        merchantRepository.existsByEmail(
+            request.merchantEmail()
         )
-                .saveAndFlush(any());
+    )
+        .thenReturn(false);
 
-
-        verifyNoInteractions(
-
-                userRepository,
-
-                passwordEncoder,
-
-                auditService,
-
-                eventPublisher
-        );
-    }
-
-
-    @Test
-    void shouldRejectDuplicateUserEmail() {
-
-        MerchantRegistrationRequest request =
-                validRequest();
-
-
-        when(
-                merchantRepository.existsByEmail(
-                        request.merchantEmail()
-                )
+    when(
+        userRepository.existsByEmail(
+            request.adminEmail()
         )
-                .thenReturn(false);
+    )
+        .thenReturn(true);
 
+    ApiException exception =
+        assertThrows(
 
-        when(
-                userRepository.existsByEmail(
-                        request.adminEmail()
-                )
-        )
-                .thenReturn(true);
+            ApiException.class,
 
-
-        ApiException exception =
-                assertThrows(
-
-                        ApiException.class,
-
-                        () -> merchantService.register(
-                                request
-                        )
-                );
-
-
-        assertEquals(
-
-                ErrorCode.USER_EMAIL_EXISTS,
-
-                exception.getErrorCode()
+            () -> merchantService.register(
+                request
+            )
         );
 
+    assertEquals(
 
-        verify(
-                merchantRepository,
-                never()
-        )
-                .saveAndFlush(any());
+        ErrorCode.USER_EMAIL_EXISTS,
 
+        exception.getErrorCode()
+    );
 
-        verifyNoInteractions(
+    verify(
+        merchantRepository,
+        never()
+    )
+        .saveAndFlush(any());
 
-                passwordEncoder,
+    verifyNoInteractions(
 
-                auditService,
+        passwordEncoder,
 
-                eventPublisher
-        );
-    }
+        auditService,
 
-
-    @Test
-    void shouldRejectInvalidPasswordBeforeDatabaseOperations() {
-
-        MerchantRegistrationRequest request =
-                new MerchantRegistrationRequest(
-
-                        "ABC Electronics",
-
-                        "merchant@example.com",
-
-                        "Test Admin",
-
-                        "admin@example.com",
-
-                        "abc123"
-                );
+        eventPublisher
+    );
+  }
 
 
-        ApiException exception =
-                assertThrows(
+  @Test
+  void shouldRejectInvalidPasswordBeforeDatabaseOperations() {
 
-                        ApiException.class,
+    MerchantRegistrationRequest request =
+        new MerchantRegistrationRequest(
 
-                        () -> merchantService.register(
-                                request
-                        )
-                );
+            "ABC Electronics",
 
+            "merchant@example.com",
 
-        assertEquals(
+            "Test Admin",
 
-                HttpStatus.BAD_REQUEST,
+            "admin@example.com",
 
-                exception.getStatus()
+            "abc123"
         );
 
-        assertEquals(
+    ApiException exception =
+        assertThrows(
 
-                ErrorCode.VALIDATION_ERROR,
+            ApiException.class,
 
-                exception.getErrorCode()
+            () -> merchantService.register(
+                request
+            )
         );
 
+    assertEquals(
 
-        verifyNoInteractions(
+        HttpStatus.BAD_REQUEST,
 
-                merchantRepository,
+        exception.getStatus()
+    );
 
-                userRepository,
+    assertEquals(
 
-                roleRepository,
+        ErrorCode.VALIDATION_ERROR,
 
-                passwordEncoder,
+        exception.getErrorCode()
+    );
 
-                auditService,
+    verifyNoInteractions(
 
-                eventPublisher
-        );
-    }
+        merchantRepository,
+
+        userRepository,
+
+        roleRepository,
+
+        passwordEncoder,
+
+        auditService,
+
+        eventPublisher
+    );
+  }
 
 
-    private MerchantRegistrationRequest validRequest() {
+  private MerchantRegistrationRequest validRequest() {
 
-        return new MerchantRegistrationRequest(
+    return new MerchantRegistrationRequest(
 
-                "ABC Electronics",
+        "ABC Electronics",
 
-                "merchant@example.com",
+        "merchant@example.com",
 
-                "Test Administrator",
+        "Test Administrator",
 
-                "admin@example.com",
+        "admin@example.com",
 
-                "ExamplePassword123!"
-        );
-    }
+        "ExamplePassword123!"
+    );
+  }
 }

@@ -7,19 +7,12 @@
 -- =============================================
 
 INSERT INTO merchant_access.roles (id, name)
-VALUES
-    (
-        '10000000-0000-4000-8000-000000000001',
-        'PLATFORM_ADMIN'
-    ),
-    (
-        '10000000-0000-4000-8000-000000000002',
-        'MERCHANT_ADMIN'
-    ),
-    (
-        '10000000-0000-4000-8000-000000000003',
-        'MERCHANT_STAFF'
-    );
+VALUES ('10000000-0000-4000-8000-000000000001',
+        'PLATFORM_ADMIN'),
+       ('10000000-0000-4000-8000-000000000002',
+        'MERCHANT_ADMIN'),
+       ('10000000-0000-4000-8000-000000000003',
+        'MERCHANT_STAFF');
 
 
 -- =============================================
@@ -27,28 +20,19 @@ VALUES
 -- =============================================
 
 INSERT INTO merchant_access.permissions
-(id, name, description)
-VALUES
-    (
-        '20000000-0000-4000-8000-000000000001',
+    (id, name, description)
+VALUES ('20000000-0000-4000-8000-000000000001',
         'MERCHANT_READ',
-        'View registered merchants'
-    ),
-    (
-        '20000000-0000-4000-8000-000000000002',
+        'View registered merchants'),
+       ('20000000-0000-4000-8000-000000000002',
         'MERCHANT_APPROVE',
-        'Approve or reject merchants'
-    ),
-    (
-        '20000000-0000-4000-8000-000000000003',
+        'Approve or reject merchants'),
+       ('20000000-0000-4000-8000-000000000003',
         'MERCHANT_SUSPEND',
-        'Suspend or reactivate merchants'
-    ),
-    (
-        '20000000-0000-4000-8000-000000000004',
+        'Suspend or reactivate merchants'),
+       ('20000000-0000-4000-8000-000000000004',
         'USER_MANAGE',
-        'Manage merchant team users'
-    );
+        'Manage merchant team users');
 
 
 -- =============================================
@@ -56,28 +40,19 @@ VALUES
 -- =============================================
 
 INSERT INTO merchant_access.permissions
-(id, name, description)
-VALUES
-    (
-        '20000000-0000-4000-8000-000000000005',
+    (id, name, description)
+VALUES ('20000000-0000-4000-8000-000000000005',
         'PAYMENT_CREATE',
-        'Initiate a payment'
-    ),
-    (
-        '20000000-0000-4000-8000-000000000006',
+        'Initiate a payment'),
+       ('20000000-0000-4000-8000-000000000006',
         'PAYMENT_READ',
-        'View payment information'
-    ),
-    (
-        '20000000-0000-4000-8000-000000000007',
+        'View payment information'),
+       ('20000000-0000-4000-8000-000000000007',
         'PAYMENT_CANCEL',
-        'Cancel an eligible payment'
-    ),
-    (
-        '20000000-0000-4000-8000-000000000008',
+        'Cancel an eligible payment'),
+       ('20000000-0000-4000-8000-000000000008',
         'REFUND_CREATE',
-        'Create payment refunds'
-    );
+        'Create payment refunds');
 
 
 -- =============================================
@@ -85,28 +60,19 @@ VALUES
 -- =============================================
 
 INSERT INTO merchant_access.permissions
-(id, name, description)
-VALUES
-    (
-        '20000000-0000-4000-8000-000000000009',
+    (id, name, description)
+VALUES ('20000000-0000-4000-8000-000000000009',
         'LEDGER_READ',
-        'View authorized ledger information'
-    ),
-    (
-        '20000000-0000-4000-8000-000000000010',
+        'View authorized ledger information'),
+       ('20000000-0000-4000-8000-000000000010',
         'PAYOUT_CREATE',
-        'Initiate a merchant payout'
-    ),
-    (
-        '20000000-0000-4000-8000-000000000011',
+        'Initiate a merchant payout'),
+       ('20000000-0000-4000-8000-000000000011',
         'TRIAL_BALANCE_READ',
-        'View platform trial balance'
-    ),
-    (
-        '20000000-0000-4000-8000-000000000012',
+        'View platform trial balance'),
+       ('20000000-0000-4000-8000-000000000012',
         'LEDGER_REVERSE',
-        'Reverse ledger transactions'
-    );
+        'Reverse ledger transactions');
 
 
 -- =============================================
@@ -114,33 +80,22 @@ VALUES
 -- =============================================
 
 INSERT INTO merchant_access.permissions
-(id, name, description)
-VALUES
-    (
-        '20000000-0000-4000-8000-000000000013',
+    (id, name, description)
+VALUES ('20000000-0000-4000-8000-000000000013',
         'INVOICE_CREATE',
-        'Create invoices'
-    ),
-    (
-        '20000000-0000-4000-8000-000000000014',
+        'Create invoices'),
+       ('20000000-0000-4000-8000-000000000014',
         'INVOICE_READ',
-        'View invoices'
-    ),
-    (
-        '20000000-0000-4000-8000-000000000015',
+        'View invoices'),
+       ('20000000-0000-4000-8000-000000000015',
         'INVOICE_UPDATE',
-        'Update draft invoices'
-    ),
-    (
-        '20000000-0000-4000-8000-000000000016',
+        'Update draft invoices'),
+       ('20000000-0000-4000-8000-000000000016',
         'INVOICE_SEND',
-        'Send invoice payment links'
-    ),
-    (
-        '20000000-0000-4000-8000-000000000017',
+        'Send invoice payment links'),
+       ('20000000-0000-4000-8000-000000000017',
         'INVOICE_CANCEL',
-        'Cancel unpaid invoices'
-    );
+        'Cancel unpaid invoices');
 
 
 -- =============================================
@@ -148,13 +103,10 @@ VALUES
 -- =============================================
 
 INSERT INTO merchant_access.permissions
-(id, name, description)
-VALUES
-    (
-        '20000000-0000-4000-8000-000000000018',
+    (id, name, description)
+VALUES ('20000000-0000-4000-8000-000000000018',
         'ASSISTANT_USE',
-        'Access the PayLite AI assistant'
-    );
+        'Access the PayLite AI assistant');
 
 
 -- =============================================
@@ -162,7 +114,7 @@ VALUES
 -- =============================================
 
 INSERT INTO merchant_access.role_permissions
-(role_id, permission_id)
+    (role_id, permission_id)
 
 SELECT r.id, p.id
 
@@ -188,7 +140,7 @@ WHERE r.name = 'PLATFORM_ADMIN'
 -- =============================================
 
 INSERT INTO merchant_access.role_permissions
-(role_id, permission_id)
+    (role_id, permission_id)
 
 SELECT r.id, p.id
 
@@ -219,7 +171,7 @@ WHERE r.name = 'MERCHANT_ADMIN'
 -- =============================================
 
 INSERT INTO merchant_access.role_permissions
-(role_id, permission_id)
+    (role_id, permission_id)
 
 SELECT r.id, p.id
 
