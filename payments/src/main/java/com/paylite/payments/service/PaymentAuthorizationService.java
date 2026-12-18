@@ -1,7 +1,6 @@
 package com.paylite.payments.service;
 
 import java.util.UUID;
-import java.time.Clock;
 import java.time.Instant;
 import java.util.Optional;
 import java.math.BigDecimal;
@@ -32,12 +31,14 @@ public class PaymentAuthorizationService {
     private final PaymentNetworkFactory networkFactory;
     private final PaymentStateManager stateManager;
     private final FeeCalculatorFactory feeFactory;
-    private final Clock clock;
 
+    /**
+     * Initializes the dependencies required for payment authorization.
+     */
     public PaymentAuthorizationService(PaymentRepository paymentRepository, PaymentAttemptRepository attemptRepository,
                                        IdempotencyService idempotencyService, CardValidator cardValidator,
                                        PaymentNetworkFactory networkFactory, PaymentStateManager stateManager,
-                                       FeeCalculatorFactory feeFactory, Clock clock) {
+                                       FeeCalculatorFactory feeFactory) {
         this.paymentRepository = paymentRepository;
         this.attemptRepository = attemptRepository;
         this.idempotencyService = idempotencyService;
@@ -45,7 +46,6 @@ public class PaymentAuthorizationService {
         this.networkFactory = networkFactory;
         this.stateManager = stateManager;
         this.feeFactory = feeFactory;
-        this.clock = clock;
     }
 
     /**
@@ -93,7 +93,7 @@ public class PaymentAuthorizationService {
 
         PaymentNetworkResult result = networkFactory.getNetwork(payment.getMethod()).authorize(networkRequest);
 
-        Instant authorizedAt = Instant.now(clock);
+        Instant authorizedAt = Instant.now();
 
         // Retain only the last four digits of the card number.
         String cardLastFour = null;
@@ -131,8 +131,8 @@ public class PaymentAuthorizationService {
         paymentRepository.save(payment);
 
         ConfirmPaymentResponse response = new ConfirmPaymentResponse(payment.getId(), payment.getStatus(),
-                payment.getAmount(), payment.getCurrency(), payment.getMethod(), payment.getMerchantReference(), zero
-                , zero, result.name(), authorizedAt);
+                payment.getAmount(), payment.getCurrency(), payment.getMethod(), payment.getMerchantReference(),
+                zero, zero, result.name(), authorizedAt);
 
         idempotencyService.completeOperation(operation, response, HttpStatus.OK.value());
     }

@@ -1,7 +1,6 @@
 package com.paylite.payments.service;
 
 import java.util.UUID;
-import java.time.Clock;
 import java.time.Instant;
 import java.util.Optional;
 import java.math.BigDecimal;
@@ -28,15 +27,16 @@ public class PaymentCaptureService {
     private final IdempotencyService idempotencyService;
     private final PaymentStateManager stateManager;
     private final LedgerClient ledgerClient;
-    private final Clock clock;
 
+    /**
+     * Initializes the dependencies required for payment capture.
+     */
     public PaymentCaptureService(PaymentRepository paymentRepository, IdempotencyService idempotencyService,
-                                 PaymentStateManager stateManager, LedgerClient ledgerClient, Clock clock) {
+                                 PaymentStateManager stateManager, LedgerClient ledgerClient) {
         this.paymentRepository = paymentRepository;
         this.idempotencyService = idempotencyService;
         this.stateManager = stateManager;
         this.ledgerClient = ledgerClient;
-        this.clock = clock;
     }
 
     /**
@@ -81,7 +81,7 @@ public class PaymentCaptureService {
         // Ledger failures roll back capture without rolling back authorization.
         ledgerClient.capture(payment.getId(), payment.getMerchantId(), payment.getCurrency(), amount, fee, netAmount);
 
-        Instant capturedAt = Instant.now(clock);
+        Instant capturedAt = Instant.now();
 
         // Transition only after successful Ledger communication.
         stateManager.capture(payment);

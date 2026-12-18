@@ -1,7 +1,6 @@
 package com.paylite.payments.service;
 
 import java.util.UUID;
-import java.time.Clock;
 import java.time.Instant;
 import java.util.Optional;
 import java.math.BigDecimal;
@@ -23,17 +22,15 @@ public class PaymentService {
 
     private final PaymentRepository paymentRepository;
     private final IdempotencyService idempotencyService;
-    private final Clock clock;
     private final TransactionTemplate transactionTemplate;
 
     /**
      * Initializes payment dependencies and transaction management.
      */
-    public PaymentService(PaymentRepository paymentRepository, IdempotencyService idempotencyService, Clock clock,
+    public PaymentService(PaymentRepository paymentRepository, IdempotencyService idempotencyService,
                           PlatformTransactionManager transactionManager) {
         this.paymentRepository = paymentRepository;
         this.idempotencyService = idempotencyService;
-        this.clock = clock;
 
         this.transactionTemplate = new TransactionTemplate(transactionManager);
         this.transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
@@ -64,8 +61,8 @@ public class PaymentService {
     // Create the payment and idempotency record atomically.
     private CreatePaymentResponse initiatePayment(UUID merchantId, CreatePaymentRequest request, String idempotencyKey,
                                                   String fingerprint) {
-        Optional<CreatePaymentResponse> existingResponse =
-                findExistingResponse(merchantId, idempotencyKey, fingerprint);
+        Optional<CreatePaymentResponse> existingResponse = findExistingResponse(merchantId, idempotencyKey,
+                fingerprint);
 
         if (existingResponse.isPresent()) {
             return existingResponse.get();
@@ -81,7 +78,7 @@ public class PaymentService {
 
         payment.setStatus(PaymentStatus.CREATED);
         payment.setFee(BigDecimal.ZERO.setScale(2));
-        payment.setCreatedAt(Instant.now(clock));
+        payment.setCreatedAt(Instant.now());
 
         Payment savedPayment = paymentRepository.save(payment);
 

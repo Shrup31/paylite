@@ -1,7 +1,6 @@
 package com.paylite.payments.service;
 
 import java.util.UUID;
-import java.time.Clock;
 import java.time.Instant;
 import java.util.Optional;
 import java.math.BigDecimal;
@@ -27,17 +26,18 @@ public class RefundExecutionService {
     private final IdempotencyService idempotencyService;
     private final PaymentStateManager stateManager;
     private final LedgerClient ledgerClient;
-    private final Clock clock;
 
+    /**
+     * Initializes the dependencies required for refund execution.
+     */
     public RefundExecutionService(PaymentRepository paymentRepository, RefundRepository refundRepository,
                                   IdempotencyService idempotencyService, PaymentStateManager stateManager,
-                                  LedgerClient ledgerClient, Clock clock) {
+                                  LedgerClient ledgerClient) {
         this.paymentRepository = paymentRepository;
         this.refundRepository = refundRepository;
         this.idempotencyService = idempotencyService;
         this.stateManager = stateManager;
         this.ledgerClient = ledgerClient;
-        this.clock = clock;
     }
 
     /**
@@ -101,8 +101,8 @@ public class RefundExecutionService {
         UUID ledgerReference;
 
         try {
-            ledgerReference = ledgerClient.refund(refundId, paymentId, merchantId, payment.getCurrency(), amount, fee
-                    , net);
+            ledgerReference = ledgerClient.refund(refundId, paymentId, merchantId, payment.getCurrency(), amount,
+                    fee, net);
 
         } catch (PaymentException exception) {
 
@@ -116,7 +116,7 @@ public class RefundExecutionService {
             throw exception;
         }
 
-        Instant createdAt = Instant.now(clock);
+        Instant createdAt = Instant.now();
 
         // Update the payment only after successful Ledger communication.
         if (remainingRefundable.signum() == 0) {

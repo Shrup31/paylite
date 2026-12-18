@@ -3,7 +3,6 @@ package com.paylite.payments.service;
 import java.util.Map;
 import java.util.List;
 import java.util.UUID;
-import java.time.Clock;
 import java.util.Locale;
 import java.time.Instant;
 import java.util.Objects;
@@ -24,12 +23,10 @@ public class IdempotencyService {
 
     private final IdempotencyKeyRepository repository;
     private final ObjectMapper objectMapper;
-    private final Clock clock;
 
-    public IdempotencyService(IdempotencyKeyRepository repository, ObjectMapper objectMapper, Clock clock) {
+    public IdempotencyService(IdempotencyKeyRepository repository, ObjectMapper objectMapper) {
         this.repository = repository;
         this.objectMapper = objectMapper;
-        this.clock = clock;
     }
 
     /**
@@ -90,7 +87,7 @@ public class IdempotencyService {
         }
 
         IdempotencyKey idempotencyRecord = new IdempotencyKey(key, operation, payment, requestFingerprint,
-                Instant.now(clock));
+                Instant.now());
 
         return persistNewRecord(idempotencyRecord);
     }
@@ -132,7 +129,7 @@ public class IdempotencyService {
         String responseBody = objectMapper.writeValueAsString(response);
 
         IdempotencyKey idempotencyRecord = new IdempotencyKey(key, operation, payment, requestFingerprint,
-                responseBody, httpStatus, Instant.now(clock));
+                responseBody, httpStatus, Instant.now());
 
         persistNewRecord(idempotencyRecord);
     }

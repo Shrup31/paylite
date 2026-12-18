@@ -2,12 +2,10 @@ package com.paylite.payments;
 
 import java.util.List;
 import java.util.UUID;
-import java.time.Clock;
 import org.mockito.Mock;
 import java.time.Instant;
 import java.util.Optional;
 import java.math.BigDecimal;
-import java.time.ZoneOffset;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 import com.paylite.payments.entity.Refund;
@@ -70,12 +68,9 @@ class PaymentRefundServiceTest {
 
     @BeforeEach
     void setUp() {
-
-        Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
-
         refundService = new PaymentRefundService(new RefundReservationService(paymentRepository, refundRepository,
                 idempotencyService), new RefundExecutionService(paymentRepository, refundRepository,
-                idempotencyService, stateManager, ledgerClient, clock));
+                idempotencyService, stateManager, ledgerClient));
     }
 
     // Configure a payment available for refund.
@@ -105,12 +100,10 @@ class PaymentRefundServiceTest {
     }
 
     private RefundResponse refund(String amount) {
-
         return refundService.refundPayment(merchantId, paymentId, new RefundRequest(new BigDecimal(amount)), KEY);
     }
 
     private void assertMoney(String expected, BigDecimal actual) {
-
         assertEquals(0, new BigDecimal(expected).compareTo(actual));
     }
 
@@ -262,41 +255,52 @@ class PaymentRefundServiceTest {
 
     @Test
     void shouldBlockNewRefundWhilePreviousRefundIsPending() {
+
         when(paymentRepository.findByIdAndMerchantIdForUpdate(paymentId, merchantId)).thenReturn(Optional.of(payment));
         when(payment.getStatus()).thenReturn(PaymentStatus.CAPTURED);
         when(idempotencyService.findPendingOperations(paymentId, IdempotencyOperation.REFUND))
                 .thenReturn(List.of(operation));
 
         PaymentException error = assertThrows(PaymentException.class, () -> refund("100.00"));
+
         assertEquals("REFUND_PENDING", error.getCode());
+
         verifyNoInteractions(ledgerClient, refundRepository, stateManager);
     }
 
     @Test
     void shouldReuseRefundIdentifierAfterLedgerFailure() {
+
         preparePayment(PaymentStatus.CAPTURED, "0.00");
+
         when(payment.getCurrency()).thenReturn("INR");
         when(operation.isPending()).thenReturn(true);
         when(operation.getId()).thenReturn(refundId);
         when(idempotencyService.findOperation(eq(merchantId), eq(KEY), eq(IdempotencyOperation.REFUND),
                 anyString())).thenReturn(Optional.empty())
                 .thenReturn(Optional.of(operation));
-        when(ledgerClient.refund(eq(refundId), eq(paymentId), eq(merchantId), eq("INR"), eq(new BigDecimal("400.00"))
-                , eq(new BigDecimal("0.00")), eq(new BigDecimal("400.00"))))
-                        .thenThrow(new PaymentException(HttpStatus.SERVICE_UNAVAILABLE, "LEDGER_UNAVAILABLE",
+
+        when(ledgerClient.refund(eq(refundId), eq(paymentId), eq(merchantId), eq("INR"),
+                eq(new BigDecimal("400.00")), eq(new BigDecimal("0.00")), eq(new BigDecimal("400.00"))))
+                .thenThrow(new PaymentException(HttpStatus.SERVICE_UNAVAILABLE, "LEDGER_UNAVAILABLE",
                         "Ledger unavailable."))
                 .thenReturn(UUID.randomUUID());
 
         PaymentException error = assertThrows(PaymentException.class, () -> refund("400.00"));
+
         assertEquals("LEDGER_UNAVAILABLE", error.getCode());
+
         verify(refundRepository, never()).save(any(Refund.class));
         verifyNoInteractions(stateManager);
         verify(idempotencyService, never()).completeOperation(any(), any(), anyInt());
 
         RefundResponse response = refund("400.00");
+
         assertEquals(refundId, response.refundId());
+
         verify(ledgerClient, times(2)).refund(eq(refundId), eq(paymentId), eq(merchantId), eq("INR"),
                 eq(new BigDecimal("400.00")), eq(new BigDecimal("0.00")), eq(new BigDecimal("400.00")));
+
         verify(refundRepository).save(any(Refund.class));
         verify(idempotencyService).completeOperation(eq(operation), eq(response), eq(200));
     }
