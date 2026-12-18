@@ -1,207 +1,213 @@
 package com.paylite.payments;
 
-import java.util.UUID;
-import java.math.BigDecimal;
-import org.junit.jupiter.api.Test;
-import org.springframework.http.HttpStatus;
-import tools.jackson.databind.ObjectMapper;
-import com.paylite.payments.entity.PaymentStatus;
-import com.paylite.payments.service.PaymentService;
-import com.paylite.payments.dto.CreatePaymentRequest;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.Mockito.any;
+import static org.mockito.Mockito.eq;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
 import com.paylite.payments.dto.ConfirmPaymentRequest;
 import com.paylite.payments.dto.ConfirmPaymentResponse;
+import com.paylite.payments.dto.CreatePaymentRequest;
+import com.paylite.payments.entity.PaymentStatus;
 import com.paylite.payments.exception.PaymentException;
-import com.paylite.payments.repository.PaymentRepository;
 import com.paylite.payments.integration.ledger.LedgerClient;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.beans.factory.annotation.Autowired;
+import com.paylite.payments.repository.PaymentAttemptRepository;
+import com.paylite.payments.repository.PaymentRepository;
 import com.paylite.payments.service.PaymentCancellationService;
 import com.paylite.payments.service.PaymentConfirmationService;
-import com.paylite.payments.repository.PaymentAttemptRepository;
+import com.paylite.payments.service.PaymentService;
+import java.math.BigDecimal;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.http.HttpStatus;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
-
-import static org.mockito.Mockito.*;
-import static org.junit.jupiter.api.Assertions.*;
+import tools.jackson.databind.ObjectMapper;
 
 @SpringBootTest(properties = "paylite.ledger.mode=fake")
 class PaymentRecoveryIntegrationTest {
 
-    private static final UUID MERCHANT_ID = UUID.fromString("550e8400-e29b-41d4-a716-446655440000");
+  private static final UUID MERCHANT_ID = UUID.fromString("550e8400-e29b-41d4-a716-446655440000");
 
-    @Autowired
-    private PaymentService paymentService;
+  @Autowired
+  private PaymentService paymentService;
 
-    @Autowired
-    private PaymentConfirmationService confirmationService;
+  @Autowired
+  private PaymentConfirmationService confirmationService;
 
-    @Autowired
-    private PaymentCancellationService cancellationService;
+  @Autowired
+  private PaymentCancellationService cancellationService;
 
-    @Autowired
-    private PaymentRepository paymentRepository;
+  @Autowired
+  private PaymentRepository paymentRepository;
 
-    @Autowired
-    private PaymentAttemptRepository attemptRepository;
+  @Autowired
+  private PaymentAttemptRepository attemptRepository;
 
-    @Autowired
-    private ObjectMapper objectMapper;
+  @Autowired
+  private ObjectMapper objectMapper;
 
-    @MockitoBean
-    private LedgerClient ledgerClient;
+  @MockitoBean
+  private LedgerClient ledgerClient;
 
-    // Verify failed Ledger capture preserves successful authorization.
-    @Test
-    void shouldRemainAuthorizedWhenLedgerFails() {
+  // Verify failed Ledger capture preserves successful authorization.
+  @Test
+  void shouldRemainAuthorizedWhenLedgerFails() {
 
-        UUID paymentId = createPayment();
+    UUID paymentId = createPayment();
 
-        simulateLedgerFailure(paymentId);
+    simulateLedgerFailure(paymentId);
 
-        PaymentException exception = assertThrows(PaymentException.class, () -> confirm(paymentId, newKey()));
+    PaymentException exception = assertThrows(PaymentException.class, () -> confirm(paymentId, newKey()));
 
-        assertEquals(HttpStatus.SERVICE_UNAVAILABLE, exception.getStatus());
+    assertEquals(HttpStatus.SERVICE_UNAVAILABLE, exception.getStatus());
 
-        assertEquals("LEDGER_UNAVAILABLE", exception.getCode());
-        assertEquals(PaymentStatus.AUTHORIZED, statusOf(paymentId));
-    }
+    assertEquals("LEDGER_UNAVAILABLE", exception.getCode());
+    assertEquals(PaymentStatus.AUTHORIZED, statusOf(paymentId));
+  }
 
-    // Verify retry captures without repeating network authorization.
-    @Test
-    void shouldRecoverWithoutDuplicateAuthorization() {
+  // Verify retry captures without repeating network authorization.
+  @Test
+  void shouldRecoverWithoutDuplicateAuthorization() {
 
-        UUID paymentId = createPayment();
-        String key = newKey();
+    UUID paymentId = createPayment();
+    String key = newKey();
 
-        long attemptsBefore = attemptRepository.count();
+    long attemptsBefore = attemptRepository.count();
 
-        when(ledgerClient.capture(eq(paymentId), eq(MERCHANT_ID), eq("INR"), eq(new BigDecimal("1000.00")),
-                eq(new BigDecimal("20.00")), eq(new BigDecimal("980.00")))).thenThrow(ledgerUnavailable())
-                .thenReturn(UUID.randomUUID());
+    when(ledgerClient.capture(eq(paymentId), eq(MERCHANT_ID), eq("INR"), eq(new BigDecimal("1000.00")),
+        eq(new BigDecimal("20.00")), eq(new BigDecimal("980.00")))).thenThrow(ledgerUnavailable())
+        .thenReturn(UUID.randomUUID());
 
-        assertThrows(PaymentException.class, () -> confirm(paymentId, key));
+    assertThrows(PaymentException.class, () -> confirm(paymentId, key));
 
-        assertEquals(PaymentStatus.AUTHORIZED, statusOf(paymentId));
+    assertEquals(PaymentStatus.AUTHORIZED, statusOf(paymentId));
 
-        ConfirmPaymentResponse response = confirm(paymentId, key);
+    ConfirmPaymentResponse response = confirm(paymentId, key);
 
-        assertEquals(PaymentStatus.CAPTURED, response.getStatus());
-        assertEquals(PaymentStatus.CAPTURED, statusOf(paymentId));
-        assertEquals(attemptsBefore + 1, attemptRepository.count());
+    assertEquals(PaymentStatus.CAPTURED, response.getStatus());
+    assertEquals(PaymentStatus.CAPTURED, statusOf(paymentId));
+    assertEquals(attemptsBefore + 1, attemptRepository.count());
 
-        verify(ledgerClient, times(2)).capture(paymentId, MERCHANT_ID, "INR", new BigDecimal("1000.00"),
-                new BigDecimal("20.00"), new BigDecimal("980.00"));
-    }
+    verify(ledgerClient, times(2)).capture(paymentId, MERCHANT_ID, "INR", new BigDecimal("1000.00"),
+        new BigDecimal("20.00"), new BigDecimal("980.00"));
+  }
 
-    // Verify completed confirmations never call Ledger again.
-    @Test
-    void shouldReplayCompletedCapture() {
+  // Verify completed confirmations never call Ledger again.
+  @Test
+  void shouldReplayCompletedCapture() {
 
-        UUID paymentId = createPayment();
-        String key = newKey();
+    UUID paymentId = createPayment();
+    String key = newKey();
 
-        simulateLedgerSuccess(paymentId);
+    simulateLedgerSuccess(paymentId);
 
-        ConfirmPaymentResponse first = confirm(paymentId, key);
-        ConfirmPaymentResponse second = confirm(paymentId, key);
+    ConfirmPaymentResponse first = confirm(paymentId, key);
+    ConfirmPaymentResponse second = confirm(paymentId, key);
 
-        assertEquals(PaymentStatus.CAPTURED, first.getStatus());
-        assertEquals(PaymentStatus.CAPTURED, second.getStatus());
+    assertEquals(PaymentStatus.CAPTURED, first.getStatus());
+    assertEquals(PaymentStatus.CAPTURED, second.getStatus());
 
-        assertEquals(objectMapper.writeValueAsString(first), objectMapper.writeValueAsString(second));
+    assertEquals(objectMapper.writeValueAsString(first), objectMapper.writeValueAsString(second));
 
-        verify(ledgerClient, times(1)).capture(paymentId, MERCHANT_ID, "INR", new BigDecimal("1000.00"),
-                new BigDecimal("20.00"), new BigDecimal("980.00"));
-    }
+    verify(ledgerClient, times(1)).capture(paymentId, MERCHANT_ID, "INR", new BigDecimal("1000.00"),
+        new BigDecimal("20.00"), new BigDecimal("980.00"));
+  }
 
-    // Verify cancellation is rejected after authorization.
-    @Test
-    void shouldRejectCancellationOfAuthorizedPayment() {
+  // Verify cancellation is rejected after authorization.
+  @Test
+  void shouldRejectCancellationOfAuthorizedPayment() {
 
-        UUID paymentId = createPayment();
+    UUID paymentId = createPayment();
 
-        simulateLedgerFailure(paymentId);
+    simulateLedgerFailure(paymentId);
 
-        assertThrows(PaymentException.class, () -> confirm(paymentId, newKey()));
+    assertThrows(PaymentException.class, () -> confirm(paymentId, newKey()));
 
-        PaymentException exception = assertThrows(PaymentException.class,
-                () -> cancellationService.cancelPayment(MERCHANT_ID, paymentId));
+    PaymentException exception = assertThrows(PaymentException.class,
+        () -> cancellationService.cancelPayment(MERCHANT_ID, paymentId));
 
-        assertEquals("INVALID_PAYMENT_STATUS", exception.getCode());
-        assertEquals(PaymentStatus.AUTHORIZED, statusOf(paymentId));
-    }
+    assertEquals("INVALID_PAYMENT_STATUS", exception.getCode());
+    assertEquals(PaymentStatus.AUTHORIZED, statusOf(paymentId));
+  }
 
-    // Verify cancelled payments cannot be confirmed.
-    @Test
-    void shouldRejectConfirmationOfCancelledPayment() {
+  // Verify cancelled payments cannot be confirmed.
+  @Test
+  void shouldRejectConfirmationOfCancelledPayment() {
 
-        UUID paymentId = createPayment();
+    UUID paymentId = createPayment();
 
-        cancellationService.cancelPayment(MERCHANT_ID, paymentId);
+    cancellationService.cancelPayment(MERCHANT_ID, paymentId);
 
-        PaymentException exception = assertThrows(PaymentException.class, () -> confirm(paymentId, newKey()));
+    PaymentException exception = assertThrows(PaymentException.class, () -> confirm(paymentId, newKey()));
 
-        assertEquals("INVALID_PAYMENT_STATUS", exception.getCode());
-        assertEquals(PaymentStatus.CANCELLED, statusOf(paymentId));
+    assertEquals("INVALID_PAYMENT_STATUS", exception.getCode());
+    assertEquals(PaymentStatus.CANCELLED, statusOf(paymentId));
 
-        verifyNoInteractions(ledgerClient);
-    }
+    verifyNoInteractions(ledgerClient);
+  }
 
-    // Create a payment using the existing initiation workflow.
-    private UUID createPayment() {
+  // Create a payment using the existing initiation workflow.
+  private UUID createPayment() {
 
-        CreatePaymentRequest request = new CreatePaymentRequest();
+    CreatePaymentRequest request = new CreatePaymentRequest();
 
-        request.setAmount(new BigDecimal("1000.00"));
-        request.setCurrency("INR");
-        request.setMethod("CARD");
-        request.setMerchantReference(newKey());
+    request.setAmount(new BigDecimal("1000.00"));
+    request.setCurrency("INR");
+    request.setMethod("CARD");
+    request.setMerchantReference(newKey());
 
-        return paymentService.createPayment(MERCHANT_ID, request, newKey()).getPaymentId();
-    }
+    return paymentService.createPayment(MERCHANT_ID, request, newKey()).getPaymentId();
+  }
 
-    // Confirm a payment using valid simulator credentials.
-    private ConfirmPaymentResponse confirm(UUID paymentId, String key) {
+  // Confirm a payment using valid simulator credentials.
+  private ConfirmPaymentResponse confirm(UUID paymentId, String key) {
 
-        String body = """
-                {
-                    "card": {
-                        "number": "4111111111111111",
-                        "expiryMonth": 12,
-                        "expiryYear": 2099,
-                        "cvv": "123"
-                    }
-                }
-                """;
+    String body = """
+        {
+            "card": {
+                "number": "4111111111111111",
+                "expiryMonth": 12,
+                "expiryYear": 2099,
+                "cvv": "123"
+            }
+        }
+        """;
 
-        ConfirmPaymentRequest request = objectMapper.readValue(body, ConfirmPaymentRequest.class);
+    ConfirmPaymentRequest request = objectMapper.readValue(body, ConfirmPaymentRequest.class);
 
-        return confirmationService.confirmPayment(MERCHANT_ID, paymentId, request, key);
-    }
+    return confirmationService.confirmPayment(MERCHANT_ID, paymentId, request, key);
+  }
 
-    private PaymentStatus statusOf(UUID paymentId) {
+  private PaymentStatus statusOf(UUID paymentId) {
 
-        return paymentRepository.findById(paymentId).orElseThrow().getStatus();
-    }
+    return paymentRepository.findById(paymentId).orElseThrow().getStatus();
+  }
 
-    private void simulateLedgerFailure(UUID paymentId) {
+  private void simulateLedgerFailure(UUID paymentId) {
 
-        when(ledgerClient.capture(eq(paymentId), eq(MERCHANT_ID), eq("INR"), any(BigDecimal.class),
-                any(BigDecimal.class), any(BigDecimal.class))).thenThrow(ledgerUnavailable());
-    }
+    when(ledgerClient.capture(eq(paymentId), eq(MERCHANT_ID), eq("INR"), any(BigDecimal.class),
+        any(BigDecimal.class), any(BigDecimal.class))).thenThrow(ledgerUnavailable());
+  }
 
-    private void simulateLedgerSuccess(UUID paymentId) {
+  private void simulateLedgerSuccess(UUID paymentId) {
 
-        when(ledgerClient.capture(eq(paymentId), eq(MERCHANT_ID), eq("INR"), any(BigDecimal.class),
-                any(BigDecimal.class), any(BigDecimal.class))).thenReturn(UUID.randomUUID());
-    }
+    when(ledgerClient.capture(eq(paymentId), eq(MERCHANT_ID), eq("INR"), any(BigDecimal.class),
+        any(BigDecimal.class), any(BigDecimal.class))).thenReturn(UUID.randomUUID());
+  }
 
-    private PaymentException ledgerUnavailable() {
+  private PaymentException ledgerUnavailable() {
 
-        return new PaymentException(HttpStatus.SERVICE_UNAVAILABLE, "LEDGER_UNAVAILABLE",
-                "Ledger transaction could not be completed.");
-    }
+    return new PaymentException(HttpStatus.SERVICE_UNAVAILABLE, "LEDGER_UNAVAILABLE",
+        "Ledger transaction could not be completed.");
+  }
 
-    private String newKey() {
-        return UUID.randomUUID().toString();
-    }
+  private String newKey() {
+    return UUID.randomUUID().toString();
+  }
 }

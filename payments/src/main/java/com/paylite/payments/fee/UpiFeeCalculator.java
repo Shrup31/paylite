@@ -7,16 +7,16 @@ import org.springframework.stereotype.Component;
 @Component
 public class UpiFeeCalculator implements FeeCalculator {
 
-    private static final BigDecimal RATE = new BigDecimal("0.005");
+  private static final BigDecimal RATE = new BigDecimal("0.005");
 
-    @Override
-    public String getSupportedMethod() {
-        return "UPI";
-    }
+  @Override
+  public String getSupportedMethod() {
+    return "UPI";
+  }
 
-    @Override
-    public BigDecimal calculate(BigDecimal amount) {
+  @Override
+  public BigDecimal calculate(BigDecimal amount) {
 
-        return amount.multiply(RATE).setScale(2, RoundingMode.HALF_UP);
-    }
+    return amount.multiply(RATE).setScale(2, RoundingMode.HALF_UP);
+  }
 }

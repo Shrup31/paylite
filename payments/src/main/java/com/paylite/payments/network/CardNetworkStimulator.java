@@ -6,21 +6,22 @@ import org.springframework.stereotype.Component;
 //Test Cards
 @Component
 public class CardNetworkStimulator implements PaymentNetwork {
-    //Fixed Test cards
-    private static final Map<String, PaymentNetworkResult> TEST_CARDS = Map.of("4111111111111111",
-            PaymentNetworkResult.SUCCESS, "4000000000009995", PaymentNetworkResult.INSUFFICIENT_FUNDS,
-            "4000000000000002", PaymentNetworkResult.DECLINED, "4000000000000119", PaymentNetworkResult.TIMEOUT);
 
-    @Override
-    public String getSupportedMethod() {
-        return "CARD";
-    }
+  //Fixed Test cards
+  private static final Map<String, PaymentNetworkResult> TEST_CARDS = Map.of("4111111111111111",
+      PaymentNetworkResult.SUCCESS, "4000000000009995", PaymentNetworkResult.INSUFFICIENT_FUNDS,
+      "4000000000000002", PaymentNetworkResult.DECLINED, "4000000000000119", PaymentNetworkResult.TIMEOUT);
 
-    @Override
-    public PaymentNetworkResult authorize(PaymentNetworkRequest request) {
-        String cardNumber = request.getCard().getNumber();
+  @Override
+  public String getSupportedMethod() {
+    return "CARD";
+  }
 
-        //Deline cards which are not configured
-        return TEST_CARDS.getOrDefault(cardNumber, PaymentNetworkResult.DECLINED);
-    }
+  @Override
+  public PaymentNetworkResult authorize(PaymentNetworkRequest request) {
+    String cardNumber = request.getCard().getNumber();
+
+    //Deline cards which are not configured
+    return TEST_CARDS.getOrDefault(cardNumber, PaymentNetworkResult.DECLINED);
+  }
 }

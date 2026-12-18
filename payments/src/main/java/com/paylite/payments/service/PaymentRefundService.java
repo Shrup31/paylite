@@ -1,28 +1,28 @@
 package com.paylite.payments.service;
 
-import java.util.UUID;
 import com.paylite.payments.dto.RefundRequest;
-import org.springframework.stereotype.Service;
 import com.paylite.payments.dto.RefundResponse;
+import java.util.UUID;
+import org.springframework.stereotype.Service;
 
 @Service
 public class PaymentRefundService {
 
-    private final RefundReservationService reservationService;
-    private final RefundExecutionService executionService;
+  private final RefundReservationService reservationService;
+  private final RefundExecutionService executionService;
 
-    public PaymentRefundService(RefundReservationService reservationService, RefundExecutionService executionService) {
-        this.reservationService = reservationService;
-        this.executionService = executionService;
-    }
+  public PaymentRefundService(RefundReservationService reservationService, RefundExecutionService executionService) {
+    this.reservationService = reservationService;
+    this.executionService = executionService;
+  }
 
-    /**
-     * Coordinates refund reservation and execution.
-     */
-    public RefundResponse refundPayment(UUID merchantId, UUID paymentId, RefundRequest request, String idempotencyKey) {
+  /**
+   * Coordinates refund reservation and execution.
+   */
+  public RefundResponse refundPayment(UUID merchantId, UUID paymentId, RefundRequest request, String idempotencyKey) {
 
-        reservationService.reserveRefund(merchantId, paymentId, request.amount(), idempotencyKey);
+    reservationService.reserveRefund(merchantId, paymentId, request.amount(), idempotencyKey);
 
-        return executionService.executeRefund(merchantId, paymentId, request.amount(), idempotencyKey);
-    }
+    return executionService.executeRefund(merchantId, paymentId, request.amount(), idempotencyKey);
+  }
 }
