@@ -9,7 +9,6 @@ import com.paylite.payments.exception.PaymentException;
 import com.paylite.payments.repository.PaymentRepository;
 import com.paylite.payments.util.RequestFingerprint;
 import java.math.BigDecimal;
-import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
@@ -78,9 +77,8 @@ public class PaymentService {
 
     payment.setStatus(PaymentStatus.CREATED);
     payment.setFee(BigDecimal.ZERO.setScale(2));
-    payment.setCreatedAt(Instant.now());
 
-    Payment savedPayment = paymentRepository.save(payment);
+    Payment savedPayment = paymentRepository.saveAndFlush(payment);
 
     CreatePaymentResponse response = toResponse(savedPayment);
 
