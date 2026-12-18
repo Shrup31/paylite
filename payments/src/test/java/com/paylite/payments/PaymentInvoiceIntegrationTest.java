@@ -1,39 +1,29 @@
 package com.paylite.payments;
 
-import com.paylite.payments.repository.PaymentRepository;
-
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
-
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.http.MediaType;
+import tools.jackson.databind.ObjectMapper;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
-
-import tools.jackson.databind.ObjectMapper;
-
-import java.util.UUID;
+import com.paylite.payments.repository.PaymentRepository;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
-@SpringBootTest(properties = {
-        "paylite.internal.token=invoice-test-token",
-        "paylite.ledger.mode=fake"
-})
+@SpringBootTest(properties = {"paylite.internal.token=invoice-test-token", "paylite.ledger.mode=fake"})
 @AutoConfigureMockMvc
 class PaymentInvoiceIntegrationTest {
 
-    private static final String BASE_URL =
-            "/api/internal/payments/invoice";
+    private static final String BASE_URL = "/api/internal/payments/invoice";
 
-    private static final String TOKEN =
-            "invoice-test-token";
+    private static final String TOKEN = "invoice-test-token";
 
-    private static final String MERCHANT_ID =
-            "550e8400-e29b-41d4-a716-446655440000";
+    private static final String MERCHANT_ID = "550e8400-e29b-41d4-a716-446655440000";
 
     @Autowired
     private MockMvc mockMvc;
@@ -50,12 +40,8 @@ class PaymentInvoiceIntegrationTest {
 
         String invoiceId = newKey();
 
-        pay(invoiceId, cardBody(
-                invoiceId, "4111111111111111"
-        ))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("CAPTURED"))
-                .andExpect(jsonPath("$.paymentId").exists());
+        pay(invoiceId, cardBody(invoiceId, "4111111111111111")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CAPTURED")).andExpect(jsonPath("$.paymentId").exists());
     }
 
     // Verify successful combined UPI payment.
@@ -64,9 +50,7 @@ class PaymentInvoiceIntegrationTest {
 
         String invoiceId = newKey();
 
-        pay(invoiceId, upiBody(invoiceId))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("CAPTURED"));
+        pay(invoiceId, upiBody(invoiceId)).andExpect(status().isOk()).andExpect(jsonPath("$.status").value("CAPTURED"));
     }
 
     // Verify declined payments return a failure code.
@@ -75,12 +59,8 @@ class PaymentInvoiceIntegrationTest {
 
         String invoiceId = newKey();
 
-        pay(invoiceId, cardBody(
-                invoiceId, "4000000000000002"
-        ))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("FAILED"))
-                .andExpect(jsonPath("$.code").value("DECLINED"));
+        pay(invoiceId, cardBody(invoiceId, "4000000000000002")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("FAILED")).andExpect(jsonPath("$.code").value("DECLINED"));
     }
 
     // Verify repeated requests do not create another payment.
@@ -92,18 +72,11 @@ class PaymentInvoiceIntegrationTest {
 
         long before = paymentRepository.count();
 
-        MvcResult first = pay(invoiceId, body)
-                .andExpect(status().isOk())
-                .andReturn();
+        MvcResult first = pay(invoiceId, body).andExpect(status().isOk()).andReturn();
 
-        MvcResult second = pay(invoiceId, body)
-                .andExpect(status().isOk())
-                .andReturn();
+        MvcResult second = pay(invoiceId, body).andExpect(status().isOk()).andReturn();
 
-        assertEquals(
-                first.getResponse().getContentAsString(),
-                second.getResponse().getContentAsString()
-        );
+        assertEquals(first.getResponse().getContentAsString(), second.getResponse().getContentAsString());
 
         assertEquals(before + 1, paymentRepository.count());
     }
@@ -114,30 +87,17 @@ class PaymentInvoiceIntegrationTest {
 
         String invoiceId = newKey();
 
-        MvcResult result = mockMvc.perform(
-                        post(BASE_URL + "/initiate")
-                                .header("X-Internal-Token", TOKEN)
-                                .header("Idempotency-Key", invoiceId)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(initiateBody(invoiceId)))
-                .andExpect(status().isCreated())
-                .andExpect(jsonPath("$.status").value("CREATED"))
-                .andReturn();
+        MvcResult result = mockMvc.perform(post(BASE_URL + "/initiate").header("X-Internal-Token", TOKEN)
+                        .header("Idempotency-Key", invoiceId).contentType(MediaType.APPLICATION_JSON)
+                        .content(initiateBody(invoiceId))).andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("CREATED")).andReturn();
 
-        String paymentId = objectMapper
-                .readTree(result.getResponse().getContentAsString())
-                .get("paymentId")
-                .asString();
+        String paymentId = objectMapper.readTree(result.getResponse().getContentAsString()).get("paymentId").asString();
 
-        mockMvc.perform(
-                        post(BASE_URL + "/" + paymentId + "/confirm")
-                                .header("X-Internal-Token", TOKEN)
-                                .header("Idempotency-Key", invoiceId)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(upiBody(invoiceId)))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.status").value("CAPTURED"))
-                .andExpect(jsonPath("$.paymentId").value(paymentId));
+        mockMvc.perform(post(BASE_URL + "/" + paymentId + "/confirm").header("X-Internal-Token", TOKEN)
+                        .header("Idempotency-Key", invoiceId).contentType(MediaType.APPLICATION_JSON)
+                        .content(upiBody(invoiceId))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("CAPTURED")).andExpect(jsonPath("$.paymentId").value(paymentId));
     }
 
     // Verify confirmation cannot create an uninitiated payment.
@@ -148,13 +108,9 @@ class PaymentInvoiceIntegrationTest {
 
         long before = paymentRepository.count();
 
-        mockMvc.perform(
-                        post(BASE_URL + "/" + newKey() + "/confirm")
-                                .header("X-Internal-Token", TOKEN)
-                                .header("Idempotency-Key", invoiceId)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(upiBody(invoiceId)))
-                .andExpect(status().isNotFound());
+        mockMvc.perform(post(BASE_URL + "/" + newKey() + "/confirm").header("X-Internal-Token", TOKEN)
+                .header("Idempotency-Key", invoiceId).contentType(MediaType.APPLICATION_JSON)
+                .content(upiBody(invoiceId))).andExpect(status().isNotFound());
 
         assertEquals(before, paymentRepository.count());
     }
@@ -165,23 +121,15 @@ class PaymentInvoiceIntegrationTest {
 
         String invoiceId = newKey();
 
-        mockMvc.perform(
-                        post(BASE_URL + "/initiate")
-                                .header("X-Internal-Token", TOKEN)
-                                .header("Idempotency-Key", invoiceId)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(initiateBody(invoiceId)))
-                .andExpect(status().isCreated());
+        mockMvc.perform(post(BASE_URL + "/initiate").header("X-Internal-Token", TOKEN)
+                .header("Idempotency-Key", invoiceId).contentType(MediaType.APPLICATION_JSON)
+                .content(initiateBody(invoiceId))).andExpect(status().isCreated());
 
         long before = paymentRepository.count();
 
-        mockMvc.perform(
-                        post(BASE_URL + "/" + newKey() + "/confirm")
-                                .header("X-Internal-Token", TOKEN)
-                                .header("Idempotency-Key", invoiceId)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(upiBody(invoiceId)))
-                .andExpect(status().isConflict());
+        mockMvc.perform(post(BASE_URL + "/" + newKey() + "/confirm").header("X-Internal-Token", TOKEN)
+                .header("Idempotency-Key", invoiceId).contentType(MediaType.APPLICATION_JSON)
+                .content(upiBody(invoiceId))).andExpect(status().isConflict());
 
         assertEquals(before, paymentRepository.count());
     }
@@ -192,11 +140,8 @@ class PaymentInvoiceIntegrationTest {
 
         String invoiceId = newKey();
 
-        mockMvc.perform(
-                        post(BASE_URL + "/confirm")
-                                .header("Idempotency-Key", invoiceId)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(upiBody(invoiceId)))
+        mockMvc.perform(post(BASE_URL + "/confirm").header("Idempotency-Key", invoiceId)
+                        .contentType(MediaType.APPLICATION_JSON).content(upiBody(invoiceId)))
                 .andExpect(status().isUnauthorized());
     }
 
@@ -206,21 +151,16 @@ class PaymentInvoiceIntegrationTest {
 
         String invoiceId = newKey();
 
-        mockMvc.perform(
-                        post(BASE_URL + "/confirm")
-                                .header("X-Internal-Token", "wrong-token")
-                                .header("Idempotency-Key", invoiceId)
-                                .contentType(MediaType.APPLICATION_JSON)
-                                .content(upiBody(invoiceId)))
-                .andExpect(status().isUnauthorized());
+        mockMvc.perform(post(BASE_URL + "/confirm").header("X-Internal-Token", "wrong-token")
+                .header("Idempotency-Key", invoiceId).contentType(MediaType.APPLICATION_JSON)
+                .content(upiBody(invoiceId))).andExpect(status().isUnauthorized());
     }
 
     // Verify the idempotency key must match the invoice ID.
     @Test
     void shouldRejectInvalidIdempotencyKey() throws Exception {
 
-        pay(newKey(), upiBody(newKey()))
-                .andExpect(status().isBadRequest());
+        pay(newKey(), upiBody(newKey())).andExpect(status().isBadRequest());
     }
 
     // Verify invalid card credentials are rejected.
@@ -229,24 +169,13 @@ class PaymentInvoiceIntegrationTest {
 
         String invoiceId = newKey();
 
-        pay(invoiceId, cardBody(
-                invoiceId, "1234567890123456"
-        ))
-                .andExpect(status().isBadRequest());
+        pay(invoiceId, cardBody(invoiceId, "1234567890123456")).andExpect(status().isBadRequest());
     }
 
-    private org.springframework.test.web.servlet.ResultActions pay(
-            String key,
-            String body
-    ) throws Exception {
+    private org.springframework.test.web.servlet.ResultActions pay(String key, String body) throws Exception {
 
-        return mockMvc.perform(
-                post(BASE_URL + "/confirm")
-                        .header("X-Internal-Token", TOKEN)
-                        .header("Idempotency-Key", key)
-                        .contentType(MediaType.APPLICATION_JSON)
-                        .content(body)
-        );
+        return mockMvc.perform(post(BASE_URL + "/confirm").header("X-Internal-Token", TOKEN)
+                .header("Idempotency-Key", key).contentType(MediaType.APPLICATION_JSON).content(body));
     }
 
     private String newKey() {
@@ -280,10 +209,7 @@ class PaymentInvoiceIntegrationTest {
                 """.formatted(invoiceId, MERCHANT_ID, invoiceId);
     }
 
-    private String cardBody(
-            String invoiceId,
-            String cardNumber
-    ) {
+    private String cardBody(String invoiceId, String cardNumber) {
         return """
                 {
                     "invoiceId": "%s",
@@ -297,8 +223,6 @@ class PaymentInvoiceIntegrationTest {
                     "expiryYear": "2099",
                     "cvv": "123"
                 }
-                """.formatted(
-                invoiceId, MERCHANT_ID, invoiceId, cardNumber
-        );
+                """.formatted(invoiceId, MERCHANT_ID, invoiceId, cardNumber);
     }
 }

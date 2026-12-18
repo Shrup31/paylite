@@ -1,10 +1,9 @@
 package com.paylite.payments.entity;
 
-import jakarta.persistence.*;
-
-import java.math.BigDecimal;
-import java.time.Instant;
 import java.util.UUID;
+import java.time.Instant;
+import java.math.BigDecimal;
+import jakarta.persistence.*;
 
 @Entity
 @Table(name = "payments")

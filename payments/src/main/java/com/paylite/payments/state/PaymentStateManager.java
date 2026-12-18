@@ -1,14 +1,13 @@
 package com.paylite.payments.state;
 
+import java.util.Map;
+import java.util.List;
+import java.util.EnumMap;
 import com.paylite.payments.entity.Payment;
-import com.paylite.payments.entity.PaymentStatus;
-import com.paylite.payments.exception.PaymentException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
-
-import java.util.EnumMap;
-import java.util.List;
-import java.util.Map;
+import com.paylite.payments.entity.PaymentStatus;
+import com.paylite.payments.exception.PaymentException;
 
 @Component
 public class PaymentStateManager {
@@ -18,16 +17,13 @@ public class PaymentStateManager {
     public PaymentStateManager(List<PaymentState> paymentStates) {
 
         // Register each state implementation against its payment status.
-        Map<PaymentStatus, PaymentState> stateMap =
-                new EnumMap<>(PaymentStatus.class);
+        Map<PaymentStatus, PaymentState> stateMap = new EnumMap<>(PaymentStatus.class);
         //An EnumMap is a specialized Java map designed for enum keys.
         for (PaymentState state : paymentStates) {
 
             // Prevent multiple implementations for the same payment status.
             if (stateMap.putIfAbsent(state.getStatus(), state) != null) {
-                throw new IllegalStateException(
-                        "Duplicate payment state: " + state.getStatus()
-                );
+                throw new IllegalStateException("Duplicate payment state: " + state.getStatus());
             }
         }
 
@@ -40,11 +36,8 @@ public class PaymentStateManager {
         PaymentState state = states.get(payment.getStatus());
 
         if (state == null) {
-            throw new PaymentException(
-                    HttpStatus.CONFLICT,
-                    "INVALID_PAYMENT_STATUS",
-                    "Unsupported payment status: " + payment.getStatus()
-            );
+            throw new PaymentException(HttpStatus.CONFLICT, "INVALID_PAYMENT_STATUS",
+                    "Unsupported payment status: " + payment.getStatus());
         }
 
         return state;

@@ -1,10 +1,9 @@
 package com.paylite.payments.network;
 
-import org.springframework.stereotype.Component;
-
-import java.util.HashMap;
-import java.util.List;
 import java.util.Map;
+import java.util.List;
+import java.util.HashMap;
+import org.springframework.stereotype.Component;
 
 
 //  Resolves payment network implementations by payment method.
@@ -24,9 +23,7 @@ public class PaymentNetworkFactory {
 
             // Prevent multiple implementations for the same method.
             if (registry.putIfAbsent(method, network) != null) {
-                throw new IllegalStateException(
-                        "Duplicate payment network for method: " + method
-                );
+                throw new IllegalStateException("Duplicate payment network for method: " + method);
             }
         }
 
@@ -34,16 +31,16 @@ public class PaymentNetworkFactory {
         this.networks = Map.copyOf(registry);
     }
 
-     // Returns the network supporting the specified payment method.
+    /**
+     * Returns the network supporting the specified payment method.
+     */
 
     public PaymentNetwork getNetwork(String method) {
 
         PaymentNetwork network = networks.get(method);
 
         if (network == null) {
-            throw new IllegalArgumentException(
-                    "Unsupported payment method: " + method
-            );
+            throw new IllegalArgumentException("Unsupported payment method: " + method);
         }
 
         return network;

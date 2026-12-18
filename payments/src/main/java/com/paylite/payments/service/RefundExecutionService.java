@@ -1,25 +1,22 @@
 package com.paylite.payments.service;
 
-import com.paylite.payments.dto.RefundResponse;
-import com.paylite.payments.entity.*;
-import com.paylite.payments.exception.PaymentException;
-import com.paylite.payments.integration.ledger.LedgerClient;
-import com.paylite.payments.repository.PaymentRepository;
-import com.paylite.payments.repository.RefundRepository;
-import com.paylite.payments.state.PaymentStateManager;
-import com.paylite.payments.util.RequestFingerprint;
-
-import org.springframework.http.HttpStatus;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
-
-import java.math.BigDecimal;
-import java.math.RoundingMode;
-import java.time.Clock;
+import java.util.UUID;
 import java.time.Instant;
 import java.util.Optional;
-import java.util.UUID;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import com.paylite.payments.entity.*;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import com.paylite.payments.dto.RefundResponse;
+import com.paylite.payments.util.RequestFingerprint;
+import com.paylite.payments.state.PaymentStateManager;
+import com.paylite.payments.exception.PaymentException;
+import com.paylite.payments.repository.RefundRepository;
+import com.paylite.payments.repository.PaymentRepository;
+import com.paylite.payments.integration.ledger.LedgerClient;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class RefundExecutionService {
@@ -29,116 +26,69 @@ public class RefundExecutionService {
     private final IdempotencyService idempotencyService;
     private final PaymentStateManager stateManager;
     private final LedgerClient ledgerClient;
-    private final Clock clock;
 
-    public RefundExecutionService(
-            PaymentRepository paymentRepository,
-            RefundRepository refundRepository,
-            IdempotencyService idempotencyService,
-            PaymentStateManager stateManager,
-            LedgerClient ledgerClient,
-            Clock clock
-    ) {
+    /**
+     * Initializes the dependencies required for refund execution.
+     */
+    public RefundExecutionService(PaymentRepository paymentRepository, RefundRepository refundRepository,
+                                  IdempotencyService idempotencyService, PaymentStateManager stateManager,
+                                  LedgerClient ledgerClient) {
         this.paymentRepository = paymentRepository;
         this.refundRepository = refundRepository;
         this.idempotencyService = idempotencyService;
         this.stateManager = stateManager;
         this.ledgerClient = ledgerClient;
-        this.clock = clock;
     }
 
-    // Executes a reserved refund in an independent transaction.
-    @Transactional(
-            propagation = Propagation.REQUIRES_NEW,
-            noRollbackFor = DefinitiveRefundRejection.class
-    )
-    public RefundResponse executeRefund(
-            UUID merchantId,
-            UUID paymentId,
-            BigDecimal amount,
-            String idempotencyKey
-    ) {
+    /**
+     * Executes a reserved refund in an independent transaction.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW, noRollbackFor = DefinitiveRefundRejection.class)
+    public RefundResponse executeRefund(UUID merchantId, UUID paymentId, BigDecimal amount, String idempotencyKey) {
 
-        Payment payment = paymentRepository
-                .findByIdAndMerchantIdForUpdate(
-                        paymentId,
-                        merchantId
-                )
-                .orElseThrow(() -> new PaymentException(
-                        HttpStatus.NOT_FOUND,
-                        "PAYMENT_NOT_FOUND",
-                        "Payment not found."
-                ));
+        Payment payment = paymentRepository.findByIdAndMerchantIdForUpdate(paymentId, merchantId)
+                .orElseThrow(() -> new PaymentException(HttpStatus.NOT_FOUND, "PAYMENT_NOT_FOUND",
+                        "Payment not found."));
 
-        amount = amount.setScale(
-                2,
-                RoundingMode.UNNECESSARY
-        );
+        amount = amount.setScale(2, RoundingMode.UNNECESSARY);
 
-        String fingerprint =
-                RequestFingerprint.forRefund(paymentId, amount);
+        String fingerprint = RequestFingerprint.forRefund(paymentId, amount);
 
         // Replay the original response for completed refunds.
-        Optional<RefundResponse> existingResponse =
-                idempotencyService.findExistingResponse(
-                        merchantId,
-                        idempotencyKey,
-                        IdempotencyOperation.REFUND,
-                        fingerprint,
-                        RefundResponse.class
-                );
+        Optional<RefundResponse> existingResponse = idempotencyService.findExistingResponse(merchantId,
+                idempotencyKey, IdempotencyOperation.REFUND, fingerprint, RefundResponse.class);
 
         if (existingResponse.isPresent()) {
             return existingResponse.get();
         }
 
         // Retrieve the persistent refund reservation.
-        IdempotencyKey operation = idempotencyService
-                .findOperation(
-                        merchantId,
-                        idempotencyKey,
-                        IdempotencyOperation.REFUND,
-                        fingerprint
-                )
-                .orElseThrow(() -> new PaymentException(
-                        HttpStatus.CONFLICT,
-                        "REFUND_RESERVATION_REQUIRED",
-                        "Refund reservation is required."
-                ));
+        IdempotencyKey operation = idempotencyService.findOperation(merchantId, idempotencyKey,
+                        IdempotencyOperation.REFUND, fingerprint)
+                .orElseThrow(() -> new PaymentException(HttpStatus.CONFLICT, "REFUND_RESERVATION_REQUIRED",
+                        "Refund reservation is required."));
 
-        if (!operation.isPending()
-                || (payment.getStatus() != PaymentStatus.CAPTURED
-                && payment.getStatus()
-                != PaymentStatus.PARTIALLY_REFUNDED)) {
+        if (!operation.isPending() || (payment.getStatus() != PaymentStatus.CAPTURED
+                && payment.getStatus() != PaymentStatus.PARTIALLY_REFUNDED)) {
 
-            throw new PaymentException(
-                    HttpStatus.CONFLICT,
-                    "INVALID_PAYMENT_STATUS",
-                    "Payment is not eligible for a refund."
-            );
+            throw new PaymentException(HttpStatus.CONFLICT, "INVALID_PAYMENT_STATUS",
+                    "Payment is not eligible for a refund.");
         }
 
-        BigDecimal capturedAmount = payment.getAmount()
+        BigDecimal capturedAmount = payment.getAmount().setScale(2, RoundingMode.UNNECESSARY);
+
+        BigDecimal alreadyRefunded = refundRepository.sumRefundedAmount(paymentId)
                 .setScale(2, RoundingMode.UNNECESSARY);
 
-        BigDecimal alreadyRefunded = refundRepository
-                .sumRefundedAmount(paymentId)
-                .setScale(2, RoundingMode.UNNECESSARY);
+        BigDecimal totalRefunded = alreadyRefunded.add(amount);
 
-        BigDecimal totalRefunded =
-                alreadyRefunded.add(amount);
-
-        BigDecimal remainingRefundable =
-                capturedAmount.subtract(totalRefunded);
+        BigDecimal remainingRefundable = capturedAmount.subtract(totalRefunded);
 
         // Revalidate the refundable balance under the payment lock.
         if (remainingRefundable.signum() < 0) {
 
-            throw new PaymentException(
-                    HttpStatus.CONFLICT,
-                    "REFUND_AMOUNT_EXCEEDED",
-                    "Refund exceeds the remaining refundable amount."
-            );
+            throw new PaymentException(HttpStatus.CONFLICT, "REFUND_AMOUNT_EXCEEDED",
+                    "Refund exceeds the remaining refundable amount.");
         }
 
         // Platform fees are non-refundable.
@@ -151,27 +101,14 @@ public class RefundExecutionService {
         UUID ledgerReference;
 
         try {
-            ledgerReference = ledgerClient.refund(
-                    refundId,
-                    paymentId,
-                    merchantId,
-                    payment.getCurrency(),
-                    amount,
-                    fee,
-                    net
-            );
+            ledgerReference = ledgerClient.refund(refundId, paymentId, merchantId, payment.getCurrency(), amount,
+                    fee, net);
 
         } catch (PaymentException exception) {
 
-            if (exception.getStatus().value() == 422
-                    && "INSUFFICIENT_BALANCE".equals(
-                    exception.getCode()
-            )) {
+            if (exception.getStatus().value() == 422 && "INSUFFICIENT_BALANCE".equals(exception.getCode())) {
 
-                idempotencyService.completeRefundRejection(
-                        operation,
-                        exception
-                );
+                idempotencyService.completeRefundRejection(operation, exception);
 
                 throw new DefinitiveRefundRejection(exception);
             }
@@ -179,7 +116,7 @@ public class RefundExecutionService {
             throw exception;
         }
 
-        Instant createdAt = Instant.now(clock);
+        Instant createdAt = Instant.now();
 
         // Update the payment only after successful Ledger communication.
         if (remainingRefundable.signum() == 0) {
@@ -188,57 +125,28 @@ public class RefundExecutionService {
             stateManager.partialRefund(payment);
         }
 
-        Refund refund = new Refund(
-                refundId,
-                payment,
-                amount,
-                payment.getCurrency(),
-                fee,
-                net,
-                ledgerReference,
-                createdAt
-        );
+        Refund refund = new Refund(refundId, payment, amount, payment.getCurrency(), fee, net, ledgerReference,
+                createdAt);
 
         refundRepository.save(refund);
 
         payment.setUpdatedAt(createdAt);
         paymentRepository.save(payment);
 
-        RefundResponse response = new RefundResponse(
-                refundId,
-                paymentId,
-                amount,
-                payment.getCurrency(),
-                fee,
-                net,
-                totalRefunded,
-                remainingRefundable,
-                payment.getStatus(),
-                createdAt
-        );
+        RefundResponse response = new RefundResponse(refundId, paymentId, amount, payment.getCurrency(), fee, net,
+                totalRefunded, remainingRefundable, payment.getStatus(), createdAt);
 
         // Complete the reservation in the same transaction as the refund.
-        idempotencyService.completeOperation(
-                operation,
-                response,
-                HttpStatus.OK.value()
-        );
+        idempotencyService.completeOperation(operation, response, HttpStatus.OK.value());
 
         return response;
     }
 
     // Commits only a persisted definitive rejection before returning its error.
-    private static final class DefinitiveRefundRejection
-            extends PaymentException {
+    private static final class DefinitiveRefundRejection extends PaymentException {
 
-        private DefinitiveRefundRejection(
-                PaymentException exception
-        ) {
-            super(
-                    exception.getStatus(),
-                    exception.getCode(),
-                    exception.getMessage()
-            );
+        private DefinitiveRefundRejection(PaymentException exception) {
+            super(exception.getStatus(), exception.getCode(), exception.getMessage());
         }
     }
 }
