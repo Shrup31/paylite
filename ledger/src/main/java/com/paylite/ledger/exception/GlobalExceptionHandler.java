@@ -51,6 +51,10 @@ public class GlobalExceptionHandler {
 
         p.setTitle(status.getReasonPhrase());
         p.setProperty("code", code);
+        // Pass only the application-defined code to the request summary. Details may contain user data.
+        if (MDC.get("correlationId") != null && code != null && code.matches("[A-Z0-9_]{1,64}")) {
+            MDC.put("ledgerErrorCode", code);
+        }
         p.setProperty("correlationId", MDC.get("correlationId"));
         p.setProperty("timestamp", Instant.now());
 
@@ -123,7 +127,7 @@ public class GlobalExceptionHandler {
 
         if (e.getStatusCode().is5xxServerError()) {
 
-            log.error("Response validation failed", e);
+            logFailure("response_validation_failed", e);
 
             return problem(
                     HttpStatus.INTERNAL_SERVER_ERROR,
@@ -264,10 +268,22 @@ public class GlobalExceptionHandler {
     // 14. GENERIC UNEXPECTED EXCEPTION
     // ==========================================
 
+    private static void logFailure(String event, Exception e) {
+        // Retain a source location without printing exception messages, SQL, or request values.
+        String location = "unknown";
+        for (StackTraceElement frame : e.getStackTrace()) {
+            if (frame.getClassName().startsWith("com.paylite.ledger.")) {
+                location = frame.getClassName() + "." + frame.getMethodName() + ":" + frame.getLineNumber();
+                break;
+            }
+        }
+        log.error("event={} exception={} location={}", event, e.getClass().getSimpleName(), location);
+    }
+
     @ExceptionHandler(Exception.class)
     ProblemDetail other(Exception e) {
 
-        log.error("Unexpected error", e);
+        logFailure("unexpected_error", e);
 
         return problem(
                 HttpStatus.INTERNAL_SERVER_ERROR,

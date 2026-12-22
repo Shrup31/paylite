@@ -26,6 +26,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.math.BigDecimal;
 import java.util.*;
@@ -58,6 +60,7 @@ public class LedgerPostingExecutor {
         String fingerprint = RequestFingerprint.posting(t, c);
         Optional<PostingReference> replay = refRepo.findByReferenceId(ref);
         if (replay.isPresent()) return replayIfEquivalent(replay.get(), fingerprint);
+        log.debug("event=posting_plan type={}", t);
         PostingPlan plan = factory.forType(t).plan(c);
         return execute(t, ref, plan, null, fingerprint);
     }
@@ -78,10 +81,10 @@ public class LedgerPostingExecutor {
             throw new AlreadyReversedException(id);
         }
         List<PostingLine> lines = entryRepo.findByTransaction_Id(id).stream()
-                .map(e -> new PostingLine(e.getAccount().getId(), e.getEntryType() == EntryType.DEBIT ? EntryType.CREDIT : EntryType.DEBIT, e.getAmount()))
-                .toList();
+            .map(e -> new PostingLine(e.getAccount().getId(), e.getEntryType() == EntryType.DEBIT ? EntryType.CREDIT : EntryType.DEBIT, e.getAmount()))
+            .toList();
         return execute(TransactionType.REVERSAL, ref,
-                new PostingPlan(original.getCurrency(), "Reversal of " + id + ": " + r.reason(), lines), id, fingerprint);
+            new PostingPlan(original.getCurrency(), "Reversal of " + id + ": " + r.reason(), lines), id, fingerprint);
     }
 
     @Transactional(readOnly = true)
@@ -97,6 +100,7 @@ public class LedgerPostingExecutor {
         }
         Set<UUID> ids = p.lines().stream().map(PostingLine::accountId).collect(Collectors.toSet());
         Map<UUID, Account> locked = accountRepo.lockAllByIdIn(ids).stream().collect(Collectors.toMap(Account::getId, a -> a));
+        log.debug("event=accounts_locked type={} count={}", type, locked.size());
         if (locked.size() != ids.size()) {
             throw new AccountNotFoundException("An account in this posting does not exist");
         }
@@ -127,6 +131,7 @@ public class LedgerPostingExecutor {
             if (a.getAccountType() == AccountType.MERCHANT_PAYABLE && balances.compute(a).add(e.getValue()).signum() < 0) {
                 if (type == TransactionType.REFUND) {
                     refRepo.saveAndFlush(PostingReference.rejectedRefund(ref, fingerprint));
+                    afterCommit(() -> log.info("event=refund_rejection_saved code=INSUFFICIENT_BALANCE"));
                     throw new RejectedRefund();
                 }
                 throw new InsufficientBalanceException("Merchant balance would go negative");
@@ -135,8 +140,25 @@ public class LedgerPostingExecutor {
         JournalTransaction tx = txRepo.save(new JournalTransaction(type, ref, p.description(), p.currency(), Money.of(debit), Money.of(credit), reversal));
         List<JournalEntry> saved = entryRepo.saveAll(p.lines().stream().map(l -> new JournalEntry(tx, locked.get(l.accountId()), l.type(), Money.of(l.amount()))).toList());
         refRepo.saveAndFlush(new PostingReference(ref, tx.getId(), type.name(), fingerprint));
-        log.info("Posted {} ref={} tx={} amount={} {}", type, ref, tx.getId(), Money.of(debit), p.currency());
+        UUID txId = tx.getId();
+        int entryCount = saved.size();
+        afterCommit(() -> log.info("event=posting_committed type={} txId={} entries={}", type, txId, entryCount));
         return toResponse(tx, saved, false);
+    }
+
+    // A flush can still roll back. Only a real Spring commit can announce a new posting.
+    private static void afterCommit(Runnable event) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()
+            || !TransactionSynchronizationManager.isSynchronizationActive()) {
+            log.debug("event=commit_log_skipped reason=no_transaction_synchronization");
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                event.run();
+            }
+        });
     }
 
     private LedgerResponse toResponse(JournalTransaction t, boolean replay) {
@@ -148,29 +170,32 @@ public class LedgerPostingExecutor {
             // The original gross and retained fee of a legacy refund cannot be recovered from net journal entries.
             // Do not silently accept an unverifiable replay or post a second transaction.
             throw new LedgerException(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED",
-                    "Legacy posting reference cannot be verified; reconcile the original transaction before any retry");
+                "Legacy posting reference cannot be verified; reconcile the original transaction before any retry");
         }
         if (!ref.getRequestFingerprint().equals(fingerprint)) {
             throw LedgerException.idempotencyKeyReused();
         }
         if ("INSUFFICIENT_BALANCE".equals(ref.getFailureCode())) {
+            log.info("event=refund_rejection_replayed code=INSUFFICIENT_BALANCE");
             throw new InsufficientBalanceException("Merchant balance would go negative");
         }
         JournalTransaction previous = txRepo.findById(ref.getTransactionId()).orElseThrow();
-        return toResponse(previous, true);
+        LedgerResponse result = toResponse(previous, true);
+        log.info("event=posting_replayed type={} txId={}", previous.getTransactionType(), previous.getId());
+        return result;
     }
 
     private LedgerResponse toResponse(JournalTransaction t, List<JournalEntry> es, boolean replay) {
         return new LedgerResponse(
-                t.getId(),
-                t.getReferenceId(),
-                t.getTransactionType(),
-                t.getCurrency(),
-                Money.of(t.getTotalDebit()),
-                Money.of(t.getTotalCredit()),
-                t.getCreatedAt(),
-                es.stream().map(e -> new EntryResponse(e.getAccount().getId(), e.getAccount().getAccountName(), e.getEntryType(), Money.of(e.getAmount()))).toList(),
-                replay
+            t.getId(),
+            t.getReferenceId(),
+            t.getTransactionType(),
+            t.getCurrency(),
+            Money.of(t.getTotalDebit()),
+            Money.of(t.getTotalCredit()),
+            t.getCreatedAt(),
+            es.stream().map(e -> new EntryResponse(e.getAccount().getId(), e.getAccount().getAccountName(), e.getEntryType(), Money.of(e.getAmount()))).toList(),
+            replay
         );
     }
 }
