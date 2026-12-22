@@ -3,12 +3,14 @@ package com.paylite.payments;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.paylite.payments.repository.RefundRepository;
 import java.math.BigDecimal;
+import java.time.OffsetDateTime;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -413,5 +415,120 @@ class PaymentRefundIntegrationTest {
     } finally {
       executor.shutdownNow();
     }
+  }
+
+  // Verify the refund details and reverse chronological order for one payment.
+  @Test
+  void shouldReturnPaymentRefundHistory() throws Exception {
+    String paymentId = capturePayment("CARD", "1000.00");
+
+    MvcResult first = refund(paymentId, "200.00", newKey());
+    assertEquals(200, first.getResponse().getStatus());
+    MvcResult second = refund(paymentId, "300.00", newKey());
+    assertEquals(200, second.getResponse().getStatus());
+
+    String firstId = objectMapper.readTree(first.getResponse().getContentAsString()).get("refundId").asString();
+    String secondId = objectMapper.readTree(second.getResponse().getContentAsString()).get("refundId").asString();
+
+    MvcResult result = mockMvc.perform(get(BASE_URL + "/{paymentId}/refunds", paymentId)
+            .with(jwt().jwt(token -> token.claim("userId", USER_ID)
+                    .claim("merchantId", MERCHANT_A)
+                    .claim("role", "MERCHANT_ADMIN"))
+                .authorities(new SimpleGrantedAuthority("PAYMENT_READ"))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$").isArray())
+        .andExpect(jsonPath("$.length()").value(2))
+        .andReturn();
+
+    var history = objectMapper.readTree(result.getResponse().getContentAsString());
+    var newest = OffsetDateTime.parse(history.get(0).get("createdAt").asString()).toInstant();
+    var oldest = OffsetDateTime.parse(history.get(1).get("createdAt").asString()).toInstant();
+    assertTrue(!newest.isBefore(oldest));
+
+    String returnedFirst = history.get(0).get("refundId").asString();
+    String returnedSecond = history.get(1).get("refundId").asString();
+    assertTrue((firstId.equals(returnedFirst) && secondId.equals(returnedSecond))
+        || (secondId.equals(returnedFirst) && firstId.equals(returnedSecond)));
+
+    for (var item : history) {
+      String refundId = item.get("refundId").asString();
+      BigDecimal expected = new BigDecimal(firstId.equals(refundId) ? "200.00" : "300.00");
+
+      assertEquals(paymentId, item.get("paymentId").asString());
+      assertEquals("INR", item.get("currency").asString());
+      assertEquals(0, expected.compareTo(new BigDecimal(item.get("amount").asString())));
+      assertEquals(0, BigDecimal.ZERO.compareTo(new BigDecimal(item.get("fee").asString())));
+      assertEquals(0, expected.compareTo(new BigDecimal(item.get("netAmount").asString())));
+    }
+  }
+
+  // Return an empty array when the payment has no refunds.
+  @Test
+  void shouldReturnEmptyRefundHistory() throws Exception {
+    String paymentId = capturePayment("CARD", "1000.00");
+
+    mockMvc.perform(get(BASE_URL + "/{paymentId}/refunds", paymentId)
+            .with(jwt().jwt(token -> token.claim("userId", USER_ID)
+                    .claim("merchantId", MERCHANT_A)
+                    .claim("role", "MERCHANT_ADMIN"))
+                .authorities(new SimpleGrantedAuthority("PAYMENT_READ"))))
+        .andExpect(status().isOk())
+        .andExpect(jsonPath("$").isArray())
+        .andExpect(jsonPath("$.length()").value(0));
+  }
+
+  // Hide another merchant's payment and its refunds.
+  @Test
+  void shouldPreventCrossMerchantRefundHistoryAccess() throws Exception {
+    String paymentId = capturePayment("CARD", "1000.00");
+    MvcResult result = refund(paymentId, "200.00", newKey());
+    assertEquals(200, result.getResponse().getStatus());
+
+    mockMvc.perform(get(BASE_URL + "/{paymentId}/refunds", paymentId)
+            .with(jwt().jwt(token -> token.claim("userId", USER_ID)
+                    .claim("merchantId", MERCHANT_B)
+                    .claim("role", "MERCHANT_ADMIN"))
+                .authorities(new SimpleGrantedAuthority("PAYMENT_READ"))))
+        .andExpect(status().isNotFound());
+  }
+
+  // Reject requests for an unknown payment.
+  @Test
+  void shouldRejectUnknownPaymentRefundHistory() throws Exception {
+    mockMvc.perform(get(BASE_URL + "/{paymentId}/refunds", UUID.randomUUID())
+            .with(jwt().jwt(token -> token.claim("userId", USER_ID)
+                    .claim("merchantId", MERCHANT_A)
+                    .claim("role", "MERCHANT_ADMIN"))
+                .authorities(new SimpleGrantedAuthority("PAYMENT_READ"))))
+        .andExpect(status().isNotFound());
+  }
+
+  // Refund creation permission alone does not grant read access.
+  @Test
+  void shouldRejectRefundHistoryWithoutReadPermission() throws Exception {
+    mockMvc.perform(get(BASE_URL + "/{paymentId}/refunds", UUID.randomUUID())
+            .with(jwt().jwt(token -> token.claim("userId", USER_ID)
+                    .claim("merchantId", MERCHANT_A)
+                    .claim("role", "MERCHANT_STAFF"))
+                .authorities(new SimpleGrantedAuthority("REFUND_CREATE"))))
+        .andExpect(status().isForbidden());
+  }
+
+  // Require authentication before reading refund history.
+  @Test
+  void shouldRejectUnauthenticatedRefundHistory() throws Exception {
+    mockMvc.perform(get(BASE_URL + "/{paymentId}/refunds", UUID.randomUUID()))
+        .andExpect(status().isUnauthorized());
+  }
+
+  // Reject malformed payment identifiers.
+  @Test
+  void shouldRejectInvalidPaymentIdForRefundHistory() throws Exception {
+    mockMvc.perform(get(BASE_URL + "/invalid-id/refunds")
+            .with(jwt().jwt(token -> token.claim("userId", USER_ID)
+                    .claim("merchantId", MERCHANT_A)
+                    .claim("role", "MERCHANT_ADMIN"))
+                .authorities(new SimpleGrantedAuthority("PAYMENT_READ"))))
+        .andExpect(status().isBadRequest());
   }
 }

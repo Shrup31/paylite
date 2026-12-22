@@ -44,7 +44,7 @@ public class SecurityConfig {
 
             .requestMatchers(HttpMethod.POST, "/api/payments/*/refund").hasAuthority("REFUND_CREATE")
 
-            .requestMatchers(HttpMethod.GET, "/api/payments", "/api/payments/*")
+            .requestMatchers(HttpMethod.GET, "/api/payments", "/api/payments/*", "/api/payments/*/refunds")
             .hasAuthority("PAYMENT_READ")
 
             .anyRequest().denyAll())

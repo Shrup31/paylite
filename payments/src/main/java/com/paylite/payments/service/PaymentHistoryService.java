@@ -2,15 +2,20 @@ package com.paylite.payments.service;
 
 import com.paylite.payments.dto.PageResponse;
 import com.paylite.payments.dto.PaymentHistoryResponse;
+import com.paylite.payments.dto.RefundHistoryResponse;
 import com.paylite.payments.entity.Payment;
 import com.paylite.payments.entity.PaymentAttempt;
 import com.paylite.payments.entity.PaymentStatus;
+import com.paylite.payments.entity.Refund;
 import com.paylite.payments.exception.PaymentException;
+import com.paylite.payments.mapper.PaymentDtoMapper;
 import com.paylite.payments.repository.PaymentAttemptRepository;
 import com.paylite.payments.repository.PaymentRepository;
+import com.paylite.payments.repository.RefundRepository;
 import com.paylite.payments.specification.PaymentSpecification;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
@@ -27,10 +32,15 @@ public class PaymentHistoryService {
 
   private final PaymentRepository paymentRepository;
   private final PaymentAttemptRepository attemptRepository;
+  private final RefundRepository refundRepository;
+  private final PaymentDtoMapper paymentDtoMapper;
 
-  public PaymentHistoryService(PaymentRepository paymentRepository, PaymentAttemptRepository attemptRepository) {
+  public PaymentHistoryService(PaymentRepository paymentRepository, PaymentAttemptRepository attemptRepository,
+      RefundRepository refundRepository, PaymentDtoMapper paymentDtoMapper) {
     this.paymentRepository = paymentRepository;
     this.attemptRepository = attemptRepository;
+    this.refundRepository = refundRepository;
+    this.paymentDtoMapper = paymentDtoMapper;
   }
 
   /**
@@ -42,6 +52,19 @@ public class PaymentHistoryService {
             "Payment not found."));
 
     return toResponse(payment);
+  }
+
+  /**
+   * Retrieves refunds associated with a merchant-owned payment.
+   */
+  public List<RefundHistoryResponse> getPaymentRefunds(UUID merchantId, UUID paymentId) {
+    paymentRepository.findByIdAndMerchantId(paymentId, merchantId)
+        .orElseThrow(() -> new PaymentException(HttpStatus.NOT_FOUND, "PAYMENT_NOT_FOUND",
+            "Payment not found."));
+
+    List<Refund> refunds = refundRepository.findByPaymentIdOrderByCreatedAtDescIdDesc(paymentId);
+
+    return paymentDtoMapper.toRefundHistoryDtos(refunds);
   }
 
   /**

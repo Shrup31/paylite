@@ -10,6 +10,7 @@ import com.paylite.payments.generated.dto.CreatePaymentResponse;
 import com.paylite.payments.generated.dto.PaymentHistoryPage;
 import com.paylite.payments.generated.dto.PaymentHistoryResponse;
 import com.paylite.payments.generated.dto.PaymentStatus;
+import com.paylite.payments.generated.dto.RefundHistoryResponse;
 import com.paylite.payments.generated.dto.RefundRequest;
 import com.paylite.payments.generated.dto.RefundResponse;
 import com.paylite.payments.mapper.PaymentDtoMapper;
@@ -22,6 +23,7 @@ import com.paylite.security.context.MerchantContext;
 import jakarta.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -126,6 +128,22 @@ public class PaymentController implements PaymentsApi {
     var responseBody = paymentDtoMapper.toHistoryResponse(response);
 
     LOGGER.debug("Get payment response prepared: paymentId={}, httpStatus=200", paymentId);
+
+    return ResponseEntity.ok(responseBody);
+  }
+
+  @Override
+  public ResponseEntity<List<RefundHistoryResponse>> getPaymentRefunds(UUID paymentId, String xCorrelationId) {
+    UUID merchantId = merchantContext.getMerchantId();
+
+    LOGGER.debug("Get payment refunds request received: merchantId={}, paymentId={}", merchantId, paymentId);
+
+    var response = paymentHistoryService.getPaymentRefunds(merchantId, paymentId);
+
+    var responseBody = paymentDtoMapper.toRefundHistoryResponses(response);
+
+    LOGGER.debug("Get payment refunds response prepared: paymentId={}, refundCount={}, httpStatus=200",
+        paymentId, responseBody.size());
 
     return ResponseEntity.ok(responseBody);
   }

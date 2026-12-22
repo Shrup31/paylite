@@ -11,14 +11,17 @@ import com.paylite.payments.dto.InvoicePaymentRequest;
 import com.paylite.payments.dto.InvoicePaymentResponse;
 import com.paylite.payments.dto.PageResponse;
 import com.paylite.payments.dto.PaymentHistoryResponse;
+import com.paylite.payments.dto.RefundHistoryResponse;
 import com.paylite.payments.dto.RefundRequest;
 import com.paylite.payments.dto.RefundResponse;
 import com.paylite.payments.dto.UpiPaymentRequest;
 import com.paylite.payments.entity.PaymentStatus;
+import com.paylite.payments.entity.Refund;
 import com.paylite.payments.exception.PaymentException;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
 import org.mapstruct.Mapper;
 import org.mapstruct.Mapping;
 import org.mapstruct.ReportingPolicy;
@@ -48,6 +51,17 @@ public interface PaymentDtoMapper {
   com.paylite.payments.generated.dto.PaymentHistoryPage toHistoryPage(PageResponse<PaymentHistoryResponse> source);
 
   com.paylite.payments.generated.dto.RefundResponse toRefundResponse(RefundResponse source);
+
+  @Mapping(target = "refundId", source = "id")
+  @Mapping(target = "paymentId", source = "payment.id")
+  RefundHistoryResponse toRefundHistoryDto(Refund source);
+
+  List<RefundHistoryResponse> toRefundHistoryDtos(List<Refund> source);
+
+  com.paylite.payments.generated.dto.RefundHistoryResponse toRefundHistoryResponse(RefundHistoryResponse source);
+
+  List<com.paylite.payments.generated.dto.RefundHistoryResponse> toRefundHistoryResponses(
+      List<RefundHistoryResponse> source);
 
   InvoiceInitiateRequest toInvoiceInitiateRequest(com.paylite.payments.generated.dto.InvoiceInitiateRequest source);
 
