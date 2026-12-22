@@ -1,15 +1,13 @@
 package com.paylite.security.handler;
 
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
-
+import java.util.UUID;
+import java.io.IOException;
 import org.jspecify.annotations.NonNull;
 import org.springframework.http.MediaType;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.web.access.AccessDeniedHandler;
-
-import java.io.IOException;
-import java.util.UUID;
 
 public class JwtAccessDeniedHandler implements AccessDeniedHandler {
 
@@ -22,13 +20,11 @@ public class JwtAccessDeniedHandler implements AccessDeniedHandler {
 
         String correlationId = response.getHeader("X-Correlation-Id");
 
-        if (correlationId == null
-                || !correlationId.matches("[A-Za-z0-9._-]{1,64}")) {
+        if (correlationId == null || !correlationId.matches("[A-Za-z0-9._-]{1,64}")) {
             correlationId = request.getHeader("X-Correlation-Id");
         }
 
-        if (correlationId == null
-                || !correlationId.matches("[A-Za-z0-9._-]{1,64}")) {
+        if (correlationId == null || !correlationId.matches("[A-Za-z0-9._-]{1,64}")) {
             correlationId = UUID.randomUUID().toString();
         }
 

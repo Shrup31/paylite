@@ -1,20 +1,18 @@
 package com.paylite.security.converter;
 
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.security.authentication.AbstractAuthenticationToken;
-import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
 
-public class JwtPermissionConverter
-        implements Converter<Jwt, AbstractAuthenticationToken> {
+public class JwtPermissionConverter implements Converter<Jwt, AbstractAuthenticationToken> {
 
     private final JwtAuthenticationConverter authenticationConverter;
 
     public JwtPermissionConverter() {
 
-        JwtGrantedAuthoritiesConverter authoritiesConverter =
-                new JwtGrantedAuthoritiesConverter();
+        JwtGrantedAuthoritiesConverter authoritiesConverter = new JwtGrantedAuthoritiesConverter();
 
         // Read permissions from PayLite's custom JWT claim.
         authoritiesConverter.setAuthoritiesClaimName("permissions");
@@ -23,9 +21,7 @@ public class JwtPermissionConverter
         authoritiesConverter.setAuthorityPrefix("");
 
         authenticationConverter = new JwtAuthenticationConverter();
-        authenticationConverter.setJwtGrantedAuthoritiesConverter(
-                authoritiesConverter
-        );
+        authenticationConverter.setJwtGrantedAuthoritiesConverter(authoritiesConverter);
 
         authenticationConverter.setPrincipalClaimName("userId");
     }

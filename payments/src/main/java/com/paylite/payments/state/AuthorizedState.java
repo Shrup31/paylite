@@ -7,14 +7,16 @@ import org.springframework.stereotype.Component;
 @Component
 public class AuthorizedState implements PaymentState {
 
-    @Override
-    public PaymentStatus getStatus() {
-        return PaymentStatus.AUTHORIZED;
-    }
+  @Override
+  public PaymentStatus getStatus() {
+    return PaymentStatus.AUTHORIZED;
+  }
 
-    // Allow payment capture only after successful authorization.
-    @Override
-    public void capture(Payment payment) {
-        payment.setStatus(PaymentStatus.CAPTURED);
-    }
+  /**
+   * Allow payment capture only after successful authorization.
+   */
+  @Override
+  public void capture(Payment payment) {
+    payment.setStatus(PaymentStatus.CAPTURED);
+  }
 }
