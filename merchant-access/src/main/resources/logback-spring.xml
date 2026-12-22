@@ -2,53 +2,53 @@
 
 <configuration>
 
-    <springProperty name="EMAIL_LOG_DIR" source="paylite.email.log-directory" defaultValue="logs"/>
+  <springProperty name="EMAIL_LOG_DIR" source="paylite.email.log-directory" defaultValue="logs"/>
 
-    <appender name="CONSOLE"
-              class="ch.qos.logback.core.ConsoleAppender">
+  <appender name="CONSOLE"
+    class="ch.qos.logback.core.ConsoleAppender">
 
-        <encoder>
+    <encoder>
 
-            <pattern>
-                %d{yyyy-MM-dd HH:mm:ss.SSS,UTC} UTC [%thread] %-5level [correlationId=%X{correlationId:--}] %logger{36} - %msg%n
-            </pattern>
+      <pattern>
+        %d{yyyy-MM-dd HH:mm:ss.SSS,UTC} UTC [%thread] %-5level [correlationId=%X{correlationId:--}] %logger{36} - %msg%n
+      </pattern>
 
-        </encoder>
+    </encoder>
 
-    </appender>
-
-
-    <appender name="EMAIL_FILE"
-              class="ch.qos.logback.core.FileAppender">
-
-        <file>${EMAIL_LOG_DIR}/emails.log</file>
-
-        <append>true</append>
-
-        <encoder>
-
-            <pattern>
-                %d{yyyy-MM-dd HH:mm:ss.SSS,UTC} UTC [correlationId=%X{correlationId:--}] %msg%n
-            </pattern>
-
-        </encoder>
-
-    </appender>
+  </appender>
 
 
-    <logger name="paylite.email"
-            level="INFO"
-            additivity="false">
+  <appender name="EMAIL_FILE"
+    class="ch.qos.logback.core.FileAppender">
 
-        <appender-ref ref="EMAIL_FILE"/>
+    <file>${EMAIL_LOG_DIR}/emails.log</file>
 
-    </logger>
+    <append>true</append>
+
+    <encoder>
+
+      <pattern>
+        %d{yyyy-MM-dd HH:mm:ss.SSS,UTC} UTC [correlationId=%X{correlationId:--}] %msg%n
+      </pattern>
+
+    </encoder>
+
+  </appender>
 
 
-    <root level="INFO">
+  <logger name="paylite.email"
+    level="INFO"
+    additivity="false">
 
-        <appender-ref ref="CONSOLE"/>
+    <appender-ref ref="EMAIL_FILE"/>
 
-    </root>
+  </logger>
+
+
+  <root level="INFO">
+
+    <appender-ref ref="CONSOLE"/>
+
+  </root>
 
 </configuration>

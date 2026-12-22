@@ -1,91 +1,85 @@
 package com.paylite.merchantaccess.service;
 
 import com.paylite.merchantaccess.entity.AuditEvent;
-
 import com.paylite.merchantaccess.enums.AuditEventType;
 import com.paylite.merchantaccess.enums.AuditOutcome;
-
 import com.paylite.merchantaccess.filter.CorrelationIdFilter;
-
 import com.paylite.merchantaccess.repository.AuditEventRepository;
-
-import org.slf4j.MDC;
-
-import org.springframework.stereotype.Service;
-
 import java.time.Clock;
 import java.util.UUID;
+import org.slf4j.MDC;
+import org.springframework.stereotype.Service;
 
 @Service
 public class AuditService {
 
-    private final AuditEventRepository auditEventRepository;
+  private final AuditEventRepository auditEventRepository;
 
-    private final Clock clock;
-
-
-    public AuditService(
-            AuditEventRepository auditEventRepository,
-            Clock clock
-    ) {
-
-        this.auditEventRepository =
-                auditEventRepository;
-
-        this.clock = clock;
-    }
+  private final Clock clock;
 
 
-    public void record(
+  public AuditService(
+      AuditEventRepository auditEventRepository,
+      Clock clock
+  ) {
 
-            AuditEventType eventType,
+    this.auditEventRepository =
+        auditEventRepository;
 
-            AuditOutcome outcome,
+    this.clock = clock;
+  }
 
-            UUID actorUserId,
 
-            UUID merchantId,
+  public void record(
 
-            String targetType,
+      AuditEventType eventType,
 
-            UUID targetId,
+      AuditOutcome outcome,
 
-            String details
+      UUID actorUserId,
 
-    ) {
+      UUID merchantId,
 
-        String correlationId =
-                MDC.get(
-                        CorrelationIdFilter.MDC_KEY
-                );
+      String targetType,
 
-        if (correlationId == null) {
+      UUID targetId,
 
-            correlationId =
-                    UUID.randomUUID().toString();
-        }
+      String details
 
-        AuditEvent event = new AuditEvent(
+  ) {
 
-                eventType,
-
-                actorUserId,
-
-                merchantId,
-
-                targetType,
-
-                targetId,
-
-                outcome,
-
-                details,
-
-                correlationId,
-
-                clock.instant()
+    String correlationId =
+        MDC.get(
+            CorrelationIdFilter.MDC_KEY
         );
 
-        auditEventRepository.save(event);
+    if (correlationId == null) {
+
+      correlationId =
+          UUID.randomUUID().toString();
     }
+
+    AuditEvent event = new AuditEvent(
+
+        eventType,
+
+        actorUserId,
+
+        merchantId,
+
+        targetType,
+
+        targetId,
+
+        outcome,
+
+        details,
+
+        correlationId,
+
+        clock.instant()
+    );
+
+    auditEventRepository.save(event);
+  }
 }

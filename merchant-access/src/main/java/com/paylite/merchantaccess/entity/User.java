@@ -1,9 +1,15 @@
 package com.paylite.merchantaccess.entity;
 
 import com.paylite.merchantaccess.enums.RoleType;
-
-import jakarta.persistence.*;
-
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
@@ -12,272 +18,271 @@ import java.util.UUID;
 @Table(name = "users")
 public class User {
 
-    private static final int MAX_FAILED_ATTEMPTS = 5;
+  private static final int MAX_FAILED_ATTEMPTS = 5;
 
-    private static final Duration LOCK_DURATION =
-            Duration.ofMinutes(15);
-
-
-    @Id
-    @GeneratedValue(strategy = GenerationType.UUID)
-    @Column(name = "id", nullable = false, updatable = false)
-    private UUID id;
-
-    @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "merchant_id")
-    private Merchant merchant;
-
-    @ManyToOne(fetch = FetchType.LAZY, optional = false)
-    @JoinColumn(name = "role_id", nullable = false)
-    private Role role;
-
-    @Column(name = "email", nullable = false,
-            unique = true, length = 254)
-    private String email;
-
-    @Column(name = "password_hash",
-            nullable = false, length = 255)
-    private String passwordHash;
-
-    @Column(name = "full_name",
-            nullable = false, length = 150)
-    private String fullName;
-
-    @Column(name = "enabled", nullable = false)
-    private boolean enabled;
-
-    @Column(name = "failed_login_count", nullable = false)
-    private int failedLoginCount;
-
-    @Column(name = "locked_until")
-    private Instant lockedUntil;
-
-    @Column(name = "last_login_at")
-    private Instant lastLoginAt;
-
-    @Column(name = "created_at",
-            nullable = false, updatable = false)
-    private Instant createdAt;
-
-    @Column(name = "updated_at", nullable = false)
-    private Instant updatedAt;
+  private static final Duration LOCK_DURATION =
+      Duration.ofMinutes(15);
 
 
-    // Required by JPA
-    protected User() {
+  @Id
+  @GeneratedValue(strategy = GenerationType.UUID)
+  @Column(name = "id", nullable = false, updatable = false)
+  private UUID id;
+
+  @ManyToOne(fetch = FetchType.LAZY)
+  @JoinColumn(name = "merchant_id")
+  private Merchant merchant;
+
+  @ManyToOne(fetch = FetchType.LAZY, optional = false)
+  @JoinColumn(name = "role_id", nullable = false)
+  private Role role;
+
+  @Column(name = "email", nullable = false,
+      unique = true, length = 254)
+  private String email;
+
+  @Column(name = "password_hash",
+      nullable = false, length = 255)
+  private String passwordHash;
+
+  @Column(name = "full_name",
+      nullable = false, length = 150)
+  private String fullName;
+
+  @Column(name = "enabled", nullable = false)
+  private boolean enabled;
+
+  @Column(name = "failed_login_count", nullable = false)
+  private int failedLoginCount;
+
+  @Column(name = "locked_until")
+  private Instant lockedUntil;
+
+  @Column(name = "last_login_at")
+  private Instant lastLoginAt;
+
+  @Column(name = "created_at",
+      nullable = false, updatable = false)
+  private Instant createdAt;
+
+  @Column(name = "updated_at", nullable = false)
+  private Instant updatedAt;
+
+
+  // Required by JPA
+  protected User() {
+  }
+
+
+  // Constructor for creating users
+  public User(
+      Merchant merchant,
+      Role role,
+      String email,
+      String passwordHash,
+      String fullName,
+      Instant now
+  ) {
+
+    validateMerchantRole(merchant, role);
+
+    this.merchant = merchant;
+    this.role = role;
+    this.email = email;
+    this.passwordHash = passwordHash;
+    this.fullName = fullName;
+
+    this.enabled = true;
+    this.failedLoginCount = 0;
+
+    this.lockedUntil = null;
+    this.lastLoginAt = null;
+
+    this.createdAt = now;
+    this.updatedAt = now;
+  }
+
+
+  // Verify merchant and role relationship
+  private void validateMerchantRole(
+      Merchant merchant,
+      Role role
+  ) {
+
+    if (role == null) {
+      throw new IllegalArgumentException(
+          "Role is required"
+      );
     }
 
+    if (role.getName() == RoleType.PLATFORM_ADMIN) {
 
-    // Constructor for creating users
-    public User(
-            Merchant merchant,
-            Role role,
-            String email,
-            String passwordHash,
-            String fullName,
-            Instant now
-    ) {
+      if (merchant != null) {
+        throw new IllegalArgumentException(
+            "Platform admin cannot belong to a merchant"
+        );
+      }
 
-        validateMerchantRole(merchant, role);
+    } else {
 
-        this.merchant = merchant;
-        this.role = role;
-        this.email = email;
-        this.passwordHash = passwordHash;
-        this.fullName = fullName;
+      if (merchant == null) {
+        throw new IllegalArgumentException(
+            "Merchant user must belong to a merchant"
+        );
+      }
+    }
+  }
 
-        this.enabled = true;
-        this.failedLoginCount = 0;
 
-        this.lockedUntil = null;
-        this.lastLoginAt = null;
+  // Check if the account is currently locked
+  public boolean isLocked(Instant now) {
 
-        this.createdAt = now;
-        this.updatedAt = now;
+    return lockedUntil != null
+        && lockedUntil.isAfter(now);
+  }
+
+
+  // Remove an expired account lock
+  public void clearExpiredLock(Instant now) {
+
+    if (lockedUntil != null
+        && !lockedUntil.isAfter(now)) {
+
+      lockedUntil = null;
+      failedLoginCount = 0;
+      updatedAt = now;
+    }
+  }
+
+
+  // Record a wrong password attempt
+  // Returns true if the account becomes locked
+  public boolean recordFailedLogin(Instant now) {
+
+    clearExpiredLock(now);
+
+    if (!enabled || isLocked(now)) {
+      return false;
     }
 
+    failedLoginCount++;
+    updatedAt = now;
 
-    // Verify merchant and role relationship
-    private void validateMerchantRole(
-            Merchant merchant,
-            Role role
-    ) {
+    if (failedLoginCount >= MAX_FAILED_ATTEMPTS) {
 
-        if (role == null) {
-            throw new IllegalArgumentException(
-                    "Role is required"
-            );
-        }
+      lockedUntil = now.plus(LOCK_DURATION);
 
-        if (role.getName() == RoleType.PLATFORM_ADMIN) {
-
-            if (merchant != null) {
-                throw new IllegalArgumentException(
-                        "Platform admin cannot belong to a merchant"
-                );
-            }
-
-        } else {
-
-            if (merchant == null) {
-                throw new IllegalArgumentException(
-                        "Merchant user must belong to a merchant"
-                );
-            }
-        }
+      return true;
     }
 
+    return false;
+  }
 
-    // Check if the account is currently locked
-    public boolean isLocked(Instant now) {
 
-        return lockedUntil != null
-                && lockedUntil.isAfter(now);
+  // Record successful login
+  public void recordSuccessfulLogin(Instant now) {
+
+    if (!enabled || isLocked(now)) {
+      throw new IllegalStateException(
+          "User is not eligible for login"
+      );
     }
 
+    failedLoginCount = 0;
+    lockedUntil = null;
+    lastLoginAt = now;
+    updatedAt = now;
+  }
 
-    // Remove an expired account lock
-    public void clearExpiredLock(Instant now) {
 
-        if (lockedUntil != null
-                && !lockedUntil.isAfter(now)) {
+  // Disable user without deleting database record
+  public void disable(Instant now) {
 
-            lockedUntil = null;
-            failedLoginCount = 0;
-            updatedAt = now;
-        }
+    if (enabled) {
+      enabled = false;
+      updatedAt = now;
     }
+  }
 
 
-    // Record a wrong password attempt
-    // Returns true if the account becomes locked
-    public boolean recordFailedLogin(Instant now) {
-
-        clearExpiredLock(now);
-
-        if (!enabled || isLocked(now)) {
-            return false;
-        }
-
-        failedLoginCount++;
-        updatedAt = now;
-
-        if (failedLoginCount >= MAX_FAILED_ATTEMPTS) {
-
-            lockedUntil = now.plus(LOCK_DURATION);
-
-            return true;
-        }
-
-        return false;
-    }
+  // Update user name
+  public void changeFullName(
+      String fullName,
+      Instant now
+  ) {
+    this.fullName = fullName;
+    this.updatedAt = now;
+  }
 
 
-    // Record successful login
-    public void recordSuccessfulLogin(Instant now) {
-
-        if (!enabled || isLocked(now)) {
-            throw new IllegalStateException(
-                    "User is not eligible for login"
-            );
-        }
-
-        failedLoginCount = 0;
-        lockedUntil = null;
-        lastLoginAt = now;
-        updatedAt = now;
-    }
+  // Update login email
+  public void changeEmail(
+      String email,
+      Instant now
+  ) {
+    this.email = email;
+    this.updatedAt = now;
+  }
 
 
-    // Disable user without deleting database record
-    public void disable(Instant now) {
+  // Change user role
+  public void changeRole(
+      Role newRole,
+      Instant now
+  ) {
+    validateMerchantRole(merchant, newRole);
 
-        if (enabled) {
-            enabled = false;
-            updatedAt = now;
-        }
-    }
+    this.role = newRole;
+    this.updatedAt = now;
+  }
 
+  // Getters
 
-    // Update user name
-    public void changeFullName(
-            String fullName,
-            Instant now
-    ) {
-        this.fullName = fullName;
-        this.updatedAt = now;
-    }
+  public UUID getId() {
+    return id;
+  }
 
+  public Merchant getMerchant() {
+    return merchant;
+  }
 
-    // Update login email
-    public void changeEmail(
-            String email,
-            Instant now
-    ) {
-        this.email = email;
-        this.updatedAt = now;
-    }
+  public Role getRole() {
+    return role;
+  }
 
+  public String getEmail() {
+    return email;
+  }
 
-    // Change user role
-    public void changeRole(
-            Role newRole,
-            Instant now
-    ) {
-        validateMerchantRole(merchant, newRole);
+  public String getPasswordHash() {
+    return passwordHash;
+  }
 
-        this.role = newRole;
-        this.updatedAt = now;
-    }
+  public String getFullName() {
+    return fullName;
+  }
 
+  public boolean isEnabled() {
+    return enabled;
+  }
 
-    // Getters
+  public int getFailedLoginCount() {
+    return failedLoginCount;
+  }
 
-    public UUID getId() {
-        return id;
-    }
+  public Instant getLockedUntil() {
+    return lockedUntil;
+  }
 
-    public Merchant getMerchant() {
-        return merchant;
-    }
+  public Instant getLastLoginAt() {
+    return lastLoginAt;
+  }
 
-    public Role getRole() {
-        return role;
-    }
+  public Instant getCreatedAt() {
+    return createdAt;
+  }
 
-    public String getEmail() {
-        return email;
-    }
-
-    public String getPasswordHash() {
-        return passwordHash;
-    }
-
-    public String getFullName() {
-        return fullName;
-    }
-
-    public boolean isEnabled() {
-        return enabled;
-    }
-
-    public int getFailedLoginCount() {
-        return failedLoginCount;
-    }
-
-    public Instant getLockedUntil() {
-        return lockedUntil;
-    }
-
-    public Instant getLastLoginAt() {
-        return lastLoginAt;
-    }
-
-    public Instant getCreatedAt() {
-        return createdAt;
-    }
-
-    public Instant getUpdatedAt() {
-        return updatedAt;
-    }
+  public Instant getUpdatedAt() {
+    return updatedAt;
+  }
 }

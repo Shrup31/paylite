@@ -8,9 +8,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 public class HealthController implements HealthApi {
 
-    @Override
-    public ResponseEntity<HealthResponse> health(String xCorrelationId) {
-        return ResponseEntity.ok(new HealthResponse(
-                HealthResponse.ModuleEnum.MERCHANT_ACCESS, HealthResponse.StatusEnum.UP));
-    }
+  @Override
+  public ResponseEntity<HealthResponse> health(String xCorrelationId) {
+    return ResponseEntity.ok(new HealthResponse(
+        HealthResponse.ModuleEnum.MERCHANT_ACCESS, HealthResponse.StatusEnum.UP));
+  }
 }
