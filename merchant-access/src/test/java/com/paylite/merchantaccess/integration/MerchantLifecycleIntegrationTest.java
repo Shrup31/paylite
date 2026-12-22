@@ -42,6 +42,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -143,7 +144,7 @@ class MerchantLifecycleIntegrationTest {
     emailLog = Path.of(appender.getFile()).toAbsolutePath().normalize();
     Path isolatedRoot = Path.of(System.getProperty("java.io.tmpdir"), "paylite-email-tests")
         .toAbsolutePath().normalize();
-    assertThat(emailLog.getParent().getParent()).isEqualTo(isolatedRoot);
+    assertThat(emailLog.getParent()).hasParentRaw(isolatedRoot);
     assertThat(emailLog).isRegularFile();
   }
 
@@ -185,9 +186,10 @@ class MerchantLifecycleIntegrationTest {
     assertThat(claims.getClaimAsString("merchantId")).isEqualTo(registered.merchantId().toString());
     assertThat(claims.getClaimAsString("role")).isEqualTo("MERCHANT_ADMIN");
     assertThat(claims.getClaimAsStringList("permissions")).containsExactlyInAnyOrderElementsOf(
-        currentGrants(RoleType.MERCHANT_ADMIN));
-    String storedHash = jdbc.queryForObject("SELECT password_hash FROM merchant_access.users WHERE id = ?",
-        String.class, registered.adminUserId());
+        merchantAdminGrants());
+    String storedHash = Objects.requireNonNull(
+        jdbc.queryForObject("SELECT password_hash FROM merchant_access.users WHERE id = ?",
+            String.class, registered.adminUserId()), "The registered administrator has no password hash");
     String sinks = Files.readString(emailLog) + output.getAll() + auditRows(approvalId);
     for (String secret : List.of(PASSWORD, storedHash, merchantPair.accessToken(), merchantPair.refreshToken(),
         platformPair.accessToken(), platformPair.refreshToken())) {
@@ -539,11 +541,12 @@ class MerchantLifecycleIntegrationTest {
     var owner = new CompletableFuture<Long>();
     var release = new CountDownLatch(1);
     try (var pool = Executors.newFixedThreadPool(2)) {
-      var winner = pool.submit(() -> transactions.executeWithoutResult(transaction -> {
+      var winner = pool.submit(() -> transactions.executeWithoutResult(ignored -> {
         try {
           merchants.findByIdForUpdate(merchantId).orElseThrow();
           first.call();
-          owner.complete(jdbc.queryForObject("SELECT SESSION_ID()", Long.class));
+          owner.complete(Objects.requireNonNull(
+              jdbc.queryForObject("SELECT SESSION_ID()", Long.class), "Missing H2 session ID"));
           assertThat(release.await(12, TimeUnit.SECONDS)).isTrue();
         } catch (Exception | AssertionError failure) {
           owner.completeExceptionally(failure);
@@ -572,8 +575,9 @@ class MerchantLifecycleIntegrationTest {
   }
 
   private boolean waitsOn(long sessionId) {
-    return jdbc.queryForObject("SELECT COUNT(*) FROM INFORMATION_SCHEMA.SESSIONS WHERE BLOCKER_ID = ?",
-        Integer.class, sessionId) > 0;
+    return Objects.requireNonNull(
+        jdbc.queryForObject("SELECT COUNT(*) FROM INFORMATION_SCHEMA.SESSIONS WHERE BLOCKER_ID = ?",
+            Integer.class, sessionId), "Missing H2 blocker count") > 0;
   }
 
   private void assertTransition(UUID merchantId, String action, String bearer, String id, MerchantStatus state,
@@ -616,9 +620,9 @@ class MerchantLifecycleIntegrationTest {
   }
 
   private int activeRefresh(UUID userId) {
-    return jdbc.queryForObject("""
+    return Objects.requireNonNull(jdbc.queryForObject("""
         SELECT COUNT(*) FROM merchant_access.refresh_tokens WHERE user_id = ? AND revoked_at IS NULL
-        """, Integer.class, userId);
+        """, Integer.class, userId), "Missing session count");
   }
 
   private List<String> emailLinesFor(String recipient) throws Exception {
@@ -639,7 +643,7 @@ class MerchantLifecycleIntegrationTest {
   }
 
   private ResultActions refresh(TokenPair pair) throws Exception {
-    return postJson("/api/v1/auth/refresh", correlation(), Map.of("refreshToken", pair.refreshToken()));
+    return mvc.perform(BrowserSessionRequests.restore(pair.refreshToken(), correlation()));
   }
 
   private ResultActions postJson(String path, String id, Map<String, String> body) throws Exception {
@@ -663,14 +667,14 @@ class MerchantLifecycleIntegrationTest {
   }
 
   private TokenPair tokenPair(ResultActions result) throws Exception {
-    return json.readValue(result.andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray(),
-        TokenPair.class);
+    return BrowserSessionRequests.pair(json, result);
   }
 
   private Merchant merchant(MerchantStatus status) {
     Merchant merchant = new Merchant("Test merchant", email("merchant"), START);
     switch (status) {
       case PENDING -> {
+        // A newly registered merchant already has PENDING status.
       }
       case ACTIVE -> merchant.approve(START);
       case REJECTED -> merchant.changeStatus(MerchantStatus.REJECTED, START);
@@ -687,12 +691,13 @@ class MerchantLifecycleIntegrationTest {
   }
 
   private User account(Merchant merchant, RoleType role) {
-    return transactions.execute(transaction -> users.save(new User(merchant, roles.findByName(role).orElseThrow(),
+    return transactions.execute(ignored -> users.save(new User(merchant, roles.findByName(role).orElseThrow(),
         email("user"), passwordHash, "Test user", START)));
   }
 
-  private List<String> currentGrants(RoleType role) {
-    return transactions.execute(transaction -> roles.findByName(role).orElseThrow().getPermissions().stream()
+  private List<String> merchantAdminGrants() {
+    return transactions.execute(ignored -> roles.findByName(RoleType.MERCHANT_ADMIN)
+        .orElseThrow().getPermissions().stream()
         .map(Permission::getName).toList());
   }
 

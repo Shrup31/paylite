@@ -7,3 +7,6 @@ databaseChangeLog:
 
   - include:
       file: db/changelog/003-seed-platform-admin.sql
+
+  - include:
+      file: db/changelog/004-refresh-activity.sql

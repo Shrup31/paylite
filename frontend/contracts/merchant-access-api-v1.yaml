@@ -38,11 +38,16 @@ tags:
     description: Public onboarding and first administrator creation.
   - name: Authentication
     description: |
-      Login, refresh and logout read credentials from JSON. The Bearer resolver skips
-      these three POST requests, even when an invalid Authorization header is present.
+      Login and logout read credentials from JSON. The Bearer resolver skips
+      both POST requests, even when an invalid Authorization header is present.
       Enabled, unlocked users need an ACTIVE merchant. PLATFORM_ADMIN requires no tenant.
       Pending, rejected and suspended merchants are ineligible for login and renewal.
       Issued JWTs can still verify offline until expiry after a session or grant changes.
+  - name: BrowserSession
+    description: |
+      Same-origin PayLite UI only. Send X-PayLite-Browser: 1 on every POST.
+      The HttpOnly cookie is scoped to /gateway/merchant/api/v1/auth/browser by default.
+      No refresh secret is returned in JSON. No operation extends the absolute deadline.
   - name: PlatformMerchant
     description: |
       State transitions require an enabled, unlocked PLATFORM_ADMIN with no merchant.
@@ -59,11 +64,11 @@ tags:
 paths:
   /api/health:
     get:
-      tags: [Health]
+      tags: [ Health ]
       operationId: health
       summary: Check module liveness
       description: Public static response. An invalid supplied Bearer token fails authentication.
-      security: []
+      security: [ ]
       parameters:
         - $ref: '#/components/parameters/CorrelationId'
       responses:
@@ -84,7 +89,7 @@ paths:
 
   /api/v1/merchants/register:
     post:
-      tags: [MerchantRegistration]
+      tags: [ MerchantRegistration ]
       operationId: registerMerchant
       summary: Register a merchant and its first administrator
       description: |
@@ -92,7 +97,7 @@ paths:
         merchant, enabled MERCHANT_ADMIN with a BCrypt password hash and registration
         audit are created atomically. Welcome mail goes to adminEmail after commit.
         The administrator must wait for approval to sign in. No tokens are issued here.
-      security: []
+      security: [ ]
       parameters:
         - $ref: '#/components/parameters/CorrelationId'
       requestBody:
@@ -135,19 +140,161 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /api/v1/auth/browser/login:
+    post:
+      tags: [ BrowserSession ]
+      operationId: browserLogin
+      summary: Sign in and set a scoped HttpOnly refresh cookie
+      security: [ { browserHeader: [ ] } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Short-lived bearer for this browser session. Never cache this response.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum: [ no-store ]
+            Set-Cookie:
+              required: true
+              description: HttpOnly refresh credential on login.
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserAccess'
+        '400':
+          $ref: '#/components/responses/InvalidBody'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '401':
+          $ref: '#/components/responses/InvalidCredentials'
+        '403':
+          $ref: '#/components/responses/AccessDenied'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/auth/browser/refresh:
+    post:
+      tags: [ BrowserSession ]
+      operationId: browserRefresh
+      parameters:
+        - name: X-PayLite-Session
+          in: header
+          required: false
+          description: Session reference returned by browser login.
+          schema:
+            type: string
+      summary: Restore a session or renew access on demand
+      security: [ { browserHeader: [ ], refreshCookie: [ ] } ]
+      description: |
+        Omit X-PayLite-Session on initial page load. Restoration does not reset idle time.
+        Include the sessionRef as X-PayLite-Session for a protected action. A valid
+        cached JWT is reused. Renewal rotates the cookie on expiry, an early renewal
+        for a protected action, a grant change or a cache miss.
+      responses:
+        '200':
+          description: Short-lived bearer. Set-Cookie is only sent when the refresh credential rotates.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum: [ no-store ]
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowserAccess'
+        '401':
+          $ref: '#/components/responses/InvalidRefreshToken'
+        '403':
+          $ref: '#/components/responses/AccessDenied'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/auth/browser/activity:
+    post:
+      tags: [ BrowserSession ]
+      operationId: browserActivity
+      parameters:
+        - name: X-PayLite-Session
+          in: header
+          required: true
+          description: Session reference returned by browser login.
+          schema:
+            type: string
+      summary: Record a user action using server time without issuing credentials
+      security: [ { browserHeader: [ ], refreshCookie: [ ] } ]
+      description: Send X-PayLite-Session with the sessionRef from the current login.
+      responses:
+        '204':
+          description: Completed.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+        '400':
+          $ref: '#/components/responses/InvalidBody'
+        '401':
+          $ref: '#/components/responses/InvalidRefreshToken'
+        '403':
+          $ref: '#/components/responses/AccessDenied'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /api/v1/auth/browser/logout:
+    post:
+      tags: [ BrowserSession ]
+      operationId: browserLogout
+      parameters:
+        - name: X-PayLite-Session
+          in: header
+          required: true
+          description: Session reference returned by browser login.
+          schema:
+            type: string
+      summary: Revoke this session and expire the cookie
+      security: [ { browserHeader: [ ], refreshCookie: [ ] } ]
+      description: Send X-PayLite-Session with the sessionRef from the current login.
+      responses:
+        '204':
+          description: Completed.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+        '400':
+          $ref: '#/components/responses/InvalidBody'
+        '401':
+          $ref: '#/components/responses/InvalidRefreshToken'
+        '403':
+          $ref: '#/components/responses/AccessDenied'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /api/v1/auth/login:
     post:
-      tags: [Authentication]
+      tags: [ Authentication ]
       operationId: login
-      summary: Open an independent refresh session
+      summary: Sign in with JSON credentials
       description: |
+        The JSON login has no JSON renewal operation. Use browser login for browser sessions.
         Bearer headers are ignored. Each eligible login starts a separate session
-        with a seven-day absolute deadline by default. The service audits successes
+        with a ten-hour absolute deadline and 15-minute idle limit by default. The service audits successes
         and failures. Five consecutive wrong passwords for an eligible user trigger
         a 15-minute lock, including renewal. Attempts during a lock do not extend it.
         Success or lock expiry resets the counter. Unknown or ineligible identities
         do not accumulate failures. Denials use the same generic response.
-      security: []
+      security: [ ]
       parameters:
         - $ref: '#/components/parameters/CorrelationId'
       requestBody:
@@ -171,37 +318,9 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
-  /api/v1/auth/refresh:
-    post:
-      tags: [Authentication]
-      operationId: refreshTokens
-      summary: Rotate a refresh token and issue a new token pair
-      description: |
-        Bearer headers are ignored. Renewal rechecks eligibility and current grants.
-        Rotation consumes the predecessor and issues one successor atomically with
-        the original deadline. Each opaque secret is stored only as a SHA-256 digest.
-        Replay fails with 401 and leaves a valid successor usable. Identifiable reuse
-        of a revoked token is audited. The new JWT cannot outlive the session.
-      security: []
-      parameters:
-        - $ref: '#/components/parameters/CorrelationId'
-      requestBody:
-        $ref: '#/components/requestBodies/RefreshCredential'
-      responses:
-        '200':
-          $ref: '#/components/responses/TokensIssued'
-        '400':
-          $ref: '#/components/responses/InvalidBody'
-        '401':
-          $ref: '#/components/responses/InvalidRefreshToken'
-        '415':
-          $ref: '#/components/responses/UnsupportedMediaType'
-        '500':
-          $ref: '#/components/responses/InternalError'
-
   /api/v1/auth/logout:
     post:
-      tags: [Authentication]
+      tags: [ Authentication ]
       operationId: logout
       summary: Revoke one refresh session
       description: |
@@ -210,7 +329,7 @@ paths:
         session, including its successor. Other logins are independent. Effective
         logout is audited. Repeated requests and unknown well-formed inputs also
         return 204. Existing access JWTs remain independently verifiable until expiry.
-      security: []
+      security: [ ]
       parameters:
         - $ref: '#/components/parameters/CorrelationId'
       requestBody:
@@ -230,7 +349,7 @@ paths:
 
   /api/v1/platform/merchants/{merchantId}/approve:
     post:
-      tags: [PlatformMerchant]
+      tags: [ PlatformMerchant ]
       operationId: approveMerchant
       summary: Approve a pending merchant
       description: |
@@ -239,9 +358,9 @@ paths:
         Initial approval triggers one best-effort email to the registered merchant
         contact after commit. Eligible users can then sign in.
       security:
-        - bearerAuth: []
+        - bearerAuth: [ ]
       x-required-role: PLATFORM_ADMIN
-      x-required-permissions: [MERCHANT_APPROVE]
+      x-required-permissions: [ MERCHANT_APPROVE ]
       parameters:
         - $ref: '#/components/parameters/MerchantId'
         - $ref: '#/components/parameters/CorrelationId'
@@ -274,7 +393,7 @@ paths:
 
   /api/v1/platform/merchants/{merchantId}/reject:
     post:
-      tags: [PlatformMerchant]
+      tags: [ PlatformMerchant ]
       operationId: rejectMerchant
       summary: Reject a pending merchant
       description: |
@@ -282,9 +401,9 @@ paths:
         Only PENDING can move to REJECTED through this command.
         Rejection is terminal. No approval email is sent.
       security:
-        - bearerAuth: []
+        - bearerAuth: [ ]
       x-required-role: PLATFORM_ADMIN
-      x-required-permissions: [MERCHANT_APPROVE]
+      x-required-permissions: [ MERCHANT_APPROVE ]
       parameters:
         - $ref: '#/components/parameters/MerchantId'
         - $ref: '#/components/parameters/CorrelationId'
@@ -317,7 +436,7 @@ paths:
 
   /api/v1/platform/merchants/{merchantId}/suspend:
     post:
-      tags: [PlatformMerchant]
+      tags: [ PlatformMerchant ]
       operationId: suspendMerchant
       summary: Suspend an active merchant
       description: |
@@ -326,9 +445,9 @@ paths:
         Revokes all merchant refresh sessions in the same transaction and blocks
         login and renewal. Offline access JWTs can still verify until expiry.
       security:
-        - bearerAuth: []
+        - bearerAuth: [ ]
       x-required-role: PLATFORM_ADMIN
-      x-required-permissions: [MERCHANT_SUSPEND]
+      x-required-permissions: [ MERCHANT_SUSPEND ]
       parameters:
         - $ref: '#/components/parameters/MerchantId'
         - $ref: '#/components/parameters/CorrelationId'
@@ -361,7 +480,7 @@ paths:
 
   /api/v1/platform/merchants/{merchantId}/reactivate:
     post:
-      tags: [PlatformMerchant]
+      tags: [ PlatformMerchant ]
       operationId: reactivateMerchant
       summary: Reactivate a suspended merchant
       description: |
@@ -370,9 +489,9 @@ paths:
         Eligible users may sign in again. Revoked sessions stay revoked.
         Reactivation sends no approval email.
       security:
-        - bearerAuth: []
+        - bearerAuth: [ ]
       x-required-role: PLATFORM_ADMIN
-      x-required-permissions: [MERCHANT_SUSPEND]
+      x-required-permissions: [ MERCHANT_SUSPEND ]
       parameters:
         - $ref: '#/components/parameters/MerchantId'
         - $ref: '#/components/parameters/CorrelationId'
@@ -405,7 +524,7 @@ paths:
 
   /api/v1/users:
     post:
-      tags: [MerchantUsers]
+      tags: [ MerchantUsers ]
       operationId: createUser
       summary: Add an enabled user to the authenticated merchant
       description: |
@@ -413,9 +532,9 @@ paths:
         merchant role. Creation, BCrypt hash storage and the user creation audit
         commit together. The user signs in separately. No welcome mail is sent.
       security:
-        - bearerAuth: []
+        - bearerAuth: [ ]
       x-required-role: MERCHANT_ADMIN
-      x-required-permissions: [USER_MANAGE]
+      x-required-permissions: [ USER_MANAGE ]
       parameters:
         - $ref: '#/components/parameters/CorrelationId'
       requestBody:
@@ -462,7 +581,7 @@ paths:
           $ref: '#/components/responses/InternalError'
 
     get:
-      tags: [MerchantUsers]
+      tags: [ MerchantUsers ]
       operationId: listUsers
       summary: List enabled and disabled users of the authenticated merchant
       description: |
@@ -474,9 +593,9 @@ paths:
         first is true exactly on page 0; last is true when no subsequent page exists.
         An empty result on page 0 has first and last both true.
       security:
-        - bearerAuth: []
+        - bearerAuth: [ ]
       x-required-role: MERCHANT_ADMIN
-      x-required-permissions: [USER_MANAGE]
+      x-required-permissions: [ USER_MANAGE ]
       parameters:
         - $ref: '#/components/parameters/CorrelationId'
         - name: page
@@ -544,7 +663,7 @@ paths:
 
   /api/v1/users/{userId}:
     patch:
-      tags: [MerchantUsers]
+      tags: [ MerchantUsers ]
       operationId: updateUser
       summary: Change selected user fields
       description: |
@@ -555,9 +674,9 @@ paths:
         unique excluding this user. Only an effective role change revokes the target's
         refresh sessions and records a role-change audit, atomically with the edit.
       security:
-        - bearerAuth: []
+        - bearerAuth: [ ]
       x-required-role: MERCHANT_ADMIN
-      x-required-permissions: [USER_MANAGE]
+      x-required-permissions: [ USER_MANAGE ]
       parameters:
         - $ref: '#/components/parameters/CorrelationId'
         - $ref: '#/components/parameters/UserId'
@@ -605,7 +724,7 @@ paths:
 
   /api/v1/users/{userId}/disable:
     post:
-      tags: [MerchantUsers]
+      tags: [ MerchantUsers ]
       operationId: disableUser
       summary: Disable a user and revoke their refresh sessions
       description: |
@@ -615,9 +734,9 @@ paths:
         user's refresh sessions and writes an audit in one transaction. Repeating
         the command does not create another mutation audit.
       security:
-        - bearerAuth: []
+        - bearerAuth: [ ]
       x-required-role: MERCHANT_ADMIN
-      x-required-permissions: [USER_MANAGE]
+      x-required-permissions: [ USER_MANAGE ]
       parameters:
         - $ref: '#/components/parameters/CorrelationId'
         - $ref: '#/components/parameters/UserId'
@@ -642,6 +761,14 @@ paths:
 
 components:
   securitySchemes:
+    browserHeader:
+      type: apiKey
+      in: header
+      name: X-PayLite-Browser
+    refreshCookie:
+      type: apiKey
+      in: cookie
+      name: PAYLITE_RT
     bearerAuth:
       type: http
       scheme: bearer
@@ -731,7 +858,7 @@ components:
           description: Do not store the token response.
           schema:
             type: string
-            enum: [no-store]
+            enum: [ no-store ]
           example: no-store
       content:
         application/json:
@@ -826,7 +953,7 @@ components:
           description: Bearer authentication challenge from the security filter.
           schema:
             type: string
-            enum: [Bearer]
+            enum: [ Bearer ]
           example: Bearer
       content:
         application/problem+json:
@@ -1048,7 +1175,7 @@ components:
         title: Unauthorized
         status: 401
         detail: Invalid refresh token
-        instance: /api/v1/auth/refresh
+        instance: /api/v1/auth/browser/refresh
         code: INVALID_REFRESH_TOKEN
         correlationId: demo-20261215.01
     Bearer:
@@ -1192,14 +1319,14 @@ components:
 
     HealthResponse:
       type: object
-      required: [module, status]
+      required: [ module, status ]
       properties:
         module:
           type: string
-          enum: [merchant-access]
+          enum: [ merchant-access ]
         status:
           type: string
-          enum: [UP]
+          enum: [ UP ]
 
     NameInput:
       type: string
@@ -1248,7 +1375,7 @@ components:
 
     UserRoleInput:
       type: string
-      enum: [MERCHANT_ADMIN, MERCHANT_STAFF, PLATFORM_ADMIN]
+      enum: [ MERCHANT_ADMIN, MERCHANT_STAFF, PLATFORM_ADMIN ]
       description: |
         Recognized request values. Only merchant roles are assignable. After
         actor and applicable target checks, PLATFORM_ADMIN returns 403
@@ -1257,13 +1384,13 @@ components:
 
     MerchantUserRole:
       type: string
-      enum: [MERCHANT_ADMIN, MERCHANT_STAFF]
+      enum: [ MERCHANT_ADMIN, MERCHANT_STAFF ]
       description: Merchant role returned in a user view.
 
     MerchantRegistrationRequest:
       type: object
       additionalProperties: false
-      required: [merchantName, merchantEmail, adminName, adminEmail, password]
+      required: [ merchantName, merchantEmail, adminName, adminEmail, password ]
       description: |
         merchantEmail is the unique merchant contact for approval mail. adminEmail
         is the globally unique user login for welcome mail. The two uniqueness checks
@@ -1282,7 +1409,7 @@ components:
 
     MerchantRegistrationResponse:
       type: object
-      required: [merchantId, adminUserId, merchantName, merchantEmail, status, createdAt]
+      required: [ merchantId, adminUserId, merchantName, merchantEmail, status, createdAt ]
       properties:
         merchantId:
           type: string
@@ -1296,7 +1423,7 @@ components:
           $ref: '#/components/schemas/EmailAddress'
         status:
           type: string
-          enum: [PENDING]
+          enum: [ PENDING ]
         createdAt:
           type: string
           format: date-time
@@ -1305,7 +1432,7 @@ components:
     LoginRequest:
       type: object
       additionalProperties: false
-      required: [email, password]
+      required: [ email, password ]
       description: Both fields must be JSON strings.
       properties:
         email:
@@ -1322,7 +1449,7 @@ components:
     RefreshTokenRequest:
       type: object
       additionalProperties: false
-      required: [refreshToken]
+      required: [ refreshToken ]
       properties:
         refreshToken:
           type: string
@@ -1331,9 +1458,35 @@ components:
           maxLength: 256
           description: Nonblank opaque JSON string used exactly as supplied, at most 256 UTF-16 code units.
 
+    BrowserAccess:
+      type: object
+      additionalProperties: false
+      required: [ accessToken, tokenType, expiresIn, sessionRef, idleRemainingMs, absoluteRemainingMs, idleTimeoutMs ]
+      properties:
+        accessToken:
+          type: string
+        tokenType:
+          type: string
+        expiresIn:
+          type: integer
+          format: int64
+          description: Remaining JWT lifetime in seconds.
+        sessionRef:
+          type: string
+          description: Non-secret session reference used to detect account changes in other tabs.
+        idleRemainingMs:
+          type: integer
+          format: int64
+        absoluteRemainingMs:
+          type: integer
+          format: int64
+        idleTimeoutMs:
+          type: integer
+          format: int64
+
     TokenPair:
       type: object
-      required: [accessToken, refreshToken, tokenType, expiresIn]
+      required: [ accessToken, refreshToken, tokenType, expiresIn ]
       description: Sensitive response. Keep both token values out of logs.
       properties:
         accessToken:
@@ -1346,7 +1499,7 @@ components:
           description: Opaque 32-byte random secret encoded as unpadded Base64URL. Keep within Merchant Access.
         tokenType:
           type: string
-          enum: [Bearer]
+          enum: [ Bearer ]
         expiresIn:
           type: integer
           format: int64
@@ -1355,14 +1508,14 @@ components:
 
     MerchantLifecycleResponse:
       type: object
-      required: [merchantId, status, updatedAt]
+      required: [ merchantId, status, updatedAt ]
       properties:
         merchantId:
           type: string
           format: uuid
         status:
           type: string
-          enum: [ACTIVE, REJECTED, SUSPENDED]
+          enum: [ ACTIVE, REJECTED, SUSPENDED ]
           description: Resulting state. Approval and reactivation yield ACTIVE, rejection REJECTED and suspension SUSPENDED.
         updatedAt:
           type: string
@@ -1372,7 +1525,7 @@ components:
     CreateUserRequest:
       type: object
       additionalProperties: false
-      required: [fullName, email, password, role]
+      required: [ fullName, email, password, role ]
       description: Send one JSON object with string values. Duplicate keys and trailing JSON are rejected.
       properties:
         fullName:
@@ -1404,7 +1557,7 @@ components:
 
     UserView:
       type: object
-      required: [userId, merchantId, fullName, email, role, enabled, createdAt, updatedAt]
+      required: [ userId, merchantId, fullName, email, role, enabled, createdAt, updatedAt ]
       properties:
         userId:
           type: string
@@ -1432,7 +1585,7 @@ components:
     UserPage:
       type: object
       description: Common seven-field pagination envelope, scoped to the authenticated merchant.
-      required: [content, page, size, totalElements, totalPages, first, last]
+      required: [ content, page, size, totalElements, totalPages, first, last ]
       properties:
         content:
           type: array
@@ -1469,12 +1622,12 @@ components:
     ApiProblem:
       type: object
       description: RFC 7807 problem with top-level PayLite extensions. Match the stable code for the operation.
-      required: [type, title, status, detail, instance, code, correlationId]
+      required: [ type, title, status, detail, instance, code, correlationId ]
       properties:
         type:
           type: string
           format: uri
-          enum: ['about:blank']
+          enum: [ 'about:blank' ]
         title:
           type: string
           description: HTTP status reason phrase.
