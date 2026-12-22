@@ -328,6 +328,48 @@ paths:
         '500':
           $ref: '#/components/responses/InternalServerError'
 
+  /api/payments/{paymentId}/refunds:
+    get:
+      tags:
+        - Payments
+      operationId: getPaymentRefunds
+      summary: Get payment refunds
+      description: Retrieves all refunds associated with a payment belonging to the authenticated merchant.
+
+      security:
+        - bearerAuth: [ ]
+
+      x-required-permissions:
+        - PAYMENT_READ
+
+      parameters:
+        - $ref: '#/components/parameters/PaymentId'
+        - $ref: '#/components/parameters/CorrelationId'
+
+      responses:
+        '200':
+          description: Refunds retrieved successfully.
+          headers:
+            X-Correlation-Id:
+              $ref: '#/components/headers/CorrelationId'
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/RefundHistoryResponse'
+
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+
   /api/payments/{paymentId}/refund:
     post:
       tags:
@@ -880,6 +922,35 @@ components:
           maximum: 999999999999999.99
           multipleOf: 0.01
           example: 400.00
+
+    RefundHistoryResponse:
+      type: object
+      required:
+        - refundId
+        - paymentId
+        - amount
+        - currency
+        - fee
+        - netAmount
+        - createdAt
+      properties:
+        refundId:
+          type: string
+          format: uuid
+        paymentId:
+          type: string
+          format: uuid
+        amount:
+          type: number
+        currency:
+          type: string
+        fee:
+          type: number
+        netAmount:
+          type: number
+        createdAt:
+          type: string
+          format: date-time
 
     RefundResponse:
       type: object
