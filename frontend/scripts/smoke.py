@@ -25,8 +25,16 @@ with sync_playwright() as p:
     def handle(route):
         req=route.request; path=req.url.split("/gateway/",1)[1].split("?")[0]; m=req.method
         body=req.post_data_json if req.post_data else None
-        if "/auth/login" in path: out={"accessToken":token(current["role"]),"refreshToken":"mock-refresh","tokenType":"Bearer","expiresIn":300}
-        elif "/auth/logout" in path: return route.fulfill(status=204)
+        if "/auth/browser/" in path:
+            assert req.headers.get("x-paylite-browser")=="1"
+            if path.endswith("/login"): current["loggedIn"]=True
+            if not current.get("loggedIn"): return route.fulfill(status=401, json={"code":"INVALID_REFRESH_TOKEN"})
+            if path.endswith("/logout"):
+                current["loggedIn"]=False
+                return route.fulfill(status=204)
+            if path.endswith("/activity"): return route.fulfill(status=204)
+            out={"accessToken":token(current["role"]),"sessionRef":"test","idleRemainingMs":900000,
+                 "absoluteRemainingMs":36000000,"idleTimeoutMs":900000,"tokenType":"Bearer","expiresIn":300}
         elif "public/payment-links/" in path:
             assert not req.headers.get("authorization")
             if m=="POST":
@@ -63,6 +71,8 @@ with sync_playwright() as p:
     page.goto(base+"/ledger");expect(page.get_by_role("heading",name="Sign in")).to_be_visible()
     page.get_by_label("Email",exact=True).fill("admin@example.test");page.get_by_label("Password",exact=True).fill("mock-password");page.get_by_role("button",name="Sign in").click()
     expect(page.get_by_role("heading",name="Overview")).to_be_visible();expect(page.get_by_text("₹980.00")).to_be_visible()
+    page.reload()
+    expect(page.get_by_role("heading",name="Overview")).to_be_visible()
     if os.environ.get("SCREENSHOT"):page.screenshot(path=os.environ["SCREENSHOT"])
     page.get_by_role("link",name="Payments",exact=False).first.click()
     expect(page.get_by_role("heading",name="Payment history")).to_be_visible()

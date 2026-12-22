@@ -68,7 +68,7 @@ class GeneratedContractIntegrationTest {
     var mappings = requestMappingHandlerMapping.getHandlerMethods().entrySet().stream()
         .filter(entry -> entry.getKey().getPatternValues().stream().anyMatch(path -> path.startsWith("/api/")))
         .toList();
-    assertThat(mappings).hasSize(13);
+    assertThat(mappings).hasSize(16);
     int operations = 0;
     int protectedOperations = 0;
     for (var path : spec.required("paths").properties()) {
@@ -111,7 +111,15 @@ class GeneratedContractIntegrationTest {
                 .as(field.getName()).isEqualTo(required);
           }
         }
-        if (!operation.required("security").isEmpty()) {
+        if (path.getKey().startsWith("/api/v1/auth/browser/")) {
+          assertThat(operation.at("/security/0/browserHeader").isArray()).isTrue();
+          if (!path.getKey().endsWith("/login")) {
+            assertThat(operation.at("/security/0/refreshCookie").isArray()).isTrue();
+            mvc.perform(request(org.springframework.http.HttpMethod.POST, path.getKey())
+                    .header("X-PayLite-Browser", "1").header("X-PayLite-Session", "session"))
+                .andExpect(status().isUnauthorized());
+          }
+        } else if (!operation.required("security").isEmpty()) {
           protectedOperations++;
           assertThat(operation.at("/security/0/bearerAuth").isArray()).isTrue();
           mvc.perform(request(org.springframework.http.HttpMethod.valueOf(method), path.getKey(), UUID.randomUUID()))
@@ -119,7 +127,7 @@ class GeneratedContractIntegrationTest {
         }
       }
     }
-    assertThat(operations).isEqualTo(13);
+    assertThat(operations).isEqualTo(16);
     assertThat(protectedOperations).isEqualTo(8);
   }
 
@@ -133,8 +141,9 @@ class GeneratedContractIntegrationTest {
     assertThat(config.path("url").asText()).isEqualTo("/v3/api-docs");
     var docs = json.readTree(mvc.perform(get("/v3/api-docs")).andExpect(status().isOk())
         .andReturn().getResponse().getContentAsByteArray());
-    assertThat(docs.required("paths").size()).isEqualTo(12);
-    assertThat(docs.at("/components/schemas").size()).isEqualTo(20);
+    assertThat(docs.required("paths").size()).isEqualTo(15);
+    assertThat(docs.required("paths").has("/api/v1/auth/refresh")).isFalse();
+    assertThat(docs.at("/components/schemas").size()).isEqualTo(21);
     for (var path : spec.required("paths").properties()) {
       for (var operation : path.getValue().properties()) {
         var published = docs.get("paths").required(path.getKey()).required(operation.getKey());

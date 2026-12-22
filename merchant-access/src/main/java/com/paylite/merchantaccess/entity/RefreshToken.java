@@ -43,6 +43,9 @@ public class RefreshToken {
       nullable = false, updatable = false)
   private Instant expiresAt;
 
+  @Column(name = "last_activity_at", nullable = false)
+  private Instant lastActivityAt;
+
   @Column(name = "revoked_at")
   private Instant revokedAt;
 
@@ -71,11 +74,31 @@ public class RefreshToken {
     this.sessionId = sessionId;
     this.tokenHash = tokenHash;
     this.issuedAt = issuedAt;
+    this.lastActivityAt = issuedAt;
     this.expiresAt = expiresAt;
 
     this.revokedAt = null;
   }
 
+
+  public Instant getLastActivityAt() {
+    return lastActivityAt;
+  }
+
+  public void recordActivity(Instant now) {
+    if (now.isBefore(lastActivityAt) || !isUsable(now)) {
+      throw new IllegalArgumentException("Session is not active");
+    }
+    lastActivityAt = now;
+  }
+
+  // A passive reload must not extend the idle deadline when credentials rotate.
+  public void inheritActivity(RefreshToken previous) {
+    if (!sessionId.equals(previous.sessionId) || previous.lastActivityAt.isAfter(issuedAt)) {
+      throw new IllegalArgumentException("Invalid session predecessor");
+    }
+    lastActivityAt = previous.lastActivityAt;
+  }
 
   // Check token expiry
   public boolean isExpired(Instant now) {

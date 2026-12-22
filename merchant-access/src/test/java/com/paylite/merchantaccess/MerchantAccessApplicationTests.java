@@ -32,7 +32,8 @@ class MerchantAccessApplicationTests {
   void liquibaseTracksExactlyTheExistingChangesetsAndRequiredConstraints() {
     assertThat(jdbcTemplate.queryForList("""
         SELECT id FROM MERCHANT_ACCESS.DATABASECHANGELOG ORDER BY orderexecuted
-        """, String.class)).containsExactly("001-create-tables", "002-seed-roles-permissions");
+        """, String.class)).containsExactly("001-create-tables", "002-seed-roles-permissions",
+        "004-refresh-activity");
     assertThat(jdbcTemplate.queryForObject("""
         SELECT locked FROM MERCHANT_ACCESS.DATABASECHANGELOGLOCK WHERE id = 1
         """, Boolean.class)).isFalse();
