@@ -1,8 +1,7 @@
 package com.paylite.payments.dto;
 
-import com.paylite.payments.entity.PaymentStatus;
-
 import java.util.UUID;
+import com.paylite.payments.entity.PaymentStatus;
 
 public class CancelPaymentResponse {
 

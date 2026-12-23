@@ -1,29 +1,24 @@
 package com.paylite.payments.integration.ledger;
 
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.NullAndEmptySource;
-import org.junit.jupiter.params.provider.ValueSource;
-
 import java.time.Duration;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 
 class RestLedgerClientTest {
 
     @ParameterizedTest
     @NullAndEmptySource
-    @ValueSource(strings = {
-            " ", "/api/v1", "localhost:8083", "http:///ledger", "ftp://ledger",
-            "http://bad host", "http://ledger:0", "http://ledger:65536",
-            "https://user:private@ledger", "https://ledger?key=private", "https://ledger#private"
-    })
+    @ValueSource(strings = {" ", "/api/v1", "localhost:8083", "http:///ledger", "ftp://ledger", "http://bad host",
+            "http://ledger:0", "http://ledger:65536", "https://user:private@ledger", "https://ledger?key=private",
+            "https://ledger#private"})
     void rejectsInvalidUrlBeforeAnyPayment(String baseUrl) {
-        IllegalArgumentException failure = assertThrows(
-                IllegalArgumentException.class, () -> client(baseUrl)
-        );
+        IllegalArgumentException failure = assertThrows(IllegalArgumentException.class, () -> client(baseUrl));
         assertTrue(failure.getMessage().contains("PAYLITE_LEDGER_BASE_URL"));
         assertFalse(failure.getMessage().contains("private"));
     }
@@ -35,8 +30,6 @@ class RestLedgerClientTest {
     }
 
     private RestLedgerClient client(String baseUrl) {
-        return new RestLedgerClient(
-                baseUrl, "test-token", Duration.ofSeconds(3), Duration.ofSeconds(5)
-        );
+        return new RestLedgerClient(baseUrl, "test-token", Duration.ofSeconds(3), Duration.ofSeconds(5));
     }
 }

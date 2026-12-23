@@ -6,10 +6,7 @@ public class CardPaymentRequest {
     // Ensures the card number is neither null nor blank.
     @NotBlank(message = "Card number is required")
     // Restricts the card number to 13–19 numeric digits.
-    @Pattern(
-            regexp = "\\d{13,19}",
-            message = "Invalid card number format"
-    )
+    @Pattern(regexp = "\\d{13,19}", message = "Invalid card number format")
     private String number;
     //Ensures Not Null
     @NotNull(message = "Expiry month is required")
@@ -22,10 +19,7 @@ public class CardPaymentRequest {
     private Integer expiryYear;
     // Ensures the CVV is neither null nor blank.
     @NotBlank(message = "CVV is required")
-    @Pattern(
-            regexp = "\\d{3,4}",
-            message = "Invalid CVV format"
-    )
+    @Pattern(regexp = "\\d{3,4}", message = "Invalid CVV format")
     private String cvv;
 
     public String getNumber() {

@@ -1,9 +1,8 @@
 package com.paylite.payments.entity;
 
-import jakarta.persistence.*;
-
-import java.time.Instant;
 import java.util.UUID;
+import java.time.Instant;
+import jakarta.persistence.*;
 
 // Stores the lifecycle and response of an idempotent operation.
 @Entity
@@ -48,14 +47,11 @@ public class IdempotencyKey {
         // Required by JPA.
     }
 
-    // Creates a pending operation before external processing.
-    public IdempotencyKey(
-            String key,
-            IdempotencyOperation operation,
-            Payment payment,
-            String requestFingerprint,
-            Instant createdAt
-    ) {
+    /**
+     * Creates a pending operation before external processing.
+     */
+    public IdempotencyKey(String key, IdempotencyOperation operation, Payment payment, String requestFingerprint,
+                          Instant createdAt) {
         this.merchantId = payment.getMerchantId();
         this.key = key;
         this.operation = operation;
@@ -65,46 +61,31 @@ public class IdempotencyKey {
         this.status = IdempotencyStatus.PENDING;
     }
 
-    // Preserves compatibility with existing completed operations.
-    public IdempotencyKey(
-            String key,
-            IdempotencyOperation operation,
-            Payment payment,
-            String requestFingerprint,
-            String responseBody,
-            int httpStatus,
-            Instant createdAt
-    ) {
-        this(
-                key,
-                operation,
-                payment,
-                requestFingerprint,
-                createdAt
-        );
+    /**
+     * Preserves compatibility with existing completed operations.
+     */
+    public IdempotencyKey(String key, IdempotencyOperation operation, Payment payment, String requestFingerprint,
+                          String responseBody, int httpStatus, Instant createdAt) {
+        this(key, operation, payment, requestFingerprint, createdAt);
 
         complete(responseBody, httpStatus);
     }
 
-    // Completes an operation and stores its original response.
+    /**
+     * Completes an operation and stores its original response.
+     */
     public void complete(String responseBody, int httpStatus) {
 
         if (status != IdempotencyStatus.PENDING) {
-            throw new IllegalStateException(
-                    "Idempotent operation is already completed."
-            );
+            throw new IllegalStateException("Idempotent operation is already completed.");
         }
 
         if (responseBody == null || responseBody.isBlank()) {
-            throw new IllegalArgumentException(
-                    "Response body must not be empty."
-            );
+            throw new IllegalArgumentException("Response body must not be empty.");
         }
 
         if (httpStatus < 100 || httpStatus > 599) {
-            throw new IllegalArgumentException(
-                    "Invalid HTTP status."
-            );
+            throw new IllegalArgumentException("Invalid HTTP status.");
         }
 
         this.responseBody = responseBody;

@@ -1,8 +1,9 @@
 package com.paylite.payments.dto;
-import java.time.Instant;
-import com.paylite.payments.entity.PaymentStatus;
-import java.math.BigDecimal;
+
 import java.util.UUID;
+import java.time.Instant;
+import java.math.BigDecimal;
+import com.paylite.payments.entity.PaymentStatus;
 
 public class CreatePaymentResponse {
     private UUID paymentId;

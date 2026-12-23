@@ -1,8 +1,8 @@
 package com.paylite.payments.state;
 
 import com.paylite.payments.entity.Payment;
-import com.paylite.payments.entity.PaymentStatus;
 import org.springframework.stereotype.Component;
+import com.paylite.payments.entity.PaymentStatus;
 
 @Component
 public class AuthorizedState implements PaymentState {
@@ -12,7 +12,9 @@ public class AuthorizedState implements PaymentState {
         return PaymentStatus.AUTHORIZED;
     }
 
-    // Allow payment capture only after successful authorization.
+    /**
+     * Allow payment capture only after successful authorization.
+     */
     @Override
     public void capture(Payment payment) {
         payment.setStatus(PaymentStatus.CAPTURED);

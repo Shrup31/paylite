@@ -1,12 +1,11 @@
 package com.paylite.security.context;
 
-import org.springframework.security.access.AccessDeniedException;
-import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
-
 import java.util.UUID;
+import org.springframework.security.core.Authentication;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.security.authentication.AuthenticationCredentialsNotFoundException;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 
 public class MerchantContext {
 
@@ -25,8 +24,7 @@ public class MerchantContext {
     public boolean hasPermission(String permission) {
 
         // Check permissions assigned to the authenticated user.
-        return getAuthentication().getAuthorities().stream()
-                .anyMatch(authority ->
+        return getAuthentication().getAuthorities().stream().anyMatch(authority ->
                         authority.getAuthority().equals(permission));
     }
 
@@ -36,33 +34,25 @@ public class MerchantContext {
 
         // Reject missing or malformed identity claims.
         if (!(value instanceof String claim) || claim.isBlank()) {
-            throw new AccessDeniedException(
-                    "Required identity claim is missing: " + claimName
-            );
+            throw new AccessDeniedException("Required identity claim is missing: " + claimName);
         }
 
         try {
             return UUID.fromString(claim);
         } catch (IllegalArgumentException exception) {
-            throw new AccessDeniedException(
-                    "Invalid identity claim: " + claimName
-            );
+            throw new AccessDeniedException("Invalid identity claim: " + claimName);
         }
     }
 
     private JwtAuthenticationToken getAuthentication() {
 
         // Retrieve the verified authentication from the current security context.
-        Authentication authentication =
-                SecurityContextHolder.getContext().getAuthentication();
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
 
-        if (authentication instanceof JwtAuthenticationToken jwtAuthentication
-                && jwtAuthentication.isAuthenticated()) {
+        if (authentication instanceof JwtAuthenticationToken jwtAuthentication && jwtAuthentication.isAuthenticated()) {
             return jwtAuthentication;
         }
 
-        throw new AuthenticationCredentialsNotFoundException(
-                "JWT authentication is required."
-        );
+        throw new AuthenticationCredentialsNotFoundException("JWT authentication is required.");
     }
 }
