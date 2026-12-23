@@ -207,6 +207,19 @@ class PayLiteAgent:
                     needs_final_synthesis = True
                     break
 
+                if not tool_calls_summary:
+                    logger.info(
+                        "Agent returned direct final_response without tool execution (conversation=%s, step=%d).",
+                        conversation.conversation_id,
+                        step,
+                    )
+                elif policy_evidence_map:
+                    logger.info(
+                        "Agent generated final_response using retrieved knowledge-base context (conversation=%s, evidence_chunks=%d).",
+                        conversation.conversation_id,
+                        len(policy_evidence_map),
+                    )
+
                 citations = self._resolve_citations(
                     cited_sources=getattr(decision, "cited_sources", []),
                     policy_evidence_map=policy_evidence_map,
@@ -441,6 +454,12 @@ class PayLiteAgent:
         final_text = ""
         cited_source_ids: list[int] = []
         if needs_final_synthesis or tool_observations:
+            if policy_evidence_map:
+                logger.info(
+                    "Passing retrieved knowledge-base context to final synthesis LLM (conversation=%s, evidence_chunks=%d).",
+                    conversation.conversation_id,
+                    len(policy_evidence_map),
+                )
             final_messages = build_final_synthesis_messages(
                 user_message=user_message,
                 history=conversation.messages,

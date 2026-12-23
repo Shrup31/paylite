@@ -29,7 +29,7 @@ from app.rag.vector_store import ChromaVectorStore, FaissIndexStore
 logger = logging.getLogger(__name__)
 
 INSUFFICIENT_CONTEXT_ANSWER = (
-    "I do not have enough information in the PayLite policy documents to answer that question."
+    "I do not have enough information in the indexed knowledge base documents to answer that question."
 )
 
 
@@ -288,9 +288,18 @@ class QueryService:
 
         evidence = self._build_evidence_items(built_context)
         citations = self._build_citations_from_context(built_context)
+        retrieved_summary = [
+            {
+                "source": item.source,
+                "chunk_id": item.chunk_id,
+                "sim": item.retrieval_score,
+                "rerank": item.rerank_score,
+            }
+            for item in evidence
+        ]
         logger.info(
             "RAG retrieval completed in %.1fms (embed=%.1fms, retrieve=%.1fms, rerank=%.1fms, "
-            "retrieved=%d, reranked=%d, evidence=%d, cache_hit=%s).",
+            "retrieved=%d, reranked=%d, evidence=%d, cache_hit=%s, top_chunks=%s).",
             total_ms,
             timings["embed_ms"],
             timings["retrieve_ms"],
@@ -299,6 +308,7 @@ class QueryService:
             len(reranked_chunks),
             len(evidence),
             cache_hit,
+            retrieved_summary,
         )
         return RAGRetrievalResult(
             question=normalized_query,
@@ -370,7 +380,7 @@ class QueryService:
 
         logger.info(
             "RAG query completed in %.1fms (embed=%.1fms, retrieve=%.1fms, rerank=%.1fms, "
-            "llm=%.1fms, retrieved=%d, reranked=%d, citations=%d, cache_hit=%s).",
+            "llm=%.1fms, retrieved=%d, reranked=%d, citations=%d, cache_hit=%s, sources=%s).",
             total_ms,
             timings["embed_ms"],
             timings["retrieve_ms"],
@@ -380,6 +390,7 @@ class QueryService:
             len(reranked_chunks),
             len(citations),
             cache_hit,
+            [(item.source, item.chunk_id) for item in evidence],
         )
 
         return RAGQueryResponse(

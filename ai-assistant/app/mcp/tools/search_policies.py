@@ -83,7 +83,7 @@ def execute_search_policies(query: str, deps: MCPDependencies) -> SearchPolicies
             message = (
                 None
                 if has_evidence
-                else "No relevant policy evidence was found in the indexed documents."
+                else "No relevant evidence was found in the indexed knowledge base documents."
             )
             metadata = {
                 "retrieved_count": rag_retrieval.retrieval.retrieved_chunks,
@@ -121,7 +121,7 @@ def execute_search_policies(query: str, deps: MCPDependencies) -> SearchPolicies
                 bool(results) or bool(sources) or bool((rag_result.answer or "").strip())
             )
             message = (
-                "No relevant policy evidence was found in the indexed documents."
+                "No relevant evidence was found in the indexed knowledge base documents."
                 if rag_result.status == QueryStatus.INSUFFICIENT_CONTEXT
                 else None
             )
@@ -138,13 +138,14 @@ def execute_search_policies(query: str, deps: MCPDependencies) -> SearchPolicies
 
         elapsed_ms = (time.perf_counter() - start) * 1000.0
         logger.info(
-            "[%s] MCP tool search_policies completed in %.1fms (status=%s, has_evidence=%s, results=%d, citations=%d).",
+            "[%s] MCP tool search_policies completed in %.1fms (status=%s, has_evidence=%s, results=%d, citations=%d, sources=%s).",
             corr_id,
             elapsed_ms,
             status_val,
             has_evidence,
             len(results),
             len(sources),
+            [(r.source, r.chunk_id) for r in results],
         )
         return SearchPoliciesResponse(
             success=True,
