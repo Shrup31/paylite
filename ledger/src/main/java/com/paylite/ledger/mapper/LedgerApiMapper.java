@@ -3,12 +3,9 @@ package com.paylite.ledger.mapper;
 import com.paylite.ledger.dto.Requests;
 import com.paylite.ledger.dto.Responses;
 import com.paylite.ledger.generated.model.*;
-
 import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.Validator;
-
 import org.springframework.stereotype.Component;
-
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -18,439 +15,439 @@ import java.util.List;
 @Component
 public class LedgerApiMapper {
 
-    private final Validator validator;
+  private final Validator validator;
 
-    public LedgerApiMapper(Validator validator) {
-        this.validator = validator;
+  public LedgerApiMapper(Validator validator) {
+    this.validator = validator;
+  }
+
+  // ==========================================
+  // 1. INTERNAL REQUEST VALIDATION
+  // ==========================================
+
+  private static <E extends Enum<E>> E mapEnum(
+      Enum<?> source,
+      Class<E> targetType) {
+
+    return source == null
+        ? null
+        : Enum.valueOf(targetType, source.name());
+  }
+
+  // ==========================================
+  // 2. ENUM CONVERSION
+  // ==========================================
+
+  private static OffsetDateTime toOffsetDateTime(
+      Instant instant) {
+
+    return instant == null
+        ? null
+        : instant.atOffset(ZoneOffset.UTC);
+  }
+
+  // ==========================================
+  // 3. DATE-TIME CONVERSION
+  // ==========================================
+
+  private static BigDecimal normalizedMoney(BigDecimal value) {
+    // Keep ordinary scale (e.g. 1000.00) for existing DTOs/tests.
+    // Strip only surplus trailing zeros, never round actual excess precision.
+    return value == null || value.scale() <= 2 ? value : value.stripTrailingZeros();
+  }
+
+  // ==========================================
+  // 4. CAPTURE REQUEST
+  // Generated DTO -> Internal DTO
+  // ==========================================
+
+  private <T> T validate(T value) {
+
+    var violations = validator.validate(value);
+
+    if (!violations.isEmpty()) {
+      throw new ConstraintViolationException(violations);
     }
 
-    // ==========================================
-    // 1. INTERNAL REQUEST VALIDATION
-    // ==========================================
-
-    private <T> T validate(T value) {
-
-        var violations = validator.validate(value);
-
-        if (!violations.isEmpty()) {
-            throw new ConstraintViolationException(violations);
-        }
-
-        return value;
-    }
-
-    // ==========================================
-    // 2. ENUM CONVERSION
-    // ==========================================
-
-    private static <E extends Enum<E>> E mapEnum(
-            Enum<?> source,
-            Class<E> targetType) {
-
-        return source == null
-                ? null
-                : Enum.valueOf(targetType, source.name());
-    }
-
-    // ==========================================
-    // 3. DATE-TIME CONVERSION
-    // ==========================================
-
-    private static OffsetDateTime toOffsetDateTime(
-            Instant instant) {
-
-        return instant == null
-                ? null
-                : instant.atOffset(ZoneOffset.UTC);
-    }
-
-    // ==========================================
-    // 4. CAPTURE REQUEST
-    // Generated DTO -> Internal DTO
-    // ==========================================
-
-    private static BigDecimal normalizedMoney(BigDecimal value) {
-        // Keep ordinary scale (e.g. 1000.00) for existing DTOs/tests.
-        // Strip only surplus trailing zeros, never round actual excess precision.
-        return value == null || value.scale() <= 2 ? value : value.stripTrailingZeros();
-    }
-
-    public Requests.CaptureRequest toInternal(
-            CaptureRequest r) {
-
-        return validate(new Requests.CaptureRequest(
-                r.getMerchantId(),
-                mapEnum(
-                        r.getCurrency(),
-                        com.paylite.ledger.enums.Currency.class
-                ),
-                normalizedMoney(r.getAmount()),
-                normalizedMoney(r.getFee()),
-                normalizedMoney(r.getNet()),
-                r.getDescription()
-        ));
-    }
-
-    // ==========================================
-    // 5. REFUND REQUEST
-    // ==========================================
-
-    public Requests.RefundRequest toInternal(
-            RefundRequest r) {
-
-        return validate(new Requests.RefundRequest(
-                r.getMerchantId(),
-                mapEnum(
-                        r.getCurrency(),
-                        com.paylite.ledger.enums.Currency.class
-                ),
-                normalizedMoney(r.getAmount()),
-                normalizedMoney(r.getFee()),
-                normalizedMoney(r.getNet()),
-                r.getDescription()
-        ));
-    }
-
-    // ==========================================
-    // 6. PAYOUT REQUEST
-    // ==========================================
-
-    public Requests.PayoutRequest toInternal(
-            PayoutRequest r) {
-
-        return validate(new Requests.PayoutRequest(
-                r.getMerchantId(),
-                mapEnum(
-                        r.getCurrency(),
-                        com.paylite.ledger.enums.Currency.class
-                ),
-                normalizedMoney(r.getAmount()),
-                mapEnum(
-                        r.getBank(),
-                        Requests.BankName.class
-                ),
-                r.getDescription()
-        ));
-    }
-
-    // ==========================================
-    // 7. REVERSE REQUEST
-    // ==========================================
-
-    public Requests.ReverseRequest toInternal(
-            ReverseRequest r) {
-
-        return validate(new Requests.ReverseRequest(
-                r.getReason()
-        ));
-    }
-
-    // ==========================================
-    // 8. CREATE ACCOUNT REQUEST
-    // ==========================================
+    return value;
+  }
+
+  public Requests.CaptureRequest toInternal(
+      CaptureRequest r) {
+
+    return validate(new Requests.CaptureRequest(
+        r.getMerchantId(),
+        mapEnum(
+            r.getCurrency(),
+            com.paylite.ledger.enums.Currency.class
+        ),
+        normalizedMoney(r.getAmount()),
+        normalizedMoney(r.getFee()),
+        normalizedMoney(r.getNet()),
+        r.getDescription()
+    ));
+  }
+
+  // ==========================================
+  // 5. REFUND REQUEST
+  // ==========================================
+
+  public Requests.RefundRequest toInternal(
+      RefundRequest r) {
+
+    return validate(new Requests.RefundRequest(
+        r.getMerchantId(),
+        mapEnum(
+            r.getCurrency(),
+            com.paylite.ledger.enums.Currency.class
+        ),
+        normalizedMoney(r.getAmount()),
+        normalizedMoney(r.getFee()),
+        normalizedMoney(r.getNet()),
+        r.getDescription()
+    ));
+  }
+
+  // ==========================================
+  // 6. PAYOUT REQUEST
+  // ==========================================
+
+  public Requests.PayoutRequest toInternal(
+      PayoutRequest r) {
+
+    return validate(new Requests.PayoutRequest(
+        r.getMerchantId(),
+        mapEnum(
+            r.getCurrency(),
+            com.paylite.ledger.enums.Currency.class
+        ),
+        normalizedMoney(r.getAmount()),
+        mapEnum(
+            r.getBank(),
+            Requests.BankName.class
+        ),
+        r.getDescription()
+    ));
+  }
+
+  // ==========================================
+  // 7. REVERSE REQUEST
+  // ==========================================
+
+  public Requests.ReverseRequest toInternal(
+      ReverseRequest r) {
+
+    return validate(new Requests.ReverseRequest(
+        r.getReason()
+    ));
+  }
+
+  // ==========================================
+  // 8. CREATE ACCOUNT REQUEST
+  // ==========================================
+
+  public Requests.CreateAccountRequest toInternal(
+      CreateAccountRequest r) {
+
+    return validate(new Requests.CreateAccountRequest(
+        r.getMerchantId(),
+        mapEnum(
+            r.getCurrency(),
+            com.paylite.ledger.enums.Currency.class
+        )
+    ));
+  }
+
+  // ==========================================
+  // 9. CURRENCY QUERY PARAMETER
+  // Used by ReportController
+  // ==========================================
+
+  public com.paylite.ledger.enums.Currency toInternal(
+      Currency currency) {
+
+    return mapEnum(
+        currency,
+        com.paylite.ledger.enums.Currency.class
+    );
+  }
 
-    public Requests.CreateAccountRequest toInternal(
-            CreateAccountRequest r) {
+  // ==========================================
+  // 10. ENTRY RESPONSE
+  // Internal DTO -> Generated DTO
+  // ==========================================
 
-        return validate(new Requests.CreateAccountRequest(
-                r.getMerchantId(),
-                mapEnum(
-                        r.getCurrency(),
-                        com.paylite.ledger.enums.Currency.class
-                )
-        ));
-    }
+  public EntryResponse toApiEntry(
+      Responses.EntryResponse r) {
 
-    // ==========================================
-    // 9. CURRENCY QUERY PARAMETER
-    // Used by ReportController
-    // ==========================================
+    var result = new EntryResponse();
 
-    public com.paylite.ledger.enums.Currency toInternal(
-            Currency currency) {
+    result.setAccountId(r.accountId());
+    result.setAccountName(r.accountName());
 
-        return mapEnum(
-                currency,
-                com.paylite.ledger.enums.Currency.class
-        );
-    }
+    result.setEntryType(
+        mapEnum(r.entryType(), EntryType.class)
+    );
 
-    // ==========================================
-    // 10. ENTRY RESPONSE
-    // Internal DTO -> Generated DTO
-    // ==========================================
+    result.setAmount(r.amount());
 
-    public EntryResponse toApiEntry(
-            Responses.EntryResponse r) {
+    return result;
+  }
 
-        var result = new EntryResponse();
+  // ==========================================
+  // 11. LEDGER RESPONSE
+  // Capture, Refund, Payout, Reverse
+  // ==========================================
 
-        result.setAccountId(r.accountId());
-        result.setAccountName(r.accountName());
+  public LedgerResponse toApi(
+      Responses.LedgerResponse r) {
 
-        result.setEntryType(
-                mapEnum(r.entryType(), EntryType.class)
-        );
+    var result = new LedgerResponse();
 
-        result.setAmount(r.amount());
+    result.setTransactionId(r.transactionId());
+    result.setReferenceId(r.referenceId());
 
-        return result;
-    }
+    result.setType(
+        mapEnum(r.type(), TransactionType.class)
+    );
 
-    // ==========================================
-    // 11. LEDGER RESPONSE
-    // Capture, Refund, Payout, Reverse
-    // ==========================================
+    result.setCurrency(
+        mapEnum(r.currency(), Currency.class)
+    );
 
-    public LedgerResponse toApi(
-            Responses.LedgerResponse r) {
+    result.setTotalDebit(r.totalDebit());
+    result.setTotalCredit(r.totalCredit());
 
-        var result = new LedgerResponse();
+    result.setCreatedAt(
+        toOffsetDateTime(r.createdAt())
+    );
 
-        result.setTransactionId(r.transactionId());
-        result.setReferenceId(r.referenceId());
+    result.setEntries(
+        r.entries()
+            .stream()
+            .map(this::toApiEntry)
+            .toList()
+    );
 
-        result.setType(
-                mapEnum(r.type(), TransactionType.class)
-        );
+    result.setIdempotentReplay(
+        r.idempotentReplay()
+    );
 
-        result.setCurrency(
-                mapEnum(r.currency(), Currency.class)
-        );
+    return result;
+  }
 
-        result.setTotalDebit(r.totalDebit());
-        result.setTotalCredit(r.totalCredit());
+  // ==========================================
+  // 12. ACCOUNT RESPONSE
+  // ==========================================
 
-        result.setCreatedAt(
-                toOffsetDateTime(r.createdAt())
-        );
+  public AccountResponse toApi(
+      Responses.AccountResponse r) {
 
-        result.setEntries(
-                r.entries()
-                        .stream()
-                        .map(this::toApiEntry)
-                        .toList()
-        );
+    var result = new AccountResponse();
 
-        result.setIdempotentReplay(
-                r.idempotentReplay()
-        );
+    result.setId(r.id());
 
-        return result;
-    }
+    // May be null for platform-owned accounts.
+    result.setMerchantId(r.merchantId());
 
-    // ==========================================
-    // 12. ACCOUNT RESPONSE
-    // ==========================================
+    result.setAccountName(r.accountName());
 
-    public AccountResponse toApi(
-            Responses.AccountResponse r) {
+    result.setAccountType(
+        mapEnum(r.accountType(), AccountType.class)
+    );
 
-        var result = new AccountResponse();
+    result.setNormalBalance(
+        mapEnum(r.normalBalance(), NormalBalance.class)
+    );
 
-        result.setId(r.id());
+    result.setCurrency(
+        mapEnum(r.currency(), Currency.class)
+    );
 
-        // May be null for platform-owned accounts.
-        result.setMerchantId(r.merchantId());
+    result.setStatus(
+        mapEnum(r.status(), AccountStatus.class)
+    );
 
-        result.setAccountName(r.accountName());
+    result.setCreatedAt(
+        toOffsetDateTime(r.createdAt())
+    );
 
-        result.setAccountType(
-                mapEnum(r.accountType(), AccountType.class)
-        );
+    return result;
+  }
 
-        result.setNormalBalance(
-                mapEnum(r.normalBalance(), NormalBalance.class)
-        );
+  // ==========================================
+  // 13. BALANCE RESPONSE
+  // ==========================================
 
-        result.setCurrency(
-                mapEnum(r.currency(), Currency.class)
-        );
+  public BalanceResponse toApi(
+      Responses.BalanceResponse r) {
 
-        result.setStatus(
-                mapEnum(r.status(), AccountStatus.class)
-        );
+    var result = new BalanceResponse();
 
-        result.setCreatedAt(
-                toOffsetDateTime(r.createdAt())
-        );
+    result.setAccountId(r.accountId());
 
-        return result;
-    }
+    result.setCurrency(
+        mapEnum(r.currency(), Currency.class)
+    );
 
-    // ==========================================
-    // 13. BALANCE RESPONSE
-    // ==========================================
+    result.setNormalBalance(
+        mapEnum(r.normalBalance(), NormalBalance.class)
+    );
 
-    public BalanceResponse toApi(
-            Responses.BalanceResponse r) {
+    result.setBalance(r.balance());
 
-        var result = new BalanceResponse();
+    result.setAsOf(
+        toOffsetDateTime(r.asOf())
+    );
 
-        result.setAccountId(r.accountId());
+    return result;
+  }
 
-        result.setCurrency(
-                mapEnum(r.currency(), Currency.class)
-        );
+  // ==========================================
+  // 14. STATEMENT ENTRY RESPONSE
+  // ==========================================
 
-        result.setNormalBalance(
-                mapEnum(r.normalBalance(), NormalBalance.class)
-        );
+  public StatementEntryResponse toApi(
+      Responses.StatementEntryResponse r) {
 
-        result.setBalance(r.balance());
+    var result = new StatementEntryResponse();
 
-        result.setAsOf(
-                toOffsetDateTime(r.asOf())
-        );
+    result.setEntryId(r.entryId());
+    result.setTransactionId(r.transactionId());
 
-        return result;
-    }
+    result.setTransactionType(
+        mapEnum(
+            r.transactionType(),
+            TransactionType.class
+        )
+    );
 
-    // ==========================================
-    // 14. STATEMENT ENTRY RESPONSE
-    // ==========================================
+    result.setReferenceId(r.referenceId());
 
-    public StatementEntryResponse toApi(
-            Responses.StatementEntryResponse r) {
+    result.setEntryType(
+        mapEnum(r.entryType(), EntryType.class)
+    );
 
-        var result = new StatementEntryResponse();
+    result.setAmount(r.amount());
 
-        result.setEntryId(r.entryId());
-        result.setTransactionId(r.transactionId());
+    result.setCurrency(
+        mapEnum(r.currency(), Currency.class)
+    );
 
-        result.setTransactionType(
-                mapEnum(
-                        r.transactionType(),
-                        TransactionType.class
-                )
-        );
+    result.setCreatedAt(
+        toOffsetDateTime(r.createdAt())
+    );
 
-        result.setReferenceId(r.referenceId());
+    return result;
+  }
 
-        result.setEntryType(
-                mapEnum(r.entryType(), EntryType.class)
-        );
+  // ==========================================
+  // 15. DAILY SUMMARY RESPONSE
+  // ==========================================
 
-        result.setAmount(r.amount());
+  public DailySummaryResponse toApi(
+      Responses.DailySummaryResponse r) {
 
-        result.setCurrency(
-                mapEnum(r.currency(), Currency.class)
-        );
+    var result = new DailySummaryResponse();
 
-        result.setCreatedAt(
-                toOffsetDateTime(r.createdAt())
-        );
+    result.setMerchantId(r.merchantId());
 
-        return result;
-    }
+    result.setCurrency(
+        mapEnum(r.currency(), Currency.class)
+    );
 
-    // ==========================================
-    // 15. DAILY SUMMARY RESPONSE
-    // ==========================================
+    result.setDate(r.date());
+    result.setTotalCaptured(r.totalCaptured());
+    result.setTotalFees(r.totalFees());
+    result.setTotalRefunds(r.totalRefunds());
+    result.setTotalPayouts(r.totalPayouts());
+    result.setNet(r.net());
 
-    public DailySummaryResponse toApi(
-            Responses.DailySummaryResponse r) {
+    return result;
+  }
 
-        var result = new DailySummaryResponse();
+  // ==========================================
+  // 16. TRIAL BALANCE LINE
+  // ==========================================
 
-        result.setMerchantId(r.merchantId());
+  public TrialBalanceLine toApi(
+      Responses.TrialBalanceLine r) {
 
-        result.setCurrency(
-                mapEnum(r.currency(), Currency.class)
-        );
+    var result = new TrialBalanceLine();
 
-        result.setDate(r.date());
-        result.setTotalCaptured(r.totalCaptured());
-        result.setTotalFees(r.totalFees());
-        result.setTotalRefunds(r.totalRefunds());
-        result.setTotalPayouts(r.totalPayouts());
-        result.setNet(r.net());
+    result.setCurrency(
+        mapEnum(r.currency(), Currency.class)
+    );
 
-        return result;
-    }
+    result.setTotalDebits(r.totalDebits());
+    result.setTotalCredits(r.totalCredits());
+    result.setBalanced(r.balanced());
 
-    // ==========================================
-    // 16. TRIAL BALANCE LINE
-    // ==========================================
+    return result;
+  }
 
-    public TrialBalanceLine toApi(
-            Responses.TrialBalanceLine r) {
+  // ==========================================
+  // 17. TRIAL BALANCE LIST
+  // ==========================================
 
-        var result = new TrialBalanceLine();
+  public List<TrialBalanceLine> toApiTrialBalance(
+      List<Responses.TrialBalanceLine> records) {
 
-        result.setCurrency(
-                mapEnum(r.currency(), Currency.class)
-        );
+    return records.stream()
+        .map(this::toApi)
+        .toList();
+  }
 
-        result.setTotalDebits(r.totalDebits());
-        result.setTotalCredits(r.totalCredits());
-        result.setBalanced(r.balanced());
+  // ==========================================
+  // 18. ACCOUNT PAGE RESPONSE
+  // ==========================================
 
-        return result;
-    }
+  public AccountPageResponse toApiAccountPage(
+      Responses.PageResponse<Responses.AccountResponse> r) {
 
-    // ==========================================
-    // 17. TRIAL BALANCE LIST
-    // ==========================================
+    var result = new AccountPageResponse();
 
-    public List<TrialBalanceLine> toApiTrialBalance(
-            List<Responses.TrialBalanceLine> records) {
+    result.setContent(
+        r.content()
+            .stream()
+            .map(this::toApi)
+            .toList()
+    );
 
-        return records.stream()
-                .map(this::toApi)
-                .toList();
-    }
+    result.setPage(r.page());
+    result.setSize(r.size());
+    result.setTotalElements(r.totalElements());
+    result.setTotalPages(r.totalPages());
+    result.setFirst(r.page() == 0);
+    result.setLast(r.page() >= r.totalPages() - 1);
 
-    // ==========================================
-    // 18. ACCOUNT PAGE RESPONSE
-    // ==========================================
+    return result;
+  }
 
-    public AccountPageResponse toApiAccountPage(
-            Responses.PageResponse<Responses.AccountResponse> r) {
+  // ==========================================
+  // 19. STATEMENT PAGE RESPONSE
+  // ==========================================
 
-        var result = new AccountPageResponse();
+  public StatementPageResponse toApiStatementPage(
+      Responses.PageResponse<
+          Responses.StatementEntryResponse> r) {
 
-        result.setContent(
-                r.content()
-                        .stream()
-                        .map(this::toApi)
-                        .toList()
-        );
+    var result = new StatementPageResponse();
 
-        result.setPage(r.page());
-        result.setSize(r.size());
-        result.setTotalElements(r.totalElements());
-        result.setTotalPages(r.totalPages());
-        result.setFirst(r.page() == 0);
-        result.setLast(r.page() >= r.totalPages() - 1);
+    result.setContent(
+        r.content()
+            .stream()
+            .map(this::toApi)
+            .toList()
+    );
 
-        return result;
-    }
+    result.setPage(r.page());
+    result.setSize(r.size());
+    result.setTotalElements(r.totalElements());
+    result.setTotalPages(r.totalPages());
+    result.setFirst(r.page() == 0);
+    result.setLast(r.page() >= r.totalPages() - 1);
 
-    // ==========================================
-    // 19. STATEMENT PAGE RESPONSE
-    // ==========================================
-
-    public StatementPageResponse toApiStatementPage(
-            Responses.PageResponse<
-                    Responses.StatementEntryResponse> r) {
-
-        var result = new StatementPageResponse();
-
-        result.setContent(
-                r.content()
-                        .stream()
-                        .map(this::toApi)
-                        .toList()
-        );
-
-        result.setPage(r.page());
-        result.setSize(r.size());
-        result.setTotalElements(r.totalElements());
-        result.setTotalPages(r.totalPages());
-        result.setFirst(r.page() == 0);
-        result.setLast(r.page() >= r.totalPages() - 1);
-
-        return result;
-    }
+    return result;
+  }
 }

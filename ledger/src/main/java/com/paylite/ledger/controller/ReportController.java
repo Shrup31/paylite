@@ -8,14 +8,11 @@ import com.paylite.ledger.mapper.LedgerApiMapper;
 import com.paylite.ledger.security.LedgerAuthorization;
 import com.paylite.ledger.security.CurrentUserProvider;
 import com.paylite.ledger.service.ReportService;
-
 import lombok.RequiredArgsConstructor;
-
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.RestController;
-
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
@@ -25,47 +22,47 @@ import java.util.UUID;
 @Validated
 public class ReportController implements ReportApi {
 
-    private final ReportService reports;
+  private final ReportService reports;
 
-    private final LedgerApiMapper mapper;
+  private final LedgerApiMapper mapper;
 
-    private final CurrentUserProvider currentUserProvider;
+  private final CurrentUserProvider currentUserProvider;
 
-    // 1. DAILY MERCHANT SUMMARY
+  // 1. DAILY MERCHANT SUMMARY
 
-    @Override
-    @PreAuthorize(LedgerAuthorization.READ)
-    public ResponseEntity<DailySummaryResponse> daily(
-            UUID merchantId,
-            Currency currency,
-            LocalDate date,
-            String xCorrelationId) {
+  @Override
+  @PreAuthorize(LedgerAuthorization.READ)
+  public ResponseEntity<DailySummaryResponse> daily(
+      UUID merchantId,
+      Currency currency,
+      LocalDate date,
+      String xCorrelationId) {
 
-        var internalCurrency = mapper.toInternal(currency);
+    var internalCurrency = mapper.toInternal(currency);
 
-        var result = reports.dailySummary(
-                merchantId,
-                internalCurrency,
-                date,
-                currentUserProvider.get()
-        );
+    var result = reports.dailySummary(
+        merchantId,
+        internalCurrency,
+        date,
+        currentUserProvider.get()
+    );
 
-        return ResponseEntity.ok(
-                mapper.toApi(result)
-        );
-    }
+    return ResponseEntity.ok(
+        mapper.toApi(result)
+    );
+  }
 
-    // 2. TRIAL BALANCE REPORT
+  // 2. TRIAL BALANCE REPORT
 
-    @Override
-    @PreAuthorize(LedgerAuthorization.TRIAL)
-    public ResponseEntity<List<TrialBalanceLine>> trial(
-            String xCorrelationId) {
+  @Override
+  @PreAuthorize(LedgerAuthorization.TRIAL)
+  public ResponseEntity<List<TrialBalanceLine>> trial(
+      String xCorrelationId) {
 
-        var result = reports.trialBalance();
+    var result = reports.trialBalance();
 
-        return ResponseEntity.ok(
-                mapper.toApiTrialBalance(result)
-        );
-    }
+    return ResponseEntity.ok(
+        mapper.toApiTrialBalance(result)
+    );
+  }
 }

@@ -8,9 +8,10 @@ import org.springframework.stereotype.Service;
 @Service
 @RequiredArgsConstructor
 public class PayoutService {
-    private final LedgerService ledger;
 
-    public LedgerResponse requestPayout(String ref, PayoutRequest r) {
-        return ledger.payout(ref, r);
-    }
+  private final LedgerService ledger;
+
+  public LedgerResponse requestPayout(String ref, PayoutRequest r) {
+    return ledger.payout(ref, r);
+  }
 }

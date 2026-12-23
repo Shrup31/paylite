@@ -5,7 +5,8 @@ import com.paylite.ledger.strategy.PostingTypes.PostingContext;
 import com.paylite.ledger.strategy.PostingTypes.PostingPlan;
 
 public interface PostingStrategy {
-    TransactionType type();
 
-    PostingPlan plan(PostingContext c);
+  TransactionType type();
+
+  PostingPlan plan(PostingContext c);
 }

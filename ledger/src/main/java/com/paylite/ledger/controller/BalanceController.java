@@ -11,7 +11,6 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.RestController;
-
 import java.util.UUID;
 
 @RestController
@@ -19,25 +18,25 @@ import java.util.UUID;
 @Validated
 public class BalanceController implements BalanceApi {
 
-    private final BalanceService balances;
+  private final BalanceService balances;
 
-    private final LedgerApiMapper mapper;
+  private final LedgerApiMapper mapper;
 
-    private final CurrentUserProvider currentUserProvider;
+  private final CurrentUserProvider currentUserProvider;
 
-    @Override
-    @PreAuthorize(LedgerAuthorization.READ)
-    public ResponseEntity<BalanceResponse> balance(
-            UUID id,
-            String xCorrelationId) {
+  @Override
+  @PreAuthorize(LedgerAuthorization.READ)
+  public ResponseEntity<BalanceResponse> balance(
+      UUID id,
+      String xCorrelationId) {
 
-        var result = balances.getBalance(
-                id,
-                currentUserProvider.get()
-        );
+    var result = balances.getBalance(
+        id,
+        currentUserProvider.get()
+    );
 
-        return ResponseEntity.ok(
-                mapper.toApi(result)
-        );
-    }
+    return ResponseEntity.ok(
+        mapper.toApi(result)
+    );
+  }
 }
