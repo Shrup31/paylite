@@ -57,11 +57,15 @@ _TERMINAL_FAILURE_CODES = frozenset(
 )
 
 _CONFIRM_RE = re.compile(
-    r"\b(yes|confirm|confirmed|proceed|approve|approved|go ahead|execute)\b",
+    r"\b(yes|yeah|yep|yup|ok|okay|sure|alright|confirm|confirmed|proceed|approve|approved|go ahead|execute|do it)\b",
     flags=re.IGNORECASE,
 )
 _CANCEL_RE = re.compile(
-    r"\b(no|cancel|abort|stop|decline|don't|do not|nevermind|never mind)\b",
+    r"\b(no|nope|nah|cancel|cancelled|canceled|reject|rejected|abort|stop|decline|declined|don't|do not|nevermind|never mind)\b",
+    flags=re.IGNORECASE,
+)
+_NON_CONFIRM_INTENT_RE = re.compile(
+    r"\b(balance|status|history|policy|policies|recent|list|invoice|invoices|ledger|what|why|how|when|which|where|different|instead|change)\b",
     flags=re.IGNORECASE,
 )
 
@@ -78,12 +82,20 @@ class AgentResult(BaseModel):
 
 
 def _is_explicit_confirmation(text: str) -> bool:
-    """Return True only when user text explicitly affirms without negation."""
-    return bool(_CONFIRM_RE.search(text)) and not bool(_CANCEL_RE.search(text))
+    """Return True only when user text explicitly affirms without negation or unrelated query intent."""
+    if "?" in text:
+        return False
+    if _CANCEL_RE.search(text):
+        return False
+    if _NON_CONFIRM_INTENT_RE.search(text):
+        return False
+    return bool(_CONFIRM_RE.search(text))
 
 
 def _is_explicit_cancellation(text: str) -> bool:
-    """Return True when user text explicitly declines/cancels a pending confirmation."""
+    """Return True when user text explicitly declines/rejects/cancels a pending confirmation."""
+    if "?" in text:
+        return False
     return bool(_CANCEL_RE.search(text))
 
 
@@ -142,10 +154,7 @@ class PayLiteAgent:
                 auth,
                 None,
             )
-            cancel_msg = (
-                f"Cancelled the pending refund request for payment {pending.payment_id}. "
-                "No refund was executed."
-            )
+            cancel_msg = "No problem! I've cancelled the refund request. No refund was processed."
             self._record_turn(conversation.conversation_id, auth, user_message, cancel_msg, [])
             self._log_turn_metrics(
                 conversation_id=conversation.conversation_id,
@@ -409,6 +418,15 @@ class PayLiteAgent:
                 active_pending_summary = self._to_pending_summary(pending)
                 pending_created_this_turn = True
 
+            if tool_name == "create_refund" and not tool_result.success and pending is not None:
+                self.conversation_manager.set_pending_refund(
+                    conversation.conversation_id,
+                    auth,
+                    None,
+                )
+                pending = None
+                active_pending_summary = None
+
             if not tool_result.success and tool_result.error_code in _TERMINAL_FAILURE_CODES:
                 denied_msg = tool_result.message or "Operation could not be completed."
                 citations = self._resolve_citations(
@@ -426,6 +444,37 @@ class PayLiteAgent:
                 return AgentResult(
                     success=False,
                     message=denied_msg,
+                    tool_calls=tool_calls_summary,
+                    citations=citations,
+                    pending_refund=active_pending_summary,
+                    error_code=tool_result.error_code,
+                )
+
+            if tool_name == "create_refund" and not tool_result.success and len(tool_observations) == 1:
+                err_msg = tool_result.message or "I couldn't process this refund request."
+                citations = self._resolve_citations(
+                    cited_sources=[],
+                    policy_evidence_map=policy_evidence_map,
+                    fallback_citations=fallback_citations,
+                )
+                self._record_turn(
+                    conversation.conversation_id,
+                    auth,
+                    user_message,
+                    err_msg,
+                    tool_calls_summary,
+                )
+                self._log_turn_metrics(
+                    conversation_id=conversation.conversation_id,
+                    total_ms=(time.perf_counter() - turn_start) * 1000.0,
+                    planning_ms=planning_ms,
+                    final_generation_ms=final_generation_ms,
+                    llm_requests=llm_requests,
+                    tool_timings=tool_timings,
+                )
+                return AgentResult(
+                    success=False,
+                    message=err_msg,
                     tool_calls=tool_calls_summary,
                     citations=citations,
                     pending_refund=active_pending_summary,
@@ -648,11 +697,16 @@ class PayLiteAgent:
                 tool_calls=summary,
             )
 
-        # Clear stale expired/used/invalid tokens; preserve on transient backend error.
+        # Clear stale or definitively rejected tokens; preserve on transient backend error.
         if tool_result.error_code in {
             "CONFIRMATION_TOKEN_EXPIRED",
             "INVALID_CONFIRMATION_TOKEN",
             "CONFIRMATION_TOKEN_ALREADY_USED",
+            "INSUFFICIENT_REFUNDABLE_AMOUNT",
+            "INSUFFICIENT_BALANCE",
+            "INVALID_PAYMENT_STATE",
+            "PAYMENT_NOT_FOUND",
+            "IDEMPOTENCY_CONFLICT",
         }:
             self.conversation_manager.set_pending_refund(
                 conversation.conversation_id,
@@ -712,7 +766,10 @@ class PayLiteAgent:
 
     @staticmethod
     def _compact_tool_data(tool_name: str, data: dict[str, Any]) -> dict[str, Any]:
-        """Trim redundant metadata fields from search_policies observations sent to the LLM."""
+        """Trim redundant or internal metadata fields from tool observations sent to the LLM."""
+        if tool_name == "create_refund":
+            hidden_fields = {"confirmation_token", "expires_at", "idempotency_key"}
+            return {k: v for k, v in data.items() if k not in hidden_fields}
         if tool_name != "search_policies":
             return data
         compact = {

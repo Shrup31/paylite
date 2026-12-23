@@ -23,6 +23,7 @@ from app.clients.exceptions import (
     DownstreamServiceUnavailableError,
     DownstreamTimeoutError,
     IdempotencyConflictError,
+    InsufficientBalanceError,
     InsufficientRefundableAmountError,
     InvalidClientRequestError,
     InvalidPaymentStateError,
@@ -149,7 +150,7 @@ def _extract_problem_fields(response: httpx.Response) -> tuple[str, str]:
     return code, detail
 
 
-def request_downstream_json(
+def _request_downstream_raw_json(
     *,
     http_client: httpx.Client | None,
     base_url: str,
@@ -162,8 +163,8 @@ def request_downstream_json(
     correlation_id: str,
     downstream_service: str = "downstream",
     not_found_error_factory: Any = None,
-) -> dict[str, Any]:
-    """Execute a synchronous downstream REST JSON request with PayLite error normalization."""
+) -> Any:
+    """Execute a synchronous downstream REST request and parse normalized JSON."""
     url = f"{base_url.rstrip('/')}{path}"
     start = time.perf_counter()
     try:
@@ -223,12 +224,9 @@ def request_downstream_json(
 
     if 200 <= response.status_code < 300:
         try:
-            data = response.json()
+            return response.json()
         except ValueError as exc:
             raise DownstreamBadResponseError(correlation_id=correlation_id) from exc
-        if not isinstance(data, dict):
-            raise DownstreamBadResponseError(correlation_id=correlation_id)
-        return data
 
     code, detail = _extract_problem_fields(response)
     status_code = response.status_code
@@ -276,8 +274,8 @@ def request_downstream_json(
         )
     if status_code == 422:
         if "INSUFFICIENT" in code.upper() or "BALANCE" in code.upper():
-            raise InsufficientRefundableAmountError(
-                detail or "Unprocessable monetary operation.",
+            raise InsufficientBalanceError(
+                detail or "Merchant balance is insufficient for the requested refund.",
                 correlation_id=correlation_id,
             )
         raise InvalidClientRequestError(
@@ -290,6 +288,72 @@ def request_downstream_json(
             correlation_id=correlation_id,
         )
     raise DownstreamBadResponseError(correlation_id=correlation_id)
+
+
+def request_downstream_json(
+    *,
+    http_client: httpx.Client | None,
+    base_url: str,
+    timeout: float | httpx.Timeout,
+    method: str,
+    path: str,
+    headers: dict[str, str],
+    params: dict[str, Any] | None = None,
+    content: str | bytes | None = None,
+    correlation_id: str,
+    downstream_service: str = "downstream",
+    not_found_error_factory: Any = None,
+) -> dict[str, Any]:
+    """Execute a synchronous downstream REST request requiring a JSON object response."""
+    data = _request_downstream_raw_json(
+        http_client=http_client,
+        base_url=base_url,
+        timeout=timeout,
+        method=method,
+        path=path,
+        headers=headers,
+        params=params,
+        content=content,
+        correlation_id=correlation_id,
+        downstream_service=downstream_service,
+        not_found_error_factory=not_found_error_factory,
+    )
+    if not isinstance(data, dict):
+        raise DownstreamBadResponseError(correlation_id=correlation_id)
+    return data
+
+
+def request_downstream_json_payload(
+    *,
+    http_client: httpx.Client | None,
+    base_url: str,
+    timeout: float | httpx.Timeout,
+    method: str,
+    path: str,
+    headers: dict[str, str],
+    params: dict[str, Any] | None = None,
+    content: str | bytes | None = None,
+    correlation_id: str,
+    downstream_service: str = "downstream",
+    not_found_error_factory: Any = None,
+) -> dict[str, Any] | list[Any]:
+    """Execute a synchronous downstream REST request accepting either a JSON object or array."""
+    data = _request_downstream_raw_json(
+        http_client=http_client,
+        base_url=base_url,
+        timeout=timeout,
+        method=method,
+        path=path,
+        headers=headers,
+        params=params,
+        content=content,
+        correlation_id=correlation_id,
+        downstream_service=downstream_service,
+        not_found_error_factory=not_found_error_factory,
+    )
+    if not isinstance(data, (dict, list)):
+        raise DownstreamBadResponseError(correlation_id=correlation_id)
+    return data
 
 
 def resolve_uuid(value: UUID | str, field_name: str, correlation_id: str | None = None) -> UUID:

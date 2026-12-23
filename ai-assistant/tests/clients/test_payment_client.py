@@ -19,7 +19,9 @@ from app.clients.exceptions import (
     InsufficientRefundableAmountError,
     InvalidPaymentStateError,
     MerchantAccessDeniedError,
+    MockDataError,
     PaymentNotFoundError,
+    RefundHistoryUnavailableError,
 )
 from app.clients.payment_client import MockPaymentClient, RestPaymentClient
 from app.schemas.payment import PaymentStatus
@@ -379,3 +381,310 @@ def test_rest_payment_client_module2_endpoints_headers_and_errors() -> None:
     with httpx.Client(transport=httpx.MockTransport(down_handler)) as d_http:
         with pytest.raises(DownstreamServiceUnavailableError):
             RestPaymentClient("http://localhost:8082", http_client=d_http).get_payment_status(P1_CAPTURED_INR, ctx)
+
+
+def test_rest_payment_client_uses_remaining_refundable_amount_when_provided() -> None:
+    ctx = MerchantContext(
+        userId=UUID("99999999-9999-4999-8999-999999999901"),
+        merchantId=MERCHANT_1,
+        role="MERCHANT_ADMIN",
+        permissions=["PAYMENT_READ", "REFUND_CREATE"],
+        access_token="jwt-token-m2",
+    )
+
+    def partial_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == f"/api/payments/{P1_PARTIAL_INR}":
+            return httpx.Response(
+                200,
+                json={
+                    "paymentId": str(P1_PARTIAL_INR),
+                    "merchantReference": "ORD-1002",
+                    "amount": 5000.00,
+                    "currency": "INR",
+                    "method": "UPI",
+                    "status": "PARTIALLY_REFUNDED",
+                    "fee": 50.00,
+                    "createdAt": "2026-12-09T11:30:00Z",
+                    "merchantId": str(MERCHANT_1),
+                    "updatedAt": "2026-12-10T08:15:00Z",
+                },
+            )
+        if request.url.path == f"/api/payments/{P1_PARTIAL_INR}/refunds":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "refundId": "f1000000-0000-4000-8000-000000000101",
+                        "paymentId": str(P1_PARTIAL_INR),
+                        "amount": 3000.00,
+                        "currency": "INR",
+                        "fee": 0.00,
+                        "netAmount": 3000.00,
+                        "createdAt": "2026-12-10T08:15:00Z",
+                    }
+                ],
+            )
+        return httpx.Response(404, json={"code": "PAYMENT_NOT_FOUND", "detail": "Not found"})
+
+    with httpx.Client(transport=httpx.MockTransport(partial_handler)) as p_http:
+        rest = RestPaymentClient("http://localhost:8082", http_client=p_http)
+        assert rest.get_remaining_refundable_amount(P1_PARTIAL_INR, ctx) == Decimal("2000.00")
+
+
+def test_list_payment_refunds_and_fail_closed_unavailable_history(tmp_path: Path) -> None:
+    target = tmp_path / "mock_payments.json"
+    pid = "7409a2f6-517c-4bd8-9498-840d78019983"
+    target.write_text(
+        json.dumps(
+            {
+                "payments": [
+                    {
+                        "payment_id": pid,
+                        "merchant_id": str(MERCHANT_1),
+                        "amount": "10000.00",
+                        "currency": "INR",
+                        "payment_method": "CARD",
+                        "status": "PARTIALLY_REFUNDED",
+                        "merchant_reference": "ORD-10K",
+                        "decline_code": None,
+                        "card_last_four": "4242",
+                        "platform_fee": "150.00",
+                        "created_at": "2026-12-10T10:00:00Z",
+                        "updated_at": "2026-12-10T10:10:00Z",
+                    }
+                ],
+                "refunds": [
+                    {
+                        "refund_id": "f1000000-0000-4000-8000-000000000001",
+                        "payment_id": pid,
+                        "merchant_id": str(MERCHANT_1),
+                        "amount": "2000.00",
+                        "currency": "INR",
+                        "status": "PROCESSED",
+                        "idempotency_key": "k1",
+                        "reason": "Partial 1",
+                        "created_at": "2026-12-10T10:05:00Z",
+                    },
+                    {
+                        "refund_id": "f1000000-0000-4000-8000-000000000002",
+                        "payment_id": pid,
+                        "merchant_id": str(MERCHANT_1),
+                        "amount": "2000.00",
+                        "currency": "INR",
+                        "status": "PROCESSED",
+                        "idempotency_key": "k2",
+                        "reason": "Partial 2",
+                        "created_at": "2026-12-10T10:10:00Z",
+                    },
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    mock_client = MockPaymentClient(target)
+    refunds = mock_client.list_payment_refunds(pid, MERCHANT_1)
+    assert len(refunds) == 2
+    summary = mock_client.get_refund_summary(pid, MERCHANT_1)
+    assert summary.already_refunded_amount == Decimal("4000.00")
+    assert summary.remaining_refundable_amount == Decimal("6000.00")
+
+    # Missing 'refunds' dataset raises MockDataError instead of returning ₹0 refunded.
+    target.write_text(
+        json.dumps(
+            {
+                "payments": [
+                    {
+                        "payment_id": pid,
+                        "merchant_id": str(MERCHANT_1),
+                        "amount": "10000.00",
+                        "currency": "INR",
+                        "payment_method": "CARD",
+                        "status": "PARTIALLY_REFUNDED",
+                        "merchant_reference": "ORD-10K",
+                        "decline_code": None,
+                        "card_last_four": "4242",
+                        "platform_fee": "150.00",
+                        "created_at": "2026-12-10T10:00:00Z",
+                        "updated_at": "2026-12-10T10:10:00Z",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(MockDataError):
+        mock_client.list_payment_refunds(pid, MERCHANT_1)
+    with pytest.raises(MockDataError):
+        mock_client.get_refund_summary(pid, MERCHANT_1)
+
+    # REST GET /api/payments/{paymentId}/refunds returning List<RefundHistoryResponse>
+    # computes exact summary without double-subtracting, handles empty, paginated, and error responses.
+    ctx = MerchantContext(
+        userId=UUID("99999999-9999-4999-8999-999999999901"),
+        merchantId=MERCHANT_1,
+        role="MERCHANT_ADMIN",
+        permissions=["PAYMENT_READ", "REFUND_CREATE"],
+        access_token="jwt-token-m2",
+    )
+    recorded_urls: list[str] = []
+
+    def with_refunds_handler(request: httpx.Request) -> httpx.Response:
+        recorded_urls.append(f"{request.method} {request.url.path}")
+        assert request.headers.get("authorization") == "Bearer jwt-token-m2"
+        if request.url.path == f"/api/payments/{pid}":
+            return httpx.Response(
+                200,
+                json={
+                    "paymentId": pid,
+                    "merchantReference": "ORD-10K",
+                    "amount": 10000.00,
+                    "currency": "INR",
+                    "method": "CARD",
+                    "status": "PARTIALLY_REFUNDED",
+                    "fee": 150.00,
+                    "createdAt": "2026-12-10T10:00:00Z",
+                    "merchantId": str(MERCHANT_1),
+                    "updatedAt": "2026-12-10T10:10:00Z",
+                },
+            )
+        if request.url.path == f"/api/payments/{pid}/refunds":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "refundId": "f1000000-0000-4000-8000-000000000001",
+                        "paymentId": pid,
+                        "amount": 2000.00,
+                        "currency": "INR",
+                        "fee": 0.00,
+                        "netAmount": 2000.00,
+                        "createdAt": "2026-12-10T10:05:00Z",
+                    },
+                    {
+                        "refundId": "f1000000-0000-4000-8000-000000000002",
+                        "paymentId": pid,
+                        "amount": 2000.00,
+                        "currency": "INR",
+                        "fee": 0.00,
+                        "netAmount": 2000.00,
+                        "createdAt": "2026-12-10T10:10:00Z",
+                    },
+                ],
+            )
+        return httpx.Response(404, json={"code": "PAYMENT_NOT_FOUND", "detail": "Not found"})
+
+    with httpx.Client(transport=httpx.MockTransport(with_refunds_handler)) as http:
+        rest = RestPaymentClient("http://localhost:8082", http_client=http)
+        rest_refunds = rest.list_payment_refunds(pid, ctx)
+        assert len(rest_refunds) == 2
+        assert f"GET /api/payments/{pid}/refunds" in recorded_urls
+        rest_summary = rest.get_refund_summary(pid, ctx)
+        assert rest_summary.already_refunded_amount == Decimal("4000.00")
+        assert rest_summary.remaining_refundable_amount == Decimal("6000.00")
+
+    # Paginated refund-history responses fetch all pages.
+    def paginated_refunds_handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == f"/api/payments/{pid}/refunds"
+        page = request.url.params.get("page", "0")
+        if page == "0":
+            return httpx.Response(
+                200,
+                json={
+                    "content": [
+                        {
+                            "refundId": "f1000000-0000-4000-8000-000000000001",
+                            "paymentId": pid,
+                            "amount": 2000.00,
+                            "currency": "INR",
+                            "fee": 0.00,
+                            "netAmount": 2000.00,
+                            "createdAt": "2026-12-10T10:05:00Z",
+                        }
+                    ],
+                    "page": 0,
+                    "size": 1,
+                    "totalPages": 2,
+                    "last": False,
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "content": [
+                    {
+                        "refundId": "f1000000-0000-4000-8000-000000000002",
+                        "paymentId": pid,
+                        "amount": 2000.00,
+                        "currency": "INR",
+                        "fee": 0.00,
+                        "netAmount": 2000.00,
+                        "createdAt": "2026-12-10T10:10:00Z",
+                    }
+                ],
+                "page": 1,
+                "size": 1,
+                "totalPages": 2,
+                "last": True,
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(paginated_refunds_handler)) as http:
+        rest = RestPaymentClient("http://localhost:8082", http_client=http)
+        assert len(rest.list_payment_refunds(pid, ctx)) == 2
+
+    # Empty array [] from GET /api/payments/{id}/refunds returns [],
+    # and PARTIALLY_REFUNDED with [] fails closed with RefundHistoryUnavailableError.
+    def empty_refunds_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == f"/api/payments/{pid}":
+            return httpx.Response(
+                200,
+                json={
+                    "paymentId": pid,
+                    "merchantReference": "ORD-10K",
+                    "amount": 10000.00,
+                    "currency": "INR",
+                    "method": "CARD",
+                    "status": "PARTIALLY_REFUNDED",
+                    "fee": 150.00,
+                    "createdAt": "2026-12-10T10:00:00Z",
+                    "merchantId": str(MERCHANT_1),
+                    "updatedAt": "2026-12-10T10:10:00Z",
+                },
+            )
+        if request.url.path == f"/api/payments/{pid}/refunds":
+            return httpx.Response(200, json=[])
+        return httpx.Response(404, json={"code": "PAYMENT_NOT_FOUND", "detail": "Not found"})
+
+    with httpx.Client(transport=httpx.MockTransport(empty_refunds_handler)) as http:
+        rest = RestPaymentClient("http://localhost:8082", http_client=http)
+        assert rest.list_payment_refunds(pid, ctx) == []
+        with pytest.raises(RefundHistoryUnavailableError):
+            rest.get_refund_summary(pid, ctx)
+
+    # HTTP errors, timeouts, and invalid response structures on /refunds are normalized.
+    with httpx.Client(
+        transport=httpx.MockTransport(
+            lambda r: httpx.Response(503, json={"detail": "down"})
+        )
+    ) as http:
+        with pytest.raises(DownstreamServiceUnavailableError):
+            RestPaymentClient("http://localhost:8082", http_client=http).list_payment_refunds(pid, ctx)
+
+    def timeout_refunds_handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    with httpx.Client(transport=httpx.MockTransport(timeout_refunds_handler)) as http:
+        with pytest.raises(DownstreamTimeoutError):
+            RestPaymentClient("http://localhost:8082", http_client=http).list_payment_refunds(pid, ctx)
+
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json={"unexpected": "object"}))
+    ) as http:
+        with pytest.raises(DownstreamBadResponseError):
+            RestPaymentClient("http://localhost:8082", http_client=http).list_payment_refunds(pid, ctx)
+
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda r: httpx.Response(200, json=[{"bad": "item"}]))
+    ) as http:
+        with pytest.raises(DownstreamBadResponseError):
+            RestPaymentClient("http://localhost:8082", http_client=http).list_payment_refunds(pid, ctx)

@@ -104,8 +104,10 @@ def create_mcp_server(
         name="create_refund",
         description=(
             "Initiate or confirm a refund for a captured or partially refunded payment owned "
-            "by the authenticated merchant. Step 1 (without confirmation_token) validates "
-            "eligibility and returns CONFIRMATION_REQUIRED with a single-use confirmation_token. "
+            "by the authenticated merchant. Omit `amount` (or pass null) for a full refund of "
+            "the entire remaining refundable amount, or provide `amount` for a specific partial refund. "
+            "Step 1 (without confirmation_token) validates eligibility and returns "
+            "CONFIRMATION_REQUIRED with a single-use confirmation_token. "
             "Step 2 (with confirmation_token) executes the refund after explicit user confirmation."
         ),
     )

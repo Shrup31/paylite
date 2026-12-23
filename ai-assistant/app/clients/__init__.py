@@ -4,6 +4,7 @@ from app.clients.base import MerchantContext, MerchantIdentity
 from app.clients.exceptions import (
     BackendNotImplementedError,
     IdempotencyConflictError,
+    InsufficientBalanceError,
     InsufficientRefundableAmountError,
     InvalidClientRequestError,
     InvalidPaymentStateError,
@@ -13,6 +14,7 @@ from app.clients.exceptions import (
     MockDataError,
     PayLiteClientError,
     PaymentNotFoundError,
+    RefundHistoryUnavailableError,
 )
 from app.clients.factory import get_invoice_client, get_ledger_client, get_payment_client
 from app.clients.invoice_client import InvoiceClient, MockInvoiceClient, RestInvoiceClient
@@ -22,6 +24,7 @@ from app.clients.payment_client import MockPaymentClient, PaymentClient, RestPay
 __all__ = [
     "BackendNotImplementedError",
     "IdempotencyConflictError",
+    "InsufficientBalanceError",
     "InsufficientRefundableAmountError",
     "InvalidClientRequestError",
     "InvalidPaymentStateError",
@@ -39,6 +42,7 @@ __all__ = [
     "PayLiteClientError",
     "PaymentClient",
     "PaymentNotFoundError",
+    "RefundHistoryUnavailableError",
     "RestInvoiceClient",
     "RestLedgerClient",
     "RestPaymentClient",
