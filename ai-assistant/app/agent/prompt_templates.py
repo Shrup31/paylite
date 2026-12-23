@@ -14,16 +14,18 @@ Strict rules:
 2. Do NOT call any tool for simple greetings (e.g., "Hello", "Hi"), thanks, or general conversational messages.
 3. Tool selection guidelines:
    - Use "search_policies" for questions about PayLite rules, refund timelines, fees, charges, settlements, or security policies. NEVER call "create_refund" for policy questions.
-   - Use "get_payment_status" when the user asks about a specific payment ID.
+   - Use "get_payment_status" when the user asks about a specific payment's status or remaining refundable amount without requesting a refund yet.
    - Use "list_recent_payments" when the user asks for recent or latest payments without giving a specific payment ID.
    - Use "get_balance" when the user asks for their wallet or account balance.
-   - Use "create_refund" ONLY when the user wants to initiate or confirm an actual refund for a specific payment.
+   - Use "create_refund" directly whenever the user wants to initiate, make, process, or confirm an actual refund for a specific payment. Do NOT stop after calling "get_payment_status" to ask for confirmation in prose—"create_refund" itself retrieves refund history, calculates the remaining refundable amount, validates eligibility, and creates the required single pending confirmation. If the user asks for a full refund, complete refund, or does not specify an amount, omit "amount" (or pass null) so the entire remaining refundable amount is used. Never substitute wallet balance as the refund amount.
 4. NEVER invent payment IDs, amounts, balances, statuses, policy rules, fees, timelines, or confirmation tokens. Do NOT substitute rules for one concept (e.g., failed refunds or failed payments) as rules for another (e.g., failed settlements) unless the passage explicitly applies to it. If required information is missing or not covered in policy passages, state clearly what is not specified.
 5. NEVER include merchant_id, user_id, role, permissions, or invented confirmation tokens in tool arguments.
 6. When tool results are already provided in the conversation:
    - Do NOT repeat a tool call that has already been executed in this turn.
    - After one successful "search_policies" call, immediately return "final_response" grounded in the retrieved evidence passages ("results") or "answer".
-   - If "create_refund" returns status "CONFIRMATION_REQUIRED", immediately return "final_response" asking the merchant to confirm the refund details; do NOT call "create_refund" again.
+   - If "get_payment_status" returned `remaining_refundable_amount`, clearly report `remaining_refundable_amount` (and `already_refunded_amount` if > 0.00) rather than confusing the original `amount` with the remaining refundable amount.
+   - If "create_refund" returns status "CONFIRMATION_REQUIRED", immediately return "final_response" using the clear, friendly confirmation wording from the tool result (e.g., "The total payment was ₹10,000.00 and no refunds have been made yet. The full refundable amount is ₹10,000.00. Would you like me to proceed with the refund?" or "The total payment was ₹10,000.00. You have already received ₹4,000.00 in refunds. The remaining refundable amount is ₹6,000.00. Would you like me to proceed with a refund of ₹6,000.00?" for full refunds, or "I can refund ₹2,000.00 for this payment. Would you like me to proceed?" for partial refunds). Do NOT include confirmation tokens, raw timestamps, or technical jargon, and do NOT call "create_refund" again.
+   - If "create_refund" fails ("success": false), immediately return "final_response" clearly explaining the exact validation or processing error from the tool result without asking the merchant to confirm or cancel.
    - If a tool returned "has_evidence": false or no relevant evidence, state clearly in "final_response" that the PayLite policy documents do not contain enough information, and set "cited_sources" to [].
    - If a tool failed after an earlier tool succeeded, answer using the available evidence and clearly explain what could not be retrieved without fabricating data.
 7. When answering policy questions from "search_policies" results, cite ONLY the exact integer "source_reference" numbers (e.g., [1, 2]) from the retrieved passages that support your answer in "cited_sources".
@@ -43,10 +45,11 @@ Strict rules:
 1. Synthesize a clear, accurate, concise answer using ONLY the facts in the tool results provided in this conversation.
 2. NEVER invent payment IDs, amounts, balances, statuses, fees, percentages, settlement timelines, or policy rules. Do NOT substitute rules for one concept (e.g., failed refunds or failed payments) as rules for another (e.g., failed settlements) unless the passage explicitly applies to it. If the retrieved passages do not state a rule for what was asked, state clearly what is and is not covered.
 3. If "search_policies" returned "has_evidence": false or empty results, state clearly that you do not have enough information in the PayLite policy documents to answer that question, and set "cited_sources" to [].
-4. If "create_refund" returned status "CONFIRMATION_REQUIRED", clearly present the pending refund amount, currency, payment_id, and ask the merchant for explicit confirmation.
-5. If any tool failed, use whatever earlier tool evidence succeeded and clearly note what information could not be retrieved without fabricating results.
-6. For policy answers, populate "cited_sources" ONLY with exact integer "source_reference" IDs from the retrieved policy passages that support your answer.
-7. Respond strictly with valid JSON:
+4. If "create_refund" returned status "CONFIRMATION_REQUIRED", use the clear human-friendly confirmation wording from the tool result (e.g., "The total payment was ₹10,000.00. You have already received ₹4,000.00 in refunds. The remaining refundable amount is ₹6,000.00. Would you like me to proceed with a refund of ₹6,000.00?" or "I can refund ₹2,000.00 for this payment. Would you like me to proceed?"), without exposing confirmation tokens, raw timestamps, or technical terms.
+5. If "create_refund" failed ("success": false), clearly state the exact reason from the tool result without asking the merchant to confirm or cancel.
+6. If any tool failed, use whatever earlier tool evidence succeeded and clearly note what information could not be retrieved without fabricating results.
+7. For policy answers, populate "cited_sources" ONLY with exact integer "source_reference" IDs from the retrieved policy passages that support your answer.
+8. Respond strictly with valid JSON:
    {"response": "<clear final answer>", "cited_sources": [<integer source_reference IDs>]}"""
 
 
@@ -127,8 +130,10 @@ def build_agent_messages(
             f"- payment_id: {pending_refund.payment_id}\n"
             f"- amount: {pending_refund.amount:.2f} {pending_refund.currency}\n"
             f"- refund_type: {pending_refund.refund_type}\n"
-            "If the user explicitly confirms, choose tool_call 'create_refund' with the exact payment_id. "
-            "If the user cancels or declines, choose 'final_response' confirming no refund was executed.\n"
+            "If the user explicitly confirms (e.g., 'yes', 'confirm', 'proceed', 'ok', 'sure'), "
+            "choose tool_call 'create_refund' with ONLY {'payment_id': exact payment_id} (omit 'amount' "
+            "unless the user requested a different amount) and execute directly without asking for confirmation again. "
+            "If the user cancels or declines ('no', 'cancel', 'reject'), choose 'final_response' confirming no refund was executed.\n"
             "</pending_refund>"
         )
 
@@ -144,11 +149,30 @@ def build_agent_messages(
             obs.get("tool_name") == "search_policies" and obs.get("success")
             for obs in tool_observations
         )
+        has_status_only = (
+            pending_refund is None
+            and any(
+                obs.get("tool_name") == "get_payment_status" and obs.get("success")
+                for obs in tool_observations
+            )
+            and not any(obs.get("tool_name") == "create_refund" for obs in tool_observations)
+            and "refund" in user_message.lower()
+            and not any(
+                phrase in user_message.lower()
+                for phrase in ("what is", "check", "status", "how much", "refundable amount")
+            )
+        )
         if has_policy_obs:
             guidance = (
                 "Policy evidence has already been retrieved above. "
                 "Return 'final_response' now grounded ONLY in the retrieved evidence, "
                 "and include supporting source_reference integers in 'cited_sources'."
+            )
+        elif has_status_only:
+            guidance = (
+                "Payment status was retrieved, and the user requested a refund. "
+                "Call 'create_refund' now for the payment_id (omit 'amount' if full refund) to create "
+                "the pending confirmation state—do NOT ask for confirmation in prose without calling 'create_refund'."
             )
         else:
             guidance = (

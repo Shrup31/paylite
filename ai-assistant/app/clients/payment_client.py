@@ -17,6 +17,7 @@ from app.clients.base import (
     paginate_items,
     read_json_file,
     request_downstream_json,
+    request_downstream_json_payload,
     resolve_correlation_id,
     resolve_merchant_id,
     resolve_uuid,
@@ -31,11 +32,14 @@ from app.clients.exceptions import (
     InvalidClientRequestError,
     InvalidPaymentStateError,
     MerchantAccessDeniedError,
+    MockDataError,
     PaymentNotFoundError,
+    RefundHistoryUnavailableError,
 )
 from app.schemas.payment import (
     PaginatedPayments,
     PaymentRecord,
+    PaymentRefundSummary,
     PaymentStatus,
     quantize_money,
 )
@@ -49,6 +53,94 @@ _NON_REFUNDABLE_STATES = {
     PaymentStatus.FAILED,
     PaymentStatus.CANCELLED,
 }
+
+
+def compute_payment_refund_summary(
+    payment: PaymentRecord,
+    raw_refunds: list[dict[str, Any]] | None = None,
+    *,
+    correlation_id: str | None = None,
+) -> PaymentRefundSummary:
+    """Authoritatively compute refundable base, already refunded, and remaining refundable amounts."""
+    base_amount = quantize_money(payment.amount)
+    if payment.status in _NON_REFUNDABLE_STATES:
+        return PaymentRefundSummary(
+            payment=payment,
+            refundable_base_amount=base_amount,
+            already_refunded_amount=Decimal("0.00"),
+            remaining_refundable_amount=Decimal("0.00"),
+            is_refund_eligible=False,
+        )
+
+    if raw_refunds is not None:
+        already_refunded = sum(
+            (
+                quantize_money(r["amount"])
+                for r in raw_refunds
+                if UUID(str(r["payment_id"])) == payment.payment_id
+                and str(r.get("status", "")).upper()
+                in {RefundStatus.PENDING.value, RefundStatus.PROCESSED.value}
+            ),
+            Decimal("0.00"),
+        )
+        already_refunded = quantize_money(already_refunded)
+        if payment.status == PaymentStatus.REFUNDED:
+            return PaymentRefundSummary(
+                payment=payment,
+                refundable_base_amount=base_amount,
+                already_refunded_amount=max(already_refunded, base_amount),
+                remaining_refundable_amount=Decimal("0.00"),
+                is_refund_eligible=False,
+            )
+        if payment.status == PaymentStatus.PARTIALLY_REFUNDED and already_refunded <= Decimal("0.00"):
+            raise RefundHistoryUnavailableError(
+                "Refund transaction history for this partially refunded payment returned no completed "
+                "refund records, so the remaining refundable amount cannot be verified.",
+                correlation_id=correlation_id,
+            )
+        remaining = max(Decimal("0.00"), quantize_money(base_amount - already_refunded))
+        return PaymentRefundSummary(
+            payment=payment,
+            refundable_base_amount=base_amount,
+            already_refunded_amount=already_refunded,
+            remaining_refundable_amount=remaining,
+            is_refund_eligible=remaining > Decimal("0.00"),
+        )
+
+    if payment.status == PaymentStatus.REFUNDED:
+        return PaymentRefundSummary(
+            payment=payment,
+            refundable_base_amount=base_amount,
+            already_refunded_amount=base_amount,
+            remaining_refundable_amount=Decimal("0.00"),
+            is_refund_eligible=False,
+        )
+
+    if payment.remaining_refundable_amount is not None:
+        remaining = max(Decimal("0.00"), quantize_money(payment.remaining_refundable_amount))
+        already_refunded = max(Decimal("0.00"), quantize_money(base_amount - remaining))
+        return PaymentRefundSummary(
+            payment=payment,
+            refundable_base_amount=base_amount,
+            already_refunded_amount=already_refunded,
+            remaining_refundable_amount=remaining,
+            is_refund_eligible=remaining > Decimal("0.00"),
+        )
+
+    if payment.status == PaymentStatus.PARTIALLY_REFUNDED:
+        raise RefundHistoryUnavailableError(
+            "Refund transaction history could not be retrieved for this partially refunded payment, "
+            "so the remaining refundable amount cannot be verified.",
+            correlation_id=correlation_id,
+        )
+
+    return PaymentRefundSummary(
+        payment=payment,
+        refundable_base_amount=base_amount,
+        already_refunded_amount=Decimal("0.00"),
+        remaining_refundable_amount=base_amount,
+        is_refund_eligible=base_amount > Decimal("0.00"),
+    )
 
 
 class PaymentClient(ABC):
@@ -87,6 +179,64 @@ class PaymentClient(ABC):
         correlation_id: str | None = None,
     ) -> Decimal:
         """Return the remaining refundable amount for a payment owned by `merchant_id`."""
+
+    def list_payment_refunds(
+        self,
+        payment_id: UUID | str,
+        merchant_id: MerchantIdentity,
+        *,
+        correlation_id: str | None = None,
+    ) -> list[RefundRecord]:
+        """Return refund transactions associated with `payment_id` for `merchant_id`."""
+        corr_id = resolve_correlation_id(correlation_id)
+        raise RefundHistoryUnavailableError(correlation_id=corr_id)
+
+    def get_refund_summary_for_payment(
+        self,
+        payment: PaymentRecord,
+        merchant_id: MerchantIdentity,
+        *,
+        correlation_id: str | None = None,
+    ) -> PaymentRefundSummary:
+        """Return authoritative refund summary for an already-fetched `PaymentRecord`."""
+        corr_id = resolve_correlation_id(correlation_id)
+        requesting_merchant_id = resolve_merchant_id(merchant_id, correlation_id=corr_id)
+        if payment.merchant_id != requesting_merchant_id:
+            raise MerchantAccessDeniedError(correlation_id=corr_id)
+        if payment.status in _NON_REFUNDABLE_STATES:
+            return compute_payment_refund_summary(payment, None)
+        remaining = quantize_money(
+            self.get_remaining_refundable_amount(
+                payment.payment_id,
+                merchant_id,
+                correlation_id=corr_id,
+            )
+        )
+        already_refunded = (
+            quantize_money(payment.amount)
+            if payment.status == PaymentStatus.REFUNDED
+            else max(Decimal("0.00"), quantize_money(payment.amount - remaining))
+        )
+        return PaymentRefundSummary(
+            payment=payment,
+            refundable_base_amount=quantize_money(payment.amount),
+            already_refunded_amount=already_refunded,
+            remaining_refundable_amount=remaining,
+            is_refund_eligible=remaining > Decimal("0.00")
+            and payment.status != PaymentStatus.REFUNDED,
+        )
+
+    def get_refund_summary(
+        self,
+        payment_id: UUID | str,
+        merchant_id: MerchantIdentity,
+        *,
+        correlation_id: str | None = None,
+    ) -> PaymentRefundSummary:
+        """Fetch payment and compute its authoritative refund summary."""
+        corr_id = resolve_correlation_id(correlation_id)
+        payment = self.get_payment_status(payment_id, merchant_id, correlation_id=corr_id)
+        return self.get_refund_summary_for_payment(payment, merchant_id, correlation_id=corr_id)
 
     @abstractmethod
     def create_refund(
@@ -213,13 +363,27 @@ class MockPaymentClient(PaymentClient):
             total_pages=total_pages,
         )
 
-    def get_remaining_refundable_amount(
+    @staticmethod
+    def _extract_refunds_list(
+        dataset: dict[str, Any],
+        *,
+        correlation_id: str,
+    ) -> list[dict[str, Any]]:
+        raw_refunds = dataset.get("refunds")
+        if not isinstance(raw_refunds, list):
+            raise MockDataError(
+                f"Mock payments dataset is missing a valid 'refunds' list (got {type(raw_refunds).__name__}).",
+                correlation_id=correlation_id,
+            )
+        return raw_refunds
+
+    def list_payment_refunds(
         self,
         payment_id: UUID | str,
         merchant_id: MerchantIdentity,
         *,
         correlation_id: str | None = None,
-    ) -> Decimal:
+    ) -> list[RefundRecord]:
         corr_id = resolve_correlation_id(correlation_id)
         target_payment_id = resolve_uuid(payment_id, "payment_id", correlation_id=corr_id)
         requesting_merchant_id = resolve_merchant_id(merchant_id, correlation_id=corr_id)
@@ -229,7 +393,59 @@ class MockPaymentClient(PaymentClient):
             dataset = read_json_file(self.data_file, correlation_id=corr_id)
 
         raw_payments = dataset.get("payments", [])
-        raw_refunds = dataset.get("refunds", [])
+        raw_payment = self._find_payment_dict(raw_payments, target_payment_id)
+        if raw_payment is None:
+            raise PaymentNotFoundError(
+                f"Payment '{target_payment_id}' was not found.",
+                correlation_id=corr_id,
+            )
+        payment = PaymentRecord.model_validate(raw_payment)
+        if payment.merchant_id != requesting_merchant_id:
+            raise MerchantAccessDeniedError(correlation_id=corr_id)
+
+        raw_refunds = self._extract_refunds_list(dataset, correlation_id=corr_id)
+        records = [
+            RefundRecord.model_validate(item)
+            for item in raw_refunds
+            if UUID(str(item["payment_id"])) == target_payment_id
+        ]
+        records.sort(key=lambda r: r.created_at)
+        return records
+
+    def get_refund_summary_for_payment(
+        self,
+        payment: PaymentRecord,
+        merchant_id: MerchantIdentity,
+        *,
+        correlation_id: str | None = None,
+    ) -> PaymentRefundSummary:
+        corr_id = resolve_correlation_id(correlation_id)
+        requesting_merchant_id = resolve_merchant_id(merchant_id, correlation_id=corr_id)
+        if payment.merchant_id != requesting_merchant_id:
+            raise MerchantAccessDeniedError(correlation_id=corr_id)
+        lock = get_file_lock(self.data_file)
+        with lock:
+            dataset = read_json_file(self.data_file, correlation_id=corr_id)
+        raw_refunds = self._extract_refunds_list(dataset, correlation_id=corr_id)
+        return compute_payment_refund_summary(payment, raw_refunds, correlation_id=corr_id)
+
+    def get_refund_summary(
+        self,
+        payment_id: UUID | str,
+        merchant_id: MerchantIdentity,
+        *,
+        correlation_id: str | None = None,
+    ) -> PaymentRefundSummary:
+        corr_id = resolve_correlation_id(correlation_id)
+        target_payment_id = resolve_uuid(payment_id, "payment_id", correlation_id=corr_id)
+        requesting_merchant_id = resolve_merchant_id(merchant_id, correlation_id=corr_id)
+
+        lock = get_file_lock(self.data_file)
+        with lock:
+            dataset = read_json_file(self.data_file, correlation_id=corr_id)
+
+        raw_payments = dataset.get("payments", [])
+        raw_refunds = self._extract_refunds_list(dataset, correlation_id=corr_id)
         raw_payment = self._find_payment_dict(raw_payments, target_payment_id)
         if raw_payment is None:
             raise PaymentNotFoundError(
@@ -241,26 +457,23 @@ class MockPaymentClient(PaymentClient):
         if payment.merchant_id != requesting_merchant_id:
             raise MerchantAccessDeniedError(correlation_id=corr_id)
 
-        if payment.status in _NON_REFUNDABLE_STATES:
+        return compute_payment_refund_summary(payment, raw_refunds, correlation_id=corr_id)
+
+    def get_remaining_refundable_amount(
+        self,
+        payment_id: UUID | str,
+        merchant_id: MerchantIdentity,
+        *,
+        correlation_id: str | None = None,
+    ) -> Decimal:
+        corr_id = resolve_correlation_id(correlation_id)
+        summary = self.get_refund_summary(payment_id, merchant_id, correlation_id=corr_id)
+        if summary.payment.status in _NON_REFUNDABLE_STATES:
             raise InvalidPaymentStateError(
-                f"Cannot refund payment '{target_payment_id}' with status '{payment.status.value}'.",
+                f"Cannot refund payment '{summary.payment.payment_id}' with status '{summary.payment.status.value}'.",
                 correlation_id=corr_id,
             )
-
-        if payment.status == PaymentStatus.REFUNDED:
-            return Decimal("0.00")
-
-        already_refunded = sum(
-            (
-                quantize_money(r["amount"])
-                for r in raw_refunds
-                if UUID(str(r["payment_id"])) == target_payment_id
-                and str(r.get("status")) in {RefundStatus.PENDING.value, RefundStatus.PROCESSED.value}
-            ),
-            Decimal("0.00"),
-        )
-        remaining = payment.amount - already_refunded
-        return max(Decimal("0.00"), quantize_money(remaining))
+        return summary.remaining_refundable_amount
 
     def create_refund(
         self,
@@ -346,22 +559,15 @@ class MockPaymentClient(PaymentClient):
                 )
                 return existing_record
 
-            if payment.status in _NON_REFUNDABLE_STATES:
+            summary = compute_payment_refund_summary(payment, raw_refunds, correlation_id=corr_id)
+            if summary.payment.status in _NON_REFUNDABLE_STATES:
                 raise InvalidPaymentStateError(
                     f"Cannot refund payment '{target_payment_id}' with status '{payment.status.value}'.",
                     correlation_id=corr_id,
                 )
 
-            already_refunded = sum(
-                (
-                    quantize_money(r["amount"])
-                    for r in raw_refunds
-                    if UUID(str(r["payment_id"])) == target_payment_id
-                    and str(r.get("status")) in {RefundStatus.PENDING.value, RefundStatus.PROCESSED.value}
-                ),
-                Decimal("0.00"),
-            )
-            remaining_refundable = payment.amount - already_refunded
+            already_refunded = summary.already_refunded_amount
+            remaining_refundable = summary.remaining_refundable_amount
 
             if payment.status == PaymentStatus.REFUNDED or remaining_refundable <= Decimal("0.00"):
                 raise InsufficientRefundableAmountError(
@@ -493,6 +699,33 @@ class RestPaymentClient(PaymentClient):
         correlation_id: str,
     ) -> PaymentRecord:
         try:
+            remaining_val: str | None = None
+            if raw.get("remainingRefundableAmount") is not None:
+                remaining_val = str(raw["remainingRefundableAmount"])
+            elif raw.get("remaining_refundable_amount") is not None:
+                remaining_val = str(raw["remaining_refundable_amount"])
+            else:
+                refunded_raw = (
+                    raw.get("totalRefundedAmount")
+                    if raw.get("totalRefundedAmount") is not None
+                    else raw.get("refundedAmount")
+                )
+                if refunded_raw is not None:
+                    computed = quantize_money(str(raw["amount"])) - quantize_money(str(refunded_raw))
+                    remaining_val = f"{max(Decimal('0.00'), computed):.2f}"
+                elif isinstance(raw.get("refunds"), list):
+                    summed = sum(
+                        (
+                            quantize_money(str(r["amount"]))
+                            for r in raw["refunds"]
+                            if str(r.get("status", "")).upper()
+                            in {RefundStatus.PENDING.value, RefundStatus.PROCESSED.value}
+                        ),
+                        Decimal("0.00"),
+                    )
+                    computed = quantize_money(str(raw["amount"])) - summed
+                    remaining_val = f"{max(Decimal('0.00'), computed):.2f}"
+
             mapped = {
                 "payment_id": raw["paymentId"],
                 "merchant_id": raw["merchantId"],
@@ -504,6 +737,7 @@ class RestPaymentClient(PaymentClient):
                 "decline_code": raw.get("failureReason"),
                 "card_last_four": raw.get("cardLastFour"),
                 "platform_fee": str(raw["fee"]) if raw.get("fee") is not None else "0.00",
+                "remaining_refundable_amount": remaining_val,
                 "created_at": raw["createdAt"],
                 "updated_at": raw.get("updatedAt") or raw["createdAt"],
             }
@@ -619,6 +853,200 @@ class RestPaymentClient(PaymentClient):
             total_pages=max(total_pages, 0),
         )
 
+    @staticmethod
+    def _normalize_refund_status(raw_status: Any) -> str:
+        if raw_status is None:
+            return RefundStatus.PROCESSED.value
+        upper = str(raw_status).strip().upper()
+        if upper in {"PROCESSED", "COMPLETED", "SUCCESS", "SUCCEEDED"}:
+            return RefundStatus.PROCESSED.value
+        if upper in {"FAILED", "REJECTED", "CANCELLED"}:
+            return RefundStatus.FAILED.value
+        if upper == "PENDING":
+            return RefundStatus.PENDING.value
+        raise ValueError(f"Unsupported refund status: {raw_status!r}")
+
+    @classmethod
+    def _map_refund_record(
+        cls,
+        entry: dict[str, Any],
+        *,
+        target_payment_id: UUID,
+        requesting_merchant_id: UUID,
+        correlation_id: str,
+    ) -> RefundRecord:
+        if not isinstance(entry, dict):
+            raise DownstreamBadResponseError(correlation_id=correlation_id)
+        try:
+            raw_refund_id = entry.get("refundId") if entry.get("refundId") is not None else entry["refund_id"]
+            refund_id = UUID(str(raw_refund_id))
+            raw_payment_id = (
+                entry.get("paymentId")
+                if entry.get("paymentId") is not None
+                else entry.get("payment_id", target_payment_id)
+            )
+            entry_payment_id = UUID(str(raw_payment_id))
+            if entry_payment_id != target_payment_id:
+                raise ValueError("Mismatched paymentId in refund history response.")
+
+            raw_merchant = entry.get("merchantId") if entry.get("merchantId") is not None else entry.get("merchant_id")
+            if raw_merchant is not None and UUID(str(raw_merchant)) != requesting_merchant_id:
+                raise MerchantAccessDeniedError(correlation_id=correlation_id)
+
+            raw_created = entry.get("createdAt") if entry.get("createdAt") is not None else entry["created_at"]
+            return RefundRecord(
+                refund_id=refund_id,
+                payment_id=entry_payment_id,
+                merchant_id=requesting_merchant_id,
+                amount=str(entry["amount"]),
+                currency=str(entry["currency"]),
+                status=cls._normalize_refund_status(entry.get("status")),
+                idempotency_key=str(
+                    entry.get("idempotencyKey") or entry.get("idempotency_key") or f"rest-{refund_id}"
+                ),
+                reason=entry.get("reason"),
+                created_at=raw_created,
+            )
+        except MerchantAccessDeniedError:
+            raise
+        except Exception as exc:
+            raise DownstreamBadResponseError(correlation_id=correlation_id) from exc
+
+    def list_payment_refunds(
+        self,
+        payment_id: UUID | str,
+        merchant_id: MerchantIdentity,
+        *,
+        correlation_id: str | None = None,
+    ) -> list[RefundRecord]:
+        corr_id = resolve_correlation_id(correlation_id)
+        target_payment_id = resolve_uuid(payment_id, "payment_id", correlation_id=corr_id)
+        requesting_merchant_id = resolve_merchant_id(merchant_id, correlation_id=corr_id)
+        headers = self._build_headers(merchant_id, correlation_id=corr_id)
+        path = f"/api/payments/{target_payment_id}/refunds"
+
+        payload = request_downstream_json_payload(
+            http_client=self._http_client,
+            base_url=self.base_url,
+            timeout=self.timeout,
+            method="GET",
+            path=path,
+            headers=headers,
+            correlation_id=corr_id,
+            downstream_service="payments",
+            not_found_error_factory=lambda detail, cid: PaymentNotFoundError(
+                detail or f"Payment '{target_payment_id}' was not found.",
+                correlation_id=cid,
+            ),
+        )
+
+        raw_entries: list[Any] = []
+        if isinstance(payload, list):
+            raw_entries.extend(payload)
+        elif isinstance(payload, dict) and isinstance(payload.get("content"), list):
+            # Support paginated refund-history responses by retrieving every page.
+            raw_entries.extend(payload["content"])
+            current_page = int(payload.get("page", 0))
+            page_size = int(payload.get("size", len(payload["content"]) or 100))
+            total_pages = payload.get("totalPages")
+            is_last = payload.get("last")
+            max_pages = 100
+            while (
+                is_last is False
+                or (is_last is None and total_pages is not None and current_page + 1 < int(total_pages))
+            ):
+                current_page += 1
+                if current_page >= max_pages:
+                    raise DownstreamBadResponseError(correlation_id=corr_id)
+                next_payload = request_downstream_json(
+                    http_client=self._http_client,
+                    base_url=self.base_url,
+                    timeout=self.timeout,
+                    method="GET",
+                    path=path,
+                    headers=headers,
+                    params={"page": current_page, "size": page_size},
+                    correlation_id=corr_id,
+                    downstream_service="payments",
+                    not_found_error_factory=lambda detail, cid: PaymentNotFoundError(
+                        detail or f"Payment '{target_payment_id}' was not found.",
+                        correlation_id=cid,
+                    ),
+                )
+                next_content = next_payload.get("content")
+                if not isinstance(next_content, list):
+                    raise DownstreamBadResponseError(correlation_id=corr_id)
+                raw_entries.extend(next_content)
+                total_pages = next_payload.get("totalPages", total_pages)
+                is_last = next_payload.get("last")
+                if not next_content:
+                    break
+        else:
+            raise DownstreamBadResponseError(correlation_id=corr_id)
+
+        records = [
+            self._map_refund_record(
+                entry,
+                target_payment_id=target_payment_id,
+                requesting_merchant_id=requesting_merchant_id,
+                correlation_id=corr_id,
+            )
+            for entry in raw_entries
+        ]
+        records.sort(key=lambda r: r.created_at)
+        logger.info(
+            "[%s] Retrieved %d refund record(s) for payment %s via %s.",
+            corr_id,
+            len(records),
+            target_payment_id,
+            path,
+        )
+        return records
+
+    def get_refund_summary_for_payment(
+        self,
+        payment: PaymentRecord,
+        merchant_id: MerchantIdentity,
+        *,
+        correlation_id: str | None = None,
+    ) -> PaymentRefundSummary:
+        corr_id = resolve_correlation_id(correlation_id)
+        requesting_merchant_id = resolve_merchant_id(merchant_id, correlation_id=corr_id)
+        if payment.merchant_id != requesting_merchant_id:
+            raise MerchantAccessDeniedError(correlation_id=corr_id)
+
+        if payment.status in _NON_REFUNDABLE_STATES or payment.status in {
+            PaymentStatus.CAPTURED,
+            PaymentStatus.REFUNDED,
+        }:
+            return compute_payment_refund_summary(payment, None, correlation_id=corr_id)
+
+        refunds = self.list_payment_refunds(
+            payment.payment_id,
+            merchant_id,
+            correlation_id=corr_id,
+        )
+        raw_refunds = [
+            {
+                "payment_id": str(refund.payment_id),
+                "amount": f"{refund.amount:.2f}",
+                "status": refund.status.value,
+            }
+            for refund in refunds
+        ]
+        return compute_payment_refund_summary(payment, raw_refunds, correlation_id=corr_id)
+
+    def get_refund_summary(
+        self,
+        payment_id: UUID | str,
+        merchant_id: MerchantIdentity,
+        *,
+        correlation_id: str | None = None,
+    ) -> PaymentRefundSummary:
+        corr_id = resolve_correlation_id(correlation_id)
+        payment = self.get_payment_status(payment_id, merchant_id, correlation_id=corr_id)
+        return self.get_refund_summary_for_payment(payment, merchant_id, correlation_id=corr_id)
+
     def get_remaining_refundable_amount(
         self,
         payment_id: UUID | str,
@@ -627,17 +1055,13 @@ class RestPaymentClient(PaymentClient):
         correlation_id: str | None = None,
     ) -> Decimal:
         corr_id = resolve_correlation_id(correlation_id)
-        payment = self.get_payment_status(payment_id, merchant_id, correlation_id=corr_id)
-        if payment.status == PaymentStatus.REFUNDED:
-            return Decimal("0.00")
-        if payment.status in _NON_REFUNDABLE_STATES:
+        summary = self.get_refund_summary(payment_id, merchant_id, correlation_id=corr_id)
+        if summary.payment.status in _NON_REFUNDABLE_STATES:
             raise InvalidPaymentStateError(
-                f"Payment '{payment.payment_id}' with status '{payment.status.value}' cannot be refunded.",
+                f"Payment '{summary.payment.payment_id}' with status '{summary.payment.status.value}' cannot be refunded.",
                 correlation_id=corr_id,
             )
-        # Note: Module 2 PaymentHistoryResponse does not expose remainingRefundableAmount
-        # for PARTIALLY_REFUNDED payments; Module 2 enforces the exact limit on POST /refund.
-        return payment.amount
+        return summary.remaining_refundable_amount
 
     def create_refund(
         self,

@@ -53,6 +53,8 @@ class PaymentStatusToolResponse(BaseModel):
     decline_code: str | None = None
     masked_card: str | None = None
     platform_fee: str | None = None
+    already_refunded_amount: str | None = None
+    remaining_refundable_amount: str | None = None
     created_at: str | None = None
     updated_at: str | None = None
     message: str | None = None
