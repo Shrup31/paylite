@@ -1,0 +1,103 @@
+
+[
+  {
+    "id": "Q001",
+    "user_input": "What is the purpose of West Virginia Election Code Chapter 3?",
+    "reference": "Chapter 3 constitutes the West Virginia Election Code. It establishes, administers, and regulates elections and election procedures throughout the State of West Virginia."
+  },
+  {
+    "id": "Q002",
+    "user_input": "To which elections does Chapter 3 of the West Virginia Code apply?",
+    "reference": "Chapter 3 generally applies to general, primary, and special elections involving the nomination or election of candidates or public questions. Its provisions apply to municipal elections only where expressly applicable, subject to specific exceptions in the Code."
+  },
+  {
+    "id": "Q003",
+    "user_input": "What qualifications must a person meet to register to vote in West Virginia?",
+    "reference": "A person must be a United States citizen, a legal resident of West Virginia and the county where registration is requested, at least 18 years old, and not otherwise legally disqualified. A person who is at least 17 and will turn 18 by the next general election may also register."
+  },
+  {
+    "id": "Q004",
+    "user_input": "Can a 17-year-old register to vote in West Virginia?",
+    "reference": "Yes. A person who is at least 17 years old and will be 18 by the next general election may register to vote. If registered and not yet 18, the person may vote in the corresponding primary election for eligible candidates."
+  },
+  {
+    "id": "Q005",
+    "user_input": "Are people convicted of felonies eligible to register to vote in West Virginia?",
+    "reference": "A person convicted of a felony, treason, or bribery in an election under state or federal law is disqualified from registering or remaining registered while serving the related sentence, including incarceration, probation, or parole."
+  },
+  {
+    "id": "Q006",
+    "user_input": "Does West Virginia require voters to register again before every election?",
+    "reference": "No. West Virginia has a permanent voter registration system. A registered voter does not need to register again for each election while continuing to reside in the same county, unless the registration is canceled under the applicable provisions."
+  },
+  {
+    "id": "Q007",
+    "user_input": "When does voter registration close before an election in West Virginia?",
+    "reference": "Voter registration generally closes on the 21st day before the election, or on the first following day that is not a Saturday, Sunday, or legal holiday. Online registration closes at 11:59 p.m., while registration through county clerk offices closes at the end of business."
+  },
+  {
+    "id": "Q008",
+    "user_input": "Can an incomplete voter registration application be corrected after the registration deadline?",
+    "reference": "An incomplete application submitted within the required registration period may be corrected within four business days after registration closes, provided the applicant supplies the required information."
+  },
+  {
+    "id": "Q009",
+    "user_input": "When are general elections held in West Virginia?",
+    "reference": "General elections in West Virginia are held on the Tuesday next after the first Monday in November of every even-numbered year."
+  },
+  {
+    "id": "Q010",
+    "user_input": "What are the official polling hours in West Virginia?",
+    "reference": "At primary, general, and special elections, polling places must open at 6:30 a.m. and close at 7:30 p.m. on election day."
+  },
+  {
+    "id": "Q011",
+    "user_input": "What voting methods are permitted under the West Virginia Election Code?",
+    "reference": "Voting in West Virginia is conducted by ballot. The voter is permitted to choose between open, sealed, or secret ballot methods, as provided by the applicable election procedures in Chapter 3."
+  },
+  {
+    "id": "Q012",
+    "user_input": "Who is the chief election official of West Virginia?",
+    "reference": "The Secretary of State is the chief election official of West Virginia and is responsible for exercising statutory authority to administer and standardize election procedures."
+  },
+  {
+    "id": "Q013",
+    "user_input": "What responsibilities does the West Virginia Secretary of State have regarding elections?",
+    "reference": "The Secretary of State advises election officials, issues orders and rules to standardize election administration, collects election-related reports, investigates election-law administration, fraud and irregularities, reports violations to appropriate prosecuting officials, and prepares an annual report."
+  },
+  {
+    "id": "Q014",
+    "user_input": "Can the Secretary of State investigate election fraud and irregularities?",
+    "reference": "Yes. The Secretary of State has authority to investigate the administration of election laws, fraud, and irregularities involving voter registration or elections. The Secretary may also report violations to the appropriate prosecuting officials."
+  },
+  {
+    "id": "Q015",
+    "user_input": "Under what circumstances can emergency election procedures be implemented in West Virginia?",
+    "reference": "The Secretary of State may implement emergency procedures and rules, after consultation with the Secretary of the Department of Military Affairs and Public Safety, in circumstances involving a gubernatorially declared natural disaster, terrorist attack, war, or general emergency occurring during or immediately before an election. A general emergency involving the prevention of voting in one or more precincts must be declared by order of the county circuit court's chief judge."
+  },
+  {
+    "id": "Q016",
+    "user_input": "Under what circumstances can a voter be challenged at a polling place?",
+    "reference": "A voter may be challenged if their registration record is unavailable, their poll-book signature does not correspond with the registration record, their registration indicates a legal disqualification, they fail to present valid identification required by law, or another valid legal challenge exists."
+  },
+  {
+    "id": "Q017",
+    "user_input": "Can a person still vote if their eligibility is challenged at the polling place?",
+    "reference": "Yes. A challenged voter must still be permitted to cast a ballot. The ballot is handled as a provisional ballot, with the challenge details and challenger's information attached. The ballot is kept separately until its validity is determined during the canvassing process."
+  },
+  {
+    "id": "Q018",
+    "user_input": "How are provisional ballots reviewed and counted in West Virginia?",
+    "reference": "The county commission reviews challenged provisional ballots during the canvassing of election returns. If the challenges are determined to be unfounded and the ballots are otherwise valid, they are counted and tallied with the regular ballots. The privacy of provisional ballots must be protected."
+  },
+  {
+    "id": "Q019",
+    "user_input": "What security requirements apply to electronic voting equipment in West Virginia?",
+    "reference": "Each county authorized to use electronic voting systems in a statewide election must establish a written security policy explaining how voting equipment is protected against tampering and the circumstances under which county personnel may access it. The county commission clerk must submit the policy to the Secretary of State by February 1 of each even-numbered year and submit changes within 30 days of adoption."
+  },
+  {
+    "id": "Q020",
+    "user_input": "Which candidates are required to file a financial disclosure statement in West Virginia?",
+    "reference": "Candidates for state, county, or municipal office, county school board, district school board, and county or district school board superintendent positions must file a financial disclosure statement with the Ethics Commission as required by the applicable provisions of the West Virginia Code."
+  }
+]

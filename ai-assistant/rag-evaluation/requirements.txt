@@ -1,0 +1,15 @@
+# Standalone PayLite Ragas Evaluation Dependencies
+# Tested in Python 3.13 inside ai-assistant/rag-evaluation/.venv
+
+ragas==0.4.4
+openai==3.76.1
+instructor==1.18.0
+pandas==3.1.2
+requests==2.34.2
+python-dotenv==1.2.4
+pydantic==2.14.4
+numpy==2.5.5
+sentence-transformers==6.3.0
+transformers==5.27.1
+huggingface-hub==2.8.0
+torch==2.16.0
