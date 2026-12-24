@@ -71,7 +71,8 @@ public class SecurityConfig {
                         .requestMatchers(
                                 HttpMethod.GET,
                                 "/api/payments",
-                                "/api/payments/*"
+                                "/api/payments/*",
+                                "/api/payments/*/refunds"
                         ).hasAuthority("PAYMENT_READ")
 
                         .anyRequest().denyAll()

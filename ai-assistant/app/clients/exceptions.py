@@ -119,6 +119,19 @@ class InsufficientRefundableAmountError(PayLiteClientError):
         )
 
 
+class InsufficientBalanceError(PayLiteClientError):
+    """Raised when the merchant's available balance is insufficient for the refund."""
+
+    def __init__(self, detail: str, *, correlation_id: str | None = None) -> None:
+        super().__init__(
+            detail,
+            code="INSUFFICIENT_BALANCE",
+            status_code=422,
+            title="Insufficient Balance",
+            correlation_id=correlation_id,
+        )
+
+
 class IdempotencyConflictError(PayLiteClientError):
     """Raised when an idempotency key is reused with different parameters."""
 
@@ -221,5 +234,26 @@ class DownstreamBadResponseError(PayLiteClientError):
             code="DOWNSTREAM_INVALID_RESPONSE",
             status_code=502,
             title="Bad Gateway",
+            correlation_id=correlation_id,
+        )
+
+
+class RefundHistoryUnavailableError(PayLiteClientError):
+    """Raised when refund transaction history cannot be retrieved for a payment."""
+
+    def __init__(
+        self,
+        detail: str = (
+            "Refund transaction history could not be retrieved for this payment, "
+            "so the remaining refundable amount cannot be verified."
+        ),
+        *,
+        correlation_id: str | None = None,
+    ) -> None:
+        super().__init__(
+            detail,
+            code="REFUND_HISTORY_UNAVAILABLE",
+            status_code=502,
+            title="Refund History Unavailable",
             correlation_id=correlation_id,
         )
