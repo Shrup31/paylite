@@ -7,6 +7,10 @@ import pytest
 
 from app.agent.agent import PayLiteAgent
 from app.agent.conversation_manager import InMemoryConversationManager
+from app.agent.prompt_templates import (
+    AGENT_SYSTEM_PROMPT,
+    FINAL_SYNTHESIS_SYSTEM_PROMPT,
+)
 from app.agent.tool_selector import AgentDecision, FinalAgentResponse
 from app.auth.auth_context import StaticAuthContextProvider
 from app.clients.ledger_client import MockLedgerClient
@@ -19,7 +23,9 @@ from app.rag.schemas.query import (
     Citation,
     QueryStatus,
     RAGQueryResponse,
+    RAGRetrievalResult,
     RetrievalSummary,
+    RetrievedEvidence,
 )
 from tests.mcp_helpers import MERCHANT_1_ID, StubQueryService, make_auth_context
 
@@ -424,3 +430,179 @@ async def test_agent_handles_mid_turn_tool_exception_and_empty_synthesis_failure
         assert res_empty.error_code == "FINAL_RESPONSE_GENERATION_FAILED"
         assert "Operation could not be completed" not in res_empty.message
         assert conv_manager.get_history(conv_empty.conversation_id, auth).messages == []
+
+
+@pytest.mark.asyncio
+async def test_agent_supports_non_paylite_knowledge_base_and_mixed_domain_conversations(
+    tmp_path: Path,
+) -> None:
+    tools_dir = tmp_path / "tools"
+    tools_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("mock_payments.json", "mock_ledger.json", "mock_invoices.json"):
+        shutil.copy2(ROOT_TOOLS / name, tools_dir / name)
+
+    class MultiDomainRetrievalStub:
+        def __init__(self) -> None:
+            self.queries: list[str] = []
+
+        def query(self, question: str) -> RAGQueryResponse:
+            raise AssertionError("query() should not be called inside agent_retrieval_only_scope")
+
+        def retrieve_evidence(self, question: str) -> RAGRetrievalResult:
+            self.queries.append(question)
+            q_lower = question.lower()
+            if "refund" in q_lower:
+                return RAGRetrievalResult(
+                    question=question,
+                    has_evidence=True,
+                    results=[
+                        RetrievedEvidence(
+                            text="Customers will not be charged a separate refund-request fee.",
+                            source="PayLite_Refund_Policy.md",
+                            chunk_id="c0b59e8ec8802434_c0010",
+                            citation="CIT-001",
+                            source_reference=1,
+                            page_number=None,
+                            page=None,
+                        )
+                    ],
+                    citations=[
+                        Citation(
+                            source="PayLite_Refund_Policy.md",
+                            page_number=None,
+                            chunk_id="c0b59e8ec8802434_c0010",
+                            source_reference=1,
+                        )
+                    ],
+                    retrieval=RetrievalSummary(retrieved_chunks=5, reranked_chunks=1),
+                    status=QueryStatus.SUCCESS,
+                )
+            if "precinct" in q_lower or "voter" in q_lower:
+                return RAGRetrievalResult(
+                    question=question,
+                    has_evidence=True,
+                    results=[
+                        RetrievedEvidence(
+                            text="Urban precincts: 300 to 1,500 registered voters; consolidated cap: 3,000.",
+                            source="WVCode-§3.pdf",
+                            chunk_id="14bca1544335089f_c0020",
+                            citation="CIT-001",
+                            source_reference=1,
+                            page_number=8,
+                            page=8,
+                        )
+                    ],
+                    citations=[
+                        Citation(
+                            source="WVCode-§3.pdf",
+                            page_number=8,
+                            chunk_id="14bca1544335089f_c0020",
+                            source_reference=1,
+                        )
+                    ],
+                    retrieval=RetrievalSummary(retrieved_chunks=10, reranked_chunks=1),
+                    status=QueryStatus.SUCCESS,
+                )
+            return RAGRetrievalResult(
+                question=question,
+                has_evidence=False,
+                results=[],
+                citations=[],
+                retrieval=RetrievalSummary(retrieved_chunks=0, reranked_chunks=0),
+                status=QueryStatus.INSUFFICIENT_CONTEXT,
+            )
+
+    auth = make_auth_context(MERCHANT_1_ID)
+    stub = MultiDomainRetrievalStub()
+    deps = MCPDependencies(
+        settings=Settings(mock_data_dir=tools_dir),
+        query_service=stub,
+        payment_client=MockPaymentClient(tools_dir / "mock_payments.json"),
+        ledger_client=MockLedgerClient(tools_dir / "mock_ledger.json"),
+        auth_provider=StaticAuthContextProvider(auth),
+    )
+    server = create_mcp_server(deps=deps)
+    mcp_client = PayLiteMCPClient(transport="in_memory", server=server)
+    conv_manager = InMemoryConversationManager(history_limit=20)
+
+    # Verify prompts and MCP tool description do not restrict search_policies to PayLite topics only.
+    assert "knowledge base" in AGENT_SYSTEM_PROMPT.lower()
+    assert "knowledge base" in FINAL_SYNTHESIS_SYSTEM_PROMPT.lower()
+
+    async with mcp_client:
+        tools = await mcp_client.list_tools()
+        search_tool = next(t for t in tools if t.name == "search_policies")
+        assert "knowledge base" in search_tool.description.lower()
+
+        # Mixed-domain conversation: Turn 1 (PayLite) -> Turn 2 (WVCode) -> Turn 3 (unindexed)
+        llm = SequenceLLMClient(
+            [
+                AgentDecision(
+                    action="tool_call",
+                    tool_name="search_policies",
+                    arguments={"query": "refund fee"},
+                ),
+                AgentDecision(
+                    action="final_response",
+                    response="Customers are not charged a separate refund-request fee.",
+                    cited_sources=[1],
+                ),
+                AgentDecision(
+                    action="tool_call",
+                    tool_name="search_policies",
+                    arguments={"query": "urban rural election precinct voter limits"},
+                ),
+                AgentDecision(
+                    action="final_response",
+                    response="Urban precincts allow 300-1,500 registered voters (consolidated cap 3,000).",
+                    cited_sources=[1],
+                ),
+                AgentDecision(
+                    action="tool_call",
+                    tool_name="search_policies",
+                    arguments={"query": "boeing 747 cruising speed"},
+                ),
+                AgentDecision(
+                    action="final_response",
+                    response="The indexed knowledge base does not contain enough information to answer that question.",
+                    cited_sources=[],
+                ),
+            ]
+        )
+        agent = PayLiteAgent(llm_client=llm, mcp_client=mcp_client, conversation_manager=conv_manager)
+        conv = conv_manager.get_or_create(None, auth)
+
+        r1 = await agent.run(
+            user_message="Are customers charged a fee when requesting a refund?",
+            conversation=conv,
+            auth=auth,
+        )
+        assert r1.success is True
+        assert [t.tool_name for t in r1.tool_calls] == ["search_policies"]
+        assert r1.citations[0].source == "PayLite_Refund_Policy.md"
+
+        r2 = await agent.run(
+            user_message="What are the voter limits for election precincts?",
+            conversation=conv_manager.get_history(conv.conversation_id, auth),
+            auth=auth,
+        )
+        assert r2.success is True
+        assert [t.tool_name for t in r2.tool_calls] == ["search_policies"]
+        assert r2.citations[0].source == "WVCode-§3.pdf"
+        assert r2.citations[0].page_number == 8
+        # Verify unescaped <retrieved_evidence> block was included for the agent LLM.
+        assert any(
+            "<retrieved_evidence>" in m.get("content", "") and "WVCode-§3.pdf" in m.get("content", "")
+            for m in llm.last_messages
+        )
+
+        r3 = await agent.run(
+            user_message="What is the cruising speed of a Boeing 747?",
+            conversation=conv_manager.get_history(conv.conversation_id, auth),
+            auth=auth,
+        )
+        assert r3.success is True
+        assert [t.tool_name for t in r3.tool_calls] == ["search_policies"]
+        assert r3.citations == []
+        assert "knowledge base" in r3.message.lower()
+        assert len(stub.queries) == 3

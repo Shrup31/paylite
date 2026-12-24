@@ -50,12 +50,14 @@ def create_mcp_server(
     @server.tool(
         name="search_policies",
         description=(
-            "Search PayLite policy documents (refund rules, fees and charges, security tips) "
-            "using the grounded RAG pipeline and return an answer with validated source citations."
+            "Search all indexed knowledge base documents (including PayLite policies and any "
+            "other uploaded or indexed reference documents across any domain) using the "
+            "grounded RAG pipeline and return relevant passages or an answer with validated "
+            "source citations."
         ),
     )
     def search_policies(query: str) -> SearchPoliciesResponse:
-        """Answer a PayLite policy question using indexed policy documents."""
+        """Answer a question using indexed knowledge base documents."""
         return execute_search_policies(query=query, deps=resolved_deps)
 
     @server.tool(

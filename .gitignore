@@ -26,3 +26,13 @@ target/
 /local-testing/GenerateJwt.java
 /local-testing/jwt.txt
 /local-testing/*.class
+
+# Local PayLite credentials
+/paylite-local-config.ps1
+start-paylite.ps1
+
+
+# Generated RAG chunk inspection files
+ai-assistant/PayLite_Fees_Policy_All_Chunks.txt
+ai-assistant/WVCode-§3_chunks.txt
+ai-assistant/refund_policy_chunks.txt

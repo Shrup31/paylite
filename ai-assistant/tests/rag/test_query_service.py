@@ -178,3 +178,85 @@ def test_query_service_propagates_ollama_error(tmp_path: Path) -> None:
     service = _setup_service_with_data(tmp_path, handler)
     with pytest.raises(LLMConnectionError):
         service.query("What is the refund fee?")
+
+
+def test_query_service_answers_non_paylite_indexed_document_and_uses_generic_prompt(
+    tmp_path: Path,
+) -> None:
+    captured_payload: dict = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal captured_payload
+        captured_payload = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            json={
+                "message": {
+                    "role": "assistant",
+                    "content": json.dumps(
+                        {
+                            "answer": "Urban precincts allow 300 to 1,500 registered voters.",
+                            "cited_sources": [1],
+                        }
+                    ),
+                }
+            },
+        )
+
+    chunk = TextChunk(
+        chunk_id="wv_c0001",
+        text="Each precinct within any urban center shall contain not less than 300, nor more than 1,500 registered voters.",
+        metadata=ChunkMetadata(
+            chunk_id="wv_c0001",
+            document_id="wvdoc",
+            source="WVCode-§3.pdf",
+            file_type=FileType.PDF,
+            page_number=8,
+            chunk_index=0,
+            total_chunks=1,
+            file_hash="hwv",
+            ingested_at="2026-12-23T00:00:00+00:00",
+            char_count=108,
+        ),
+    )
+    embeddings = np.array([[1.0, 0.0, 0.0, 0.0]], dtype=np.float32)
+
+    chroma = ChromaVectorStore(tmp_path / "chroma_ext", collection_name="ext_test")
+    chroma.upsert_chunks([chunk], embeddings)
+    faiss_store = FaissIndexStore(tmp_path / "faiss_ext")
+    faiss_store.build_from_embeddings([chunk.chunk_id], embeddings)
+    faiss_store.save()
+
+    service = QueryService(
+        settings=Settings(
+            chroma_persist_dir=tmp_path / "chroma_ext",
+            faiss_index_dir=tmp_path / "faiss_ext",
+        ),
+        query_processor=QueryProcessor(
+            embedder=EmbeddingGenerator(model=UnitFakeEmbeddingModel()),
+            expected_dimension=4,
+        ),
+        retriever=FaissDenseRetriever(
+            faiss_store=FaissIndexStore(tmp_path / "faiss_ext"),
+            chroma_store=chroma,
+            top_k=5,
+        ),
+        reranker=CrossEncoderReranker(top_k=5, model=UnitFakeCrossEncoder()),
+        context_builder=ContextBuilder(max_context_chunks=5),
+        llm_client=OllamaClient(
+            http_client=httpx.Client(
+                base_url="http://localhost:11434",
+                transport=httpx.MockTransport(handler),
+            )
+        ),
+    )
+
+    response = service.query("What are the urban precinct voter limits?")
+    assert response.status == QueryStatus.SUCCESS
+    assert "300" in response.answer
+    assert len(response.citations) == 1
+    assert response.citations[0].source == "WVCode-§3.pdf"
+    assert response.citations[0].page_number == 8
+    system_msg = captured_payload["messages"][0]["content"]
+    assert "regardless of subject domain" in system_msg
+    assert "indexed knowledge base" in system_msg
