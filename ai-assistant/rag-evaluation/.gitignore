@@ -1,0 +1,13 @@
+.venv/
+.env
+__pycache__/
+*.py[cod]
+*.log
+.pytest_cache/
+.cache/
+
+# Generated evaluation outputs (keep folder structure)
+datasets/generated_dataset.json
+reports/*.csv
+reports/*.json
+!reports/.gitkeep

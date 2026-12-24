@@ -1,145 +1,257 @@
-# PayLite AI Assistant — RAG Golden Dataset & Postman Evaluation Framework
+# PayLite AI Assistant — Local Ragas Evaluation Framework
 
-Standalone evaluation framework for testing PayLite Module 5 (`ai-assistant`) `POST /api/v1/chat` against **20 golden policy questions** and **3 negative out-of-scope questions** grounded in:
+Standalone, external evaluation framework for benchmarking PayLite AI Assistant's production RAG endpoint (`POST /api/v1/rag/query`) using **Ragas 0.4.4**, a local **Ollama** LLM judge (`qwen3:4b`), and local **BGE** 768-dimensional embeddings (`BAAI/bge-base-en-v1.5`).
 
-- `PL-POL-001` — `data/policies/PayLite_Refund_Policy.md`
-- `PL-POL-002` — `data/policies/PayLite_Fees_and_Charges_Policy.md`
-- `PL-SEC-001` — `data/policies/PayLite_Security_Tips.pdf`
-
-> **Baseline Evaluation Notice:** Automated keyword, required-fact, numerical, citation, and negative-abstention checks provide a deterministic **baseline** signal, not proof of full semantic equivalence. In addition, `POST /api/v1/chat` (`ChatResponse`) does not expose raw retrieved chunks or retrieval/reranking counts, so `retrieval_accuracy` is explicitly reported as **UNAVAILABLE**.
+> **Zero Production Impact:** All evaluation code, dependencies, virtual environment (`.venv`), datasets, and generated reports live exclusively inside `rag-evaluation/`. Existing PayLite RAG implementation, prompts, chunking, retrieval, vector store, and security settings remain completely untouched.
 
 ---
 
-## Files in `rag-evaluation/`
+## 1. Architecture & Directory Structure
 
-| File | Purpose |
-| --- | --- |
-| `PayLite_RAG_Golden_Questions.json` | 20 golden questions + 3 negative out-of-scope questions with expected answers, keywords, mandatory facts, source document IDs, and sections |
-| `PayLite_RAG_Postman_Collection.json` | Postman Collection v2.1 containing all 23 `POST {{base_url}}/api/v1/chat` requests and automated JavaScript assertions |
-| `evaluate_rag.py` | Standalone Python evaluator generating JSON and Markdown reports from Postman/Newman exports or direct `--live` runs |
-| `reports/` | Output directory for `PayLite_RAG_Evaluation_Report.json` and `PayLite_RAG_Evaluation_Report.md` |
+```text
+ai-assistant/
+├── app/                         # Existing PayLite FastAPI & RAG production code (unchanged)
+└── rag-evaluation/
+    ├── .venv/                   # Isolated Python virtual environment for Ragas
+    ├── config/
+    │   ├── __init__.py
+    │   └── settings.py          # Loads & validates .env configuration
+    ├── datasets/
+    │   ├── questions.json       # Manual input: questions + reference answers
+    │   └── generated_dataset.json  # Auto-generated from live POST /api/v1/rag/query
+    ├── evaluation/
+    │   ├── __init__.py
+    │   ├── api_client.py        # Strict HTTP client for POST /api/v1/rag/query
+    │   ├── dataset_builder.py   # Validates questions, collects API outputs, builds Ragas dataset
+    │   ├── ragas_evaluator.py   # Ragas 0.4.4 metrics with local Ollama + local BGE embeddings
+    │   └── report_generator.py  # Writes CSV, JSON, and summary reports
+    ├── reports/
+    │   ├── evaluation_results.csv
+    │   ├── evaluation_results.json
+    │   └── evaluation_summary.json
+    ├── scripts/
+    │   └── validate_endpoint.py # Independent FastAPI endpoint & schema verifier
+    ├── run_evaluation.py        # Main end-to-end evaluation CLI
+    ├── requirements.txt         # Pinned standalone evaluation dependencies
+    ├── .env.example             # Environment configuration template
+    ├── .gitignore
+    └── README.md
+```
 
 ---
 
-## API Contract Details (Discovered from `app/`)
+## 2. Verified PayLite RAG API Contract
 
-- **Endpoint:** `POST /api/v1/chat` (router prefix `/api/v1/chat` in `app/api/chat.py`)
-- **Authentication:** RS256 Bearer JWT required (`Authorization: Bearer {{access_token}}` via `get_current_auth_context`). Any valid Module 1 Merchant/Platform JWT can execute `search_policies` (`TOOL_REQUIRED_PERMISSIONS["search_policies"] = None`).
-- **Request Body (`ChatRequest`):**
+Inspected directly from `app/api/rag.py` and `app/rag/schemas/query.py`:
+
+- **Endpoint:** `POST /api/v1/rag/query` (default base URL `http://127.0.0.1:8000` matching `ai-assistant/.env`)
+- **Authentication:** No JWT is required on `POST /api/v1/rag/query` (unlike `/api/v1/rag/search` and `/api/v1/chat`, `query_policies` has no `get_current_auth_context` dependency).
+- **Request Payload (`RAGQueryRequest`):**
   ```json
   {
-    "message": "What is PayLite's standard transaction processing fee?",
-    "conversation_id": null
+    "question": "What is PayLite's refund policy?"
   }
   ```
-  Setting `"conversation_id": null` instructs `InMemoryConversationManager.get_or_create()` to allocate a fresh UUIDv4 per request so test cases remain independent. (Passing a random client-generated UUID would trigger HTTP `404 CONVERSATION_NOT_FOUND`.)
-- **Response Body (`ChatResponse`):**
-  - `success` (`bool`)
-  - `conversation_id` (`UUID`)
-  - `message` (`str` — the generated assistant answer)
-  - `tool_calls` (`[{tool_name, status}]`)
-  - `citations` (`[{source, page_number, chunk_id, source_reference}]`)
-  - `pending_refund` (`null` for policy Q&A)
+- **Response Payload (`RAGQueryResponse`):**
+  - `question` (`str`): Normalized question
+  - `answer` (`str`): Generated RAG answer
+  - `results` (`list[RetrievedEvidence]`): Retrieved and reranked chunks; each item includes `text` (full chunk text), `source`, `chunk_id`, `citation`, `source_reference`, `page_number`, `retrieval_score`, and `rerank_score`
+  - `citations` (`list[Citation]`): Validated source citations
+  - `retrieval` (`RetrievalSummary`): `retrieved_chunks` and `reranked_chunks` counts
+  - `status` (`"SUCCESS" | "INSUFFICIENT_CONTEXT" | "ERROR"`)
+  - `timings_ms` (`dict[str, float]`)
+
+`evaluation/api_client.py` extracts `answer` and the exact untruncated `text` from every item in `results`, validates response types strictly, and retries only transient network errors and HTTP `5xx` responses (never HTTP `4xx`).
 
 ---
 
-## 1. Import the Postman Collection
+## 3. Evaluation Workflow
 
-1. Open **Postman**.
-2. Click **Import** (top-left) → **Files** (or drag and drop).
-3. Select:
-   `paylite/ai-assistant/rag-evaluation/PayLite_RAG_Postman_Collection.json`
-4. Confirm Postman imports **PayLite AI Assistant RAG Evaluation** (23 requests).
+Running `python .\run_evaluation.py` executes 7 sequential stages:
 
----
-
-## 2. Configure `base_url`
-
-1. Click the imported collection **PayLite AI Assistant RAG Evaluation** in the left sidebar.
-2. Open the **Variables** tab.
-3. Verify or update `base_url` (default: `http://127.0.0.1:8000`, matching `.env` `HOST=127.0.0.1` and `PORT=8000`).
-4. Click **Save** (`Ctrl+S`).
+1. **Check Ollama:** Verifies `http://localhost:11434/api/tags` is reachable and `qwen3:4b` is installed.
+2. **Check FastAPI Endpoint:** Verifies `GET /health` returns HTTP `200` with `{"status": "ok"}`.
+3. **Load & Validate Questions:** Reads `datasets/questions.json` and validates unique `id`, `user_input`, and `reference` fields.
+4. **Collect RAG Answers & Contexts:** Calls `POST /api/v1/rag/query` for each question individually and records any failed questions separately.
+5. **Generate Evaluation Dataset:** Saves validated Ragas records to `datasets/generated_dataset.json` (UTF-8). Stops with a non-zero exit code if zero valid samples remain.
+6. **Run Local Ragas Evaluation:** Evaluates every sample with all 5 metrics using local Ollama (`qwen3:4b`) and local `BAAI/bge-base-en-v1.5` (768-dim) embeddings.
+7. **Generate Reports:** Saves CSV, JSON, and summary JSON reports into `reports/` and prints a summary table.
 
 ---
 
-## 3. Configure JWT Authentication (`access_token`)
+## 4. Dataset Format & Maintenance
 
-`POST /api/v1/chat` requires a valid Module 1 RS256 access JWT signed by the private key matching `JWT_PUBLIC_KEY_PATH` / `JWT_PUBLIC_KEY` / `PAYLITE_JWT_PUBLIC_KEY_LOCATION`.
+### Input File: `datasets/questions.json`
 
-1. Obtain a short-lived RS256 access token at runtime from Module 1 (`POST http://127.0.0.1:8081/api/v1/auth/login`) or your local test token generator (keep tokens out of Git).
-2. In the collection's **Variables** tab, paste the JWT into the **Current value** of `access_token` (do not commit tokens into **Initial value**).
-3. Save the collection (`Ctrl+S`). All 23 requests automatically send `Authorization: Bearer {{access_token}}`.
+This is the **only** dataset file you maintain manually:
 
----
-
-## 4. Select and Run All 23 Questions in Collection Runner
-
-1. Start the AI Assistant backend (in PowerShell from `paylite\ai-assistant`):
-   ```powershell
-   .\venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000
-   ```
-   Ensure Ollama (`http://localhost:11434`, model `qwen3:4b`) is running before executing `/api/v1/chat`.
-2. In Postman, select **PayLite AI Assistant RAG Evaluation** → click **Run** (or open **Runner**).
-3. Confirm all 23 requests (`REFUND_001` through `NEG_003`) are checked in order.
-4. Click **Run PayLite AI Assistant RAG Evaluation**.
-
----
-
-## 5. Export Execution Results
-
-### Option A: Newman CLI (Recommended for full response body capture)
-
-Postman's GUI Runner export omits full HTTP response bodies by default. Running with Newman exports every response body cleanly for `evaluate_rag.py`:
-
-```powershell
-cd paylite\ai-assistant
-newman run .\rag-evaluation\PayLite_RAG_Postman_Collection.json `
-  --env-var "base_url=http://127.0.0.1:8000" `
-  --env-var "access_token=$env:PAYLITE_ACCESS_TOKEN" `
-  --reporters cli,json `
-  --reporter-json-export .\rag-evaluation\reports\newman_results.json
+```json
+[
+  {
+    "id": "Q001",
+    "user_input": "What is PayLite's refund policy?",
+    "reference": "Reference answer grounded in PayLite policy documents."
+  }
+]
 ```
 
-### Option B: Postman Collection Runner GUI Export
+- **Adding New Questions:** Append a new JSON object with a unique `"id"`, non-empty `"user_input"`, and non-empty `"reference"`. No code changes are required.
+- **Updating Reference Answers:** Edit the `"reference"` field directly.
+- **Ground-Truth Notice:** Reference answers must always be verified against the actual indexed PayLite documents (`data/policies/`) before treating evaluation scores (especially Context Precision, Context Recall, and Factual Correctness) as authoritative benchmarks.
 
-1. After the Collection Runner finishes, click **Export Results**.
-2. Save the JSON file (for example, `rag-evaluation\reports\postman_results.json`).
-3. Note: each request's Postman test script also writes detailed per-question records (including `generated_answer` and `citations`) into the collection variable `rag_eval_results` and logs `RAG_EVAL_RESULT:...` to the Postman Console. If your Postman Runner export omits response bodies, export the collection variable `rag_eval_results` JSON or use Option A (Newman) / Option C (`--live`).
+### Auto-Generated File: `datasets/generated_dataset.json`
 
-### Option C: Direct Python Evaluation (`--live`)
+Automatically overwritten before evaluation with the live API's `response` and `retrieved_contexts`:
 
-You can also evaluate the live `/api/v1/chat` endpoint directly from PowerShell:
-
-```powershell
-cd paylite\ai-assistant
-$env:PAYLITE_ACCESS_TOKEN = "<your-short-lived-rs256-jwt>"
-.\venv\Scripts\python.exe .\rag-evaluation\evaluate_rag.py --live --base-url http://127.0.0.1:8000
+```json
+[
+  {
+    "id": "Q001",
+    "user_input": "What is PayLite's refund policy?",
+    "retrieved_contexts": [
+      "Full chunk 1 text...",
+      "Full chunk 2 text..."
+    ],
+    "response": "Actual answer returned by PayLite RAG",
+    "reference": "Reference answer from questions.json"
+  }
+]
 ```
 
 ---
 
-## 6. Run `evaluate_rag.py`
+## 5. Local Model & Ragas Compatibility
 
-From `paylite\ai-assistant` in PowerShell:
-
-```powershell
-.\venv\Scripts\python.exe .\rag-evaluation\evaluate_rag.py `
-  --golden .\rag-evaluation\PayLite_RAG_Golden_Questions.json `
-  --results .\rag-evaluation\reports\newman_results.json
-```
-
-Generated reports:
-- `rag-evaluation\reports\PayLite_RAG_Evaluation_Report.json`
-- `rag-evaluation\reports\PayLite_RAG_Evaluation_Report.md`
+- **LLM Judge:** Ollama `qwen3:4b` via OpenAI-compatible endpoint `http://localhost:11434/v1`.
+  - **Ragas 0.4.4 Compatibility Decision:** `ragas==0.4.4` uses `ragas.metrics.collections` (`BaseMetric` subclasses) paired with `llm_factory(..., provider="openai", client=AsyncOpenAI(...), mode=instructor.Mode.JSON_SCHEMA, max_tokens=4096, reasoning_effort="none")`.
+  - `Mode.JSON_SCHEMA` uses Ollama's grammar-constrained structured output so small local models do not echo the JSON schema definition.
+  - `reasoning_effort="none"` and `max_tokens=4096` prevent `qwen3:4b` thinking tokens from exhausting Ragas's default 1024-token output limit.
+- **Embeddings:** `BAAI/bge-base-en-v1.5` (768 dimensions), matching PayLite's `EMBEDDING_MODEL` in `app/config/settings.py`.
+  - Loaded locally via `ragas.embeddings.HuggingFaceEmbeddings(..., use_api=False, normalize_embeddings=True, local_files_only=True)` so no external embedding API calls are made.
+  - If the model is not yet in your local HuggingFace cache, set `EMBEDDING_LOCAL_FILES_ONLY=false` in `.env` for the first run to cache it locally, or run PayLite's indexing/warmup once first.
 
 ---
 
-## 7. Interpreting the Final Report
+## 6. Windows PowerShell Setup & Run Instructions
 
-- **Statuses:**
-  - `PASS`: HTTP `200`, `success: true`, non-empty `message`, all mandatory facts satisfied (and for `ADV_001`, all numerical values `75.00`, `13.50`, `88.50`, `4911.50` match; for `NEG_001`–`NEG_003`, explicitly abstains without fabricating figures or phone numbers).
-  - `PARTIAL`: Valid non-empty answer with at least one mandatory fact matched, but one or more mandatory facts missing.
-  - `FAIL`: Request failed (`!= 200` / `success: false`), empty answer, zero mandatory facts matched, or negative test hallucination/non-abstention.
-- **Scoring Weights:**
-  - Retrieval Accuracy (`25%`): **UNAVAILABLE** (not exposed by `POST /api/v1/chat`).
-  - Answer Correctness (`25%`), Completeness (`15%`), Citation Accuracy (`15%`), Hallucination Prevention (`10%`), Multi-Document Reasoning (`10%`): scored from observable outputs, with both an observable normalized score (over the available `75%`) and proposed-weight composite score reported.
+Open **PowerShell** inside `paylite\ai-assistant\rag-evaluation`:
+
+### 1. Create the Virtual Environment
+
+```powershell
+cd C:\Users\patel\OneDrive\Desktop\PayLite\paylite\ai-assistant\rag-evaluation
+python -m venv .venv
+```
+
+### 2. Activate the Virtual Environment
+
+```powershell
+.\.venv\Scripts\Activate.ps1
+```
+
+*(If PowerShell execution policy blocks activation, run `.\.venv\Scripts\python.exe` directly or `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`.)*
+
+### 3. Install Dependencies
+
+```powershell
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+### 4. Configure Environment Variables
+
+```powershell
+Copy-Item .env.example .env
+```
+
+Review `.env` if your FastAPI port, Ollama URL, or model differs from the defaults (`http://127.0.0.1:8000`, `http://localhost:11434/v1`, `qwen3:4b`, `BAAI/bge-base-en-v1.5`).
+
+### 5. Start Ollama and Verify `qwen3:4b`
+
+In a terminal:
+
+```powershell
+ollama list
+```
+
+If `qwen3:4b` is not listed, pull it once:
+
+```powershell
+ollama pull qwen3:4b
+```
+
+If Ollama is not already running as a background service:
+
+```powershell
+ollama serve
+```
+
+### 6. Start the Existing PayLite FastAPI Application
+
+In a separate PowerShell window (using the main `ai-assistant` environment, **not** `rag-evaluation\.venv`):
+
+```powershell
+cd C:\Users\patel\OneDrive\Desktop\PayLite\paylite\ai-assistant
+.\venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000
+```
+
+Wait until `/health` responds with `{"status": "ok"}`.
+
+### 7. Validate the Endpoint (Independent of Ragas)
+
+In your `rag-evaluation` PowerShell window:
+
+```powershell
+python .\scripts\validate_endpoint.py
+```
+
+### 8. Run the Full Ragas Evaluation
+
+```powershell
+python .\run_evaluation.py
+```
+
+Optional flags:
+
+- `python .\run_evaluation.py --limit 3` — Evaluate only the first 3 questions (useful for quick smoke tests).
+- `python .\run_evaluation.py --verbose` — Enable debug logging.
+
+### 9. Inspect Generated Files
+
+```powershell
+Get-Content .\datasets\generated_dataset.json -TotalCount 40
+Get-Content .\reports\evaluation_summary.json
+Import-Csv .\reports\evaluation_results.csv | Format-Table "Question ID", Faithfulness, "Answer relevancy", "Context precision", "Context recall", "Factual correctness"
+```
+
+---
+
+## 7. Interpreting Ragas Metrics & Reports
+
+### Metrics Implemented (`ragas.metrics.collections`)
+
+| Metric | Inputs Used | What It Measures (0.0 – 1.0) |
+| --- | --- | --- |
+| **Faithfulness** | `user_input`, `response`, `retrieved_contexts` | Fraction of claims in the generated answer supported by the retrieved contexts (hallucination check). |
+| **Answer Relevancy** | `user_input`, `response` (+ BGE embeddings) | How directly and completely the generated answer addresses the user's question. |
+| **Context Precision** | `user_input`, `reference`, `retrieved_contexts` | Whether relevant retrieved chunks are ranked higher than irrelevant chunks. |
+| **Context Recall** | `user_input`, `retrieved_contexts`, `reference` | How well the retrieved contexts cover all facts present in the reference answer. |
+| **Factual Correctness** | `response`, `reference` | F1 overlap of factual claims between the generated answer and the reference answer. |
+
+### Generated Report Files (`reports/`)
+
+- `reports/evaluation_results.csv` — Spreadsheet-friendly per-question table (`Question ID`, `Question`, `Generated answer`, `Reference answer`, `Retrieved contexts`, and all 5 metric scores).
+- `reports/evaluation_results.json` — Structured per-question results, full retrieved context lists, and any failed question details.
+- `reports/evaluation_summary.json` — Aggregate run metadata: `total_questions`, `successfully_evaluated_questions`, `failed_questions`, `average_scores`, `valid_score_counts`, `missing_score_counts`, `evaluation_timestamp`, `llm_model`, `embedding_model`, and `ragas_version`.
+
+Missing or failed per-cell metric scores are explicitly recorded as `null` (empty cell in CSV) and excluded from averages rather than silently converted to `0.0`.
+
+---
+
+## 8. Known Limitations of Local LLM-Based Evaluation
+
+1. **4B Judge Model Variance:** `qwen3:4b` is lightweight enough to run locally, which means claim decomposition and NLI scoring (especially on `FactualCorrectness` and `Faithfulness` for long bulleted answers) can be stricter or noisier than larger judge models.
+2. **Sequential Evaluation Speed:** Calls to local Ollama run sequentially to prevent timeouts and KV-cache contention on local hardware; evaluating 20 questions across 5 metrics typically takes several minutes.
+3. **Reference Dependence:** `Context Precision`, `Context Recall`, and `Factual Correctness` depend directly on the completeness and phrasing of `reference` answers in `datasets/questions.json`.
+
+*(Note: Pre-existing Postman/baseline files `evaluate_rag.py` and `PayLite_RAG_Golden_Questions.json` in `rag-evaluation/` are left intact and independent of this Ragas framework.)*
