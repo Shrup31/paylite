@@ -41,6 +41,8 @@ class ChunkMetadata(BaseModel):
     source: str
     file_type: FileType
     page_number: int | None = Field(default=None, ge=1)
+    page_start: int | None = Field(default=None, ge=1)
+    page_end: int | None = Field(default=None, ge=1)
     chunk_index: int = Field(ge=0)
     total_chunks: int = Field(ge=1)
     file_hash: str
@@ -68,6 +70,10 @@ class ChunkMetadata(BaseModel):
         }
         if self.page_number is not None:
             data["page_number"] = self.page_number
+        if self.page_start is not None:
+            data["page_start"] = self.page_start
+        if self.page_end is not None:
+            data["page_end"] = self.page_end
         return data
 
     @classmethod
@@ -77,12 +83,32 @@ class ChunkMetadata(BaseModel):
         metadata: dict[str, Any],
     ) -> "ChunkMetadata":
         """Reconstruct a `ChunkMetadata` object from stored ChromaDB metadata."""
+        page_number = (
+            int(metadata["page_number"])
+            if metadata.get("page_number") is not None
+            else None
+        )
+        page_start = (
+            int(metadata["page_start"])
+            if metadata.get("page_start") is not None
+            else page_number
+        )
+        page_end = (
+            int(metadata["page_end"])
+            if metadata.get("page_end") is not None
+            else page_number
+        )
+        if page_number is None and page_start is not None:
+            page_number = page_start
+
         return cls(
             chunk_id=str(metadata.get("chunk_id", chunk_id)),
             document_id=str(metadata["document_id"]),
             source=str(metadata["source"]),
             file_type=FileType(str(metadata["file_type"])),
-            page_number=int(metadata["page_number"]) if metadata.get("page_number") is not None else None,
+            page_number=page_number,
+            page_start=page_start,
+            page_end=page_end,
             chunk_index=int(metadata["chunk_index"]),
             total_chunks=int(metadata["total_chunks"]),
             file_hash=str(metadata["file_hash"]),
@@ -107,6 +133,8 @@ class TextChunk(BaseModel):
             "source": self.metadata.source,
             "file_type": self.metadata.file_type.value,
             "page_number": self.metadata.page_number,
+            "page_start": self.metadata.page_start,
+            "page_end": self.metadata.page_end,
             "chunk_index": self.metadata.chunk_index,
             "total_chunks": self.metadata.total_chunks,
             "text": self.text,

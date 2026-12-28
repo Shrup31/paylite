@@ -18,7 +18,7 @@ from app.rag.document_loader import (
 )
 from app.rag.embeddings import EmbeddingGenerator, EmbeddingValidationError
 from app.rag.indexer import IndexingService
-from app.rag.models import FileType, IndexingStatus
+from app.rag.models import ChunkMetadata, FileType, IndexingStatus
 from app.rag.preprocessor import TextPreprocessor
 from app.rag.text_splitter import RecursiveTextSplitter
 from app.rag.vector_store import ChromaVectorStore, FaissIndexStore
@@ -241,6 +241,8 @@ def test_metadata_generation_pdf_and_markdown(tmp_path: Path) -> None:
         assert chunk.metadata.source == "PayLite_Refund_Policy.md"
         assert chunk.metadata.file_type == FileType.MARKDOWN
         assert chunk.metadata.page_number is None
+        assert chunk.metadata.page_start is None
+        assert chunk.metadata.page_end is None
         assert chunk.metadata.chunk_index == idx
         assert chunk.metadata.total_chunks == len(md_chunks)
         assert chunk.metadata.char_count == len(chunk.text)
@@ -248,6 +250,8 @@ def test_metadata_generation_pdf_and_markdown(tmp_path: Path) -> None:
 
         chroma_meta = chunk.metadata.to_chroma_metadata()
         assert "page_number" not in chroma_meta
+        assert "page_start" not in chroma_meta
+        assert "page_end" not in chroma_meta
         assert "text" not in chroma_meta
         assert all(isinstance(v, (str, int, float, bool)) for v in chroma_meta.values())
 
@@ -257,8 +261,81 @@ def test_metadata_generation_pdf_and_markdown(tmp_path: Path) -> None:
     )
     pdf_doc = loader.load_file(pdf_path)
     pdf_chunks = splitter.split_document(pdf_doc)
-    assert [c.metadata.page_number for c in pdf_chunks] == [1, 2]
-    assert pdf_chunks[0].metadata.to_chroma_metadata()["page_number"] == 1
+    assert len(pdf_chunks) == 1
+    assert pdf_chunks[0].metadata.page_number == 1
+    assert pdf_chunks[0].metadata.page_start == 1
+    assert pdf_chunks[0].metadata.page_end == 2
+    assert "First page refund summary text." in pdf_chunks[0].text
+    assert "Second page fee breakdown text." in pdf_chunks[0].text
+    chroma_pdf_meta = pdf_chunks[0].metadata.to_chroma_metadata()
+    assert chroma_pdf_meta["page_number"] == 1
+    assert chroma_pdf_meta["page_start"] == 1
+    assert chroma_pdf_meta["page_end"] == 2
+
+
+def test_pdf_cross_page_chunking_and_page_range_metadata(tmp_path: Path) -> None:
+    default_splitter = RecursiveTextSplitter()
+    assert default_splitter.chunk_size == 800
+    assert default_splitter.chunk_overlap == 150
+    assert default_splitter.separators == ("\n\n", "\n", "__SENTENCE__", " ", "")
+
+    page_1_lines = [
+        "Section 1 explains merchant onboarding and identity verification requirements.",
+        "Merchants must submit business registration documents and bank account proof.",
+        "Transactions are monitored continuously for compliance and settlement accuracy.",
+        "When an international card dispute occurs, the merchant receives a notice",
+    ]
+    page_2_lines = [
+        "and must provide fulfillment evidence within seven calendar days.",
+        "Section 2 covers payout holds, reserve thresholds, and dispute resolution steps.",
+        "Standard payouts resume automatically once verification checks are completed.",
+        "Merchants can export monthly settlement statements from the dashboard at any time.",
+    ]
+    pdf_path = _create_sample_pdf(
+        tmp_path / "cross_page.pdf",
+        ["\n".join(page_1_lines), "", "\n".join(page_2_lines)],
+    )
+
+    loader = DocumentLoader()
+    preprocessor = TextPreprocessor()
+    splitter = RecursiveTextSplitter(chunk_size=220, chunk_overlap=40)
+
+    loaded_doc = preprocessor.preprocess_document(loader.load_file(pdf_path))
+    chunks = splitter.split_document(loaded_doc)
+
+    assert len(chunks) >= 3
+    assert chunks[0].metadata.page_start == 1
+    assert chunks[0].metadata.page_end == 1
+
+    # Empty page 2 in the source PDF means the second non-empty page is original page 3.
+    cross_page_chunks = [
+        c for c in chunks if c.metadata.page_start == 1 and c.metadata.page_end == 3
+    ]
+    assert len(cross_page_chunks) >= 1
+    assert any(
+        "receives a notice" in c.text and "and must provide fulfillment evidence" in c.text
+        for c in cross_page_chunks
+    )
+
+    assert chunks[-1].metadata.page_start == 3
+    assert chunks[-1].metadata.page_end == 3
+
+    reconstructed = ChunkMetadata.from_chroma_metadata(
+        cross_page_chunks[0].chunk_id,
+        cross_page_chunks[0].metadata.to_chroma_metadata(),
+    )
+    assert reconstructed.page_start == 1
+    assert reconstructed.page_end == 3
+    assert reconstructed.page_number == 1
+
+    # Verify TXT remains unaffected (single document-level split, null page fields).
+    txt_path = tmp_path / "plain.txt"
+    txt_content = "First line of plain text.\n\nSecond line of plain text."
+    txt_path.write_text(txt_content, encoding="utf-8")
+    txt_doc = preprocessor.preprocess_document(loader.load_file(txt_path))
+    txt_chunks = splitter.split_document(txt_doc)
+    assert [c.text for c in txt_chunks] == splitter.split_text(txt_content)
+    assert all(c.metadata.page_start is None and c.metadata.page_end is None for c in txt_chunks)
 
 
 # ---------------------------------------------------------------------------
