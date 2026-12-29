@@ -12,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.core.FileAppender;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.paylite.merchantaccess.filter.CorrelationIdFilter;
@@ -22,6 +23,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
@@ -94,9 +96,9 @@ class RegistrationFoundationIntegrationTest {
     emailLog = Path.of(appender.getFile()).toAbsolutePath().normalize();
     Path isolatedRoot = Path.of(System.getProperty("java.io.tmpdir"), "paylite-email-tests")
         .toAbsolutePath().normalize();
-    assertThat(emailLog.getParent().getParent()).isEqualTo(isolatedRoot);
+    assertThat(emailLog.getParent()).hasParentRaw(isolatedRoot);
     assertThat(UUID.fromString(emailLog.getParent().getFileName().toString())).isNotNull();
-    assertThat(emailLog.getFileName().toString()).isEqualTo("emails.log");
+    assertThat(emailLog.getFileName()).hasToString("emails.log");
     assertThat(emailLog).isRegularFile();
   }
 
@@ -119,14 +121,14 @@ class RegistrationFoundationIntegrationTest {
           .as(code).isEqualTo("#/components/schemas/ApiProblem");
     }
     var problem = docs.at("/components/schemas/ApiProblem");
-    assertThat(problem.path("required").valueStream().map(node -> node.asText()).toList())
+    assertThat(problem.path("required").valueStream().map(JsonNode::asText).toList())
         .containsExactlyInAnyOrder("type", "title", "status", "detail", "instance", "code", "correlationId");
     assertThat(problem.at("/properties/fieldErrors/additionalProperties/type").asText()).isEqualTo("string");
     var health = paths.path("/api/health").path("get");
     assertThat(health.path("security").isEmpty()).isTrue();
     assertThat(OpenApiContract.resolve(docs, health.at("/responses/200/content/application~1json/schema"))
         .path("type").asText()).isEqualTo("object");
-    for (String action : List.of("login", "refresh", "logout")) {
+    for (String action : List.of("login", "logout")) {
       var operation = paths.path("/api/v1/auth/" + action).path("post");
       assertThat(operation.path("security").isEmpty()).isTrue();
       var auth = operation.path("responses");
@@ -136,7 +138,7 @@ class RegistrationFoundationIntegrationTest {
     }
     assertThat(OpenApiContract.resolve(docs, paths.path("/api/v1/auth/login").at("/post/responses/401")).path("description").asText())
         .contains("INVALID_CREDENTIALS");
-    assertThat(OpenApiContract.resolve(docs, paths.path("/api/v1/auth/refresh").at("/post/responses/401")).path("description").asText())
+    assertThat(OpenApiContract.resolve(docs, paths.path("/api/v1/auth/browser/refresh").at("/post/responses/401")).path("description").asText())
         .contains("INVALID_REFRESH_TOKEN");
     assertThat(paths.path("/api/v1/auth/logout").at("/post/responses/204/content").isMissingNode()).isTrue();
   }
@@ -149,7 +151,7 @@ class RegistrationFoundationIntegrationTest {
           .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
           .andExpect(jsonPath("$.code").value("INVALID_TOKEN"));
     }
-    for (String path : List.of(REGISTER_URL, "/api/v1/auth/login", "/api/v1/auth/refresh", "/api/v1/auth/logout")) {
+    for (String path : List.of(REGISTER_URL, "/api/v1/auth/login", "/api/v1/auth/logout")) {
       mvc.perform(post(path).contentType(MediaType.TEXT_PLAIN).content("unsupported"))
           .andExpect(status().isUnsupportedMediaType())
           .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
@@ -253,17 +255,19 @@ class RegistrationFoundationIntegrationTest {
       return invocation.callRealMethod();
     }).when(passwordEncoder).encode(PASSWORD);
 
-    ExecutorService workers = Executors.newFixedThreadPool(2);
     Attempt first;
     Attempt second;
-    try {
+    try (ExecutorService workers = Executors.newFixedThreadPool(2)) {
       Future<Attempt> firstResult = workers.submit(() -> submit(merchant, admin, firstId));
       Future<Attempt> secondResult = workers.submit(() ->
           submit(otherMerchant.toUpperCase(Locale.ROOT), otherAdmin.toUpperCase(Locale.ROOT), secondId));
-      first = firstResult.get(25, TimeUnit.SECONDS);
-      second = secondResult.get(25, TimeUnit.SECONDS);
-    } finally {
-      workers.shutdownNow();
+      try {
+        first = firstResult.get(25, TimeUnit.SECONDS);
+        second = secondResult.get(25, TimeUnit.SECONDS);
+      } finally {
+        firstResult.cancel(true);
+        secondResult.cancel(true);
+      }
     }
 
     assertThat(List.of(first.status(), second.status())).containsExactlyInAnyOrder(201, 409);
@@ -354,8 +358,11 @@ class RegistrationFoundationIntegrationTest {
   }
 
   private String correlationFromError(String incoming) throws Exception {
+    // Remove the final brace so the request exercises the JSON parse error path.
+    String validBody = mapper.createObjectNode().put("password", PASSWORD).toString();
+    String truncatedBody = validBody.substring(0, validBody.length() - 1);
     var request = post(REGISTER_URL).contentType(MediaType.APPLICATION_JSON)
-        .content("{\"password\":\"" + PASSWORD + "\"");
+        .content(truncatedBody);
     if (incoming != null) {
       request.header(HEADER_NAME, incoming);
     }
@@ -364,7 +371,8 @@ class RegistrationFoundationIntegrationTest {
         .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
         .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
         .andReturn().getResponse();
-    String returned = response.getHeader(HEADER_NAME);
+    String returned = Objects.requireNonNull(
+        response.getHeader(HEADER_NAME), "Missing correlation ID header");
     assertThat(UUID.fromString(returned).toString()).isEqualTo(returned);
     assertThat(mapper.readTree(response.getContentAsString()).get("correlationId").asText())
         .isEqualTo(returned);
@@ -398,8 +406,9 @@ class RegistrationFoundationIntegrationTest {
   }
 
   private String hashFor(String admin) {
-    return jdbc.queryForObject("SELECT password_hash FROM MERCHANT_ACCESS.USERS WHERE email = ?",
-        String.class, admin);
+    return Objects.requireNonNull(
+        jdbc.queryForObject("SELECT password_hash FROM MERCHANT_ACCESS.USERS WHERE email = ?",
+            String.class, admin), "Missing administrator password hash");
   }
 
   private int successAudits(String correlation) {
@@ -408,8 +417,9 @@ class RegistrationFoundationIntegrationTest {
   }
 
   private int count(String table, String predicate, Object... args) {
-    return jdbc.queryForObject("SELECT COUNT(*) FROM MERCHANT_ACCESS." + table + " WHERE " + predicate,
-        Integer.class, args);
+    return Objects.requireNonNull(
+        jdbc.queryForObject("SELECT COUNT(*) FROM MERCHANT_ACCESS." + table + " WHERE " + predicate,
+            Integer.class, args), "Missing row count for " + table);
   }
 
   private void assertNoSecrets(String sink, String... secrets) {

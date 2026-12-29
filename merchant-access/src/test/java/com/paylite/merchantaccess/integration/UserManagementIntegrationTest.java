@@ -47,11 +47,13 @@ import java.time.temporal.ChronoUnit;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -60,6 +62,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.autoconfigure.web.servlet.MockMvcPrint;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -102,6 +105,7 @@ class UserManagementIntegrationTest {
   @Autowired
   private ObjectMapper json;
   @Autowired
+  @Qualifier("clock")
   private Clock clock;
   @Autowired
   private JdbcTemplate jdbc;
@@ -141,18 +145,7 @@ class UserManagementIntegrationTest {
         .andExpect(status().isCreated()).andExpect(header().string(HEADER_NAME, correlation))
         .andReturn().getResponse();
     JsonNode payload = json.readTree(response.getContentAsByteArray());
-    assertThat(payload.propertyStream().map(Map.Entry::getKey).toList()).containsExactlyInAnyOrder(
-        "userId", "merchantId", "fullName", "email", "role", "enabled", "createdAt", "updatedAt");
-    assertThat(payload.path("createdAt").asText()).endsWith("Z");
-    assertThat(payload.path("updatedAt").asText()).endsWith("Z");
-    UserView staff = json.treeToValue(payload, UserView.class);
-    assertThat(staff.merchantId()).isEqualTo(team.merchant().getId());
-    assertThat(staff.fullName()).isEqualTo("Team member");
-    assertThat(staff.email()).isEqualTo(email);
-    assertThat(staff.role()).isEqualTo(MERCHANT_STAFF);
-    assertThat(staff.enabled()).isTrue();
-    assertThat(staff.createdAt()).isBetween(lowerBound, clock.instant());
-    assertThat(staff.updatedAt()).isEqualTo(staff.createdAt());
+    UserView staff = assertCreatedStaff(payload, team, email, lowerBound);
     String storedHash = stored(staff.userId()).getPasswordHash();
     assertThat(storedHash.startsWith("$2a$12$") && encoder.matches(PASSWORD, storedHash)).isTrue();
     assertThat(activeSessions(staff.userId())).isZero();
@@ -168,14 +161,31 @@ class UserManagementIntegrationTest {
     var appender = (FileAppender<?>) logger.getAppender("EMAIL_FILE");
     assertThat(appender.isStarted()).isTrue();
     Path emailLog = Path.of(appender.getFile()).toAbsolutePath().normalize();
-    assertThat(emailLog.getParent().getParent())
-        .isEqualTo(Path.of(System.getProperty("java.io.tmpdir"), "paylite-email-tests").toAbsolutePath().normalize());
+    assertThat(emailLog.getParent())
+        .hasParentRaw(Path.of(System.getProperty("java.io.tmpdir"), "paylite-email-tests").toAbsolutePath().normalize());
     String emails = Files.readString(emailLog);
     assertThat(emails).doesNotContain(email, admin.email());
     String observed = emails + output.getAll() + response.getContentAsString() + audits(correlation);
     for (String secret : List.of(PASSWORD, storedHash, pair.accessToken(), pair.refreshToken(), team.bearer())) {
       assertFalse(observed.contains(secret), "A sensitive value appeared in a response, log or audit");
     }
+  }
+
+  private UserView assertCreatedStaff(JsonNode payload, Team team, String email, Instant lowerBound)
+      throws Exception {
+    assertThat(payload.propertyStream().map(Map.Entry::getKey).toList()).containsExactlyInAnyOrder(
+        "userId", "merchantId", "fullName", "email", "role", "enabled", "createdAt", "updatedAt");
+    assertThat(payload.path("createdAt").asText()).endsWith("Z");
+    assertThat(payload.path("updatedAt").asText()).endsWith("Z");
+    UserView staff = json.treeToValue(payload, UserView.class);
+    assertThat(staff.merchantId()).isEqualTo(team.merchant().getId());
+    assertThat(staff.fullName()).isEqualTo("Team member");
+    assertThat(staff.email()).isEqualTo(email);
+    assertThat(staff.role()).isEqualTo(MERCHANT_STAFF);
+    assertThat(staff.enabled()).isTrue();
+    assertThat(staff.createdAt()).isBetween(lowerBound, clock.instant());
+    assertThat(staff.updatedAt()).isEqualTo(staff.createdAt());
+    return staff;
   }
 
   @Test
@@ -249,8 +259,10 @@ class UserManagementIntegrationTest {
     var accepted = createBody(longEmail(254), MERCHANT_STAFF);
     userView(perform(post(USERS), team.bearer(), accepted, correlation()), 201);
     problem(create(team, email(), PLATFORM_ADMIN, correlation()), 403, "ROLE_ASSIGNMENT_FORBIDDEN");
+    // Deliberately send only the opening brace to exercise malformed JSON handling.
+    String incompleteObject = String.valueOf('{');
     problem(mvc.perform(authorize(post(USERS), team.bearer(), correlation())
-        .contentType(MediaType.APPLICATION_JSON).content("{")), 400, "VALIDATION_ERROR");
+        .contentType(MediaType.APPLICATION_JSON).content(incompleteObject)), 400, "VALIDATION_ERROR");
     String valid = json.writeValueAsString(createBody(email(), MERCHANT_STAFF));
     problem(mvc.perform(authorize(post(USERS), team.bearer(), correlation())
         .contentType(MediaType.APPLICATION_JSON).content(valid + " {}")), 400, "VALIDATION_ERROR");
@@ -712,8 +724,15 @@ class UserManagementIntegrationTest {
     User second = account(team.merchant(), MERCHANT_STAFF);
     User third = account(team.merchant(), MERCHANT_STAFF);
     team();
-    var ids = List.of(team.actor().getId(), second.getId(), third.getId()).stream().map(UUID::toString).sorted().toList();
+    var ids = Stream.of(team.actor().getId(), second.getId(), third.getId())
+        .map(UUID::toString).sorted().toList();
 
+    assertDefaultPage(team, ids);
+    assertStablePageOrder(team, ids);
+    assertOutOfRangePages(team);
+  }
+
+  private void assertDefaultPage(Team team, List<String> ids) throws Exception {
     var defaults = page(team, Map.of());
     assertThat(defaults.path("page").asInt()).isZero();
     assertThat(defaults.path("size").asInt()).isEqualTo(20);
@@ -721,7 +740,9 @@ class UserManagementIntegrationTest {
     assertThat(defaults.path("totalPages").asInt()).isOne();
     assertPageFlags(defaults, true, true);
     assertThat(ids(defaults)).containsExactlyElementsOf(ids);
+  }
 
+  private void assertStablePageOrder(Team team, List<String> ids) throws Exception {
     var first = page(team, Map.of("page", "0", "size", "2", "sort", "fullName,desc"));
     var next = page(team, Map.of("size", "2", "page", "1", "sort", "fullName,desc"));
     assertPageFlags(first, true, false);
@@ -738,6 +759,9 @@ class UserManagementIntegrationTest {
 
     var emailAsc = ids(page(team, Map.of("sort", "email,asc")));
     assertThat(ids(page(team, Map.of("sort", "email,desc")))).containsExactlyElementsOf(emailAsc.reversed());
+  }
+
+  private void assertOutOfRangePages(Team team) throws Exception {
     var empty = page(team, Map.of("page", "5", "size", "2"));
     assertThat(ids(empty)).isEmpty();
     assertThat(empty.path("totalElements").asInt()).isEqualTo(3);
@@ -773,7 +797,8 @@ class UserManagementIntegrationTest {
         }
         var response = problem(mvc.perform(request), status, status == 401 ? "INVALID_TOKEN" : "ACCESS_DENIED")
             .andReturn().getResponse();
-        String effective = response.getHeader(HEADER_NAME);
+        String effective = Objects.requireNonNull(
+            response.getHeader(HEADER_NAME), "Missing correlation ID header");
         assertThat(effective).isEqualTo(input.equals(safe) ? safe : UUID.fromString(effective).toString());
         assertThat(json.readTree(response.getContentAsByteArray()).required("correlationId").asText())
             .isEqualTo(effective);
@@ -869,9 +894,9 @@ class UserManagementIntegrationTest {
   }
 
   private int activeSessions(UUID id) {
-    return jdbc.queryForObject("""
+    return Objects.requireNonNull(jdbc.queryForObject("""
         SELECT COUNT(*) FROM merchant_access.refresh_tokens WHERE user_id = ? AND revoked_at IS NULL
-        """, Integer.class, id);
+        """, Integer.class, id), "Missing session count");
   }
 
   private User stored(UUID id) {
@@ -905,7 +930,7 @@ class UserManagementIntegrationTest {
   }
 
   private ResultActions refresh(TokenPair session) throws Exception {
-    return perform(post("/api/v1/auth/refresh"), null, Map.of("refreshToken", session.refreshToken()), correlation());
+    return mvc.perform(BrowserSessionRequests.restore(session.refreshToken(), correlation()));
   }
 
   private ResultActions perform(MockHttpServletRequestBuilder request, String bearer, Map<String, ?> body, String id)
@@ -935,7 +960,7 @@ class UserManagementIntegrationTest {
   }
 
   private TokenPair pair(ResultActions actions) throws Exception {
-    return json.treeToValue(payload(actions.andExpect(status().isOk())), TokenPair.class);
+    return BrowserSessionRequests.pair(json, actions);
   }
 
   private Team team() {
@@ -947,7 +972,7 @@ class UserManagementIntegrationTest {
   }
 
   private User account(Merchant merchant, RoleType role) {
-    return transactions.execute(tx -> users.save(new User(merchant, roles.findByName(role).orElseThrow(),
+    return transactions.execute(ignored -> users.save(new User(merchant, roles.findByName(role).orElseThrow(),
         email(), hash, "Same fixture name", FIXTURE_TIME)));
   }
 
@@ -978,11 +1003,12 @@ class UserManagementIntegrationTest {
     var owner = new CompletableFuture<Long>();
     var release = new CountDownLatch(1);
     try (var pool = Executors.newFixedThreadPool(2)) {
-      var winner = pool.submit(() -> transactions.executeWithoutResult(transaction -> {
+      var winner = pool.submit(() -> transactions.executeWithoutResult(ignored -> {
         try {
           merchants.findByIdForUpdate(merchantId).orElseThrow();
           first.run();
-          owner.complete(jdbc.queryForObject("SELECT SESSION_ID()", Long.class));
+          owner.complete(Objects.requireNonNull(
+              jdbc.queryForObject("SELECT SESSION_ID()", Long.class), "Missing H2 session ID"));
           assertThat(release.await(12, TimeUnit.SECONDS)).isTrue();
         } catch (Exception | AssertionError failure) {
           owner.completeExceptionally(failure);
@@ -996,12 +1022,13 @@ class UserManagementIntegrationTest {
           return null;
         });
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8);
-        // H2 reports row-lock blockers by session ID. Its unique index can instead wait inside the write.
-        while (jdbc.queryForObject("""
-            SELECT COUNT(*) FROM INFORMATION_SCHEMA.SESSIONS
-            WHERE SESSION_ID NOT IN (SESSION_ID(), ?)
-              AND (BLOCKER_ID = ? OR UPPER(EXECUTING_STATEMENT) LIKE ?)
-            """, Integer.class, blockingSession, blockingSession, competingWrite) == 0) {
+        // H2 reports row-lock blockers by session ID. A unique index can also delay a competing statement.
+        while (Objects.requireNonNull(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM INFORMATION_SCHEMA.SESSIONS
+                WHERE SESSION_ID NOT IN (SESSION_ID(), ?)
+                  AND (BLOCKER_ID = ? OR UPPER(EXECUTING_STATEMENT) LIKE ?)
+                """, Integer.class, blockingSession, blockingSession, competingWrite),
+            "Missing H2 session count") == 0) {
           if (contender.isDone()) {
             contender.get();
             throw new AssertionError("Competing request did not wait on the winning transaction");

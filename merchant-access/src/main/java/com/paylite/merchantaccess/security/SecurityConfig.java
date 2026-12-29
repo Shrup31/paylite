@@ -70,8 +70,11 @@ public class SecurityConfig {
     var paths = PathPatternRequestMatcher.withDefaults();
     var tokenExchanges = new OrRequestMatcher(
         paths.matcher(HttpMethod.POST, "/api/v1/auth/login"),
-        paths.matcher(HttpMethod.POST, "/api/v1/auth/refresh"),
-        paths.matcher(HttpMethod.POST, "/api/v1/auth/logout")
+        paths.matcher(HttpMethod.POST, "/api/v1/auth/logout"),
+        paths.matcher(HttpMethod.POST, "/api/v1/auth/browser/login"),
+        paths.matcher(HttpMethod.POST, "/api/v1/auth/browser/refresh"),
+        paths.matcher(HttpMethod.POST, "/api/v1/auth/browser/activity"),
+        paths.matcher(HttpMethod.POST, "/api/v1/auth/browser/logout")
     );
     var approvalRoutes = new OrRequestMatcher(
         paths.matcher(HttpMethod.POST, "/api/v1/platform/merchants/{merchantId}/approve"),
@@ -95,7 +98,8 @@ public class SecurityConfig {
 
     http
 
-        // This stage uses a stateless JSON API.
+        // Bearer APIs do not use cookies. BrowserSessionController requires a same-origin
+        // custom header for every cookie exchange, including login and logout.
         .csrf(AbstractHttpConfigurer::disable)
 
         .formLogin(AbstractHttpConfigurer::disable)

@@ -18,37 +18,62 @@ public class AuthController implements AuthenticationApi {
   private final AuthenticationService authentication;
   private final RequestValidator validator;
 
-  public AuthController(AuthenticationService authentication, RequestValidator validator) {
+  public AuthController(
+      AuthenticationService authentication,
+      RequestValidator validator
+  ) {
     this.authentication = authentication;
     this.validator = validator;
   }
 
   @Override
-  public ResponseEntity<TokenPair> login(LoginRequest request, String xCorrelationId) {
-    var input = new com.paylite.merchantaccess.dto.request.LoginRequest(request.getEmail(), request.getPassword());
+  public ResponseEntity<TokenPair> login(
+      LoginRequest request,
+      String xCorrelationId
+  ) {
+
+    var input =
+        new com.paylite.merchantaccess.dto.request.LoginRequest(
+            request.getEmail(),
+            request.getPassword()
+        );
+
     var pair = authentication.login(validator.validate(input))
-        .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, ErrorCode.INVALID_CREDENTIALS,
-            "Invalid credentials"));
+        .orElseThrow(() ->
+            new ApiException(
+                HttpStatus.UNAUTHORIZED,
+                ErrorCode.INVALID_CREDENTIALS,
+                "Invalid credentials"
+            )
+        );
+
     return tokenResponse(pair);
   }
 
   @Override
-  public ResponseEntity<TokenPair> refreshTokens(RefreshTokenRequest request, String xCorrelationId) {
-    var pair = authentication.refresh(request.getRefreshToken())
-        .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, ErrorCode.INVALID_REFRESH_TOKEN,
-            "Invalid refresh token"));
-    return tokenResponse(pair);
-  }
+  public ResponseEntity<Void> logout(
+      RefreshTokenRequest request,
+      String xCorrelationId
+  ) {
 
-  @Override
-  public ResponseEntity<Void> logout(RefreshTokenRequest request, String xCorrelationId) {
     authentication.logout(request.getRefreshToken());
+
     return ResponseEntity.noContent().build();
   }
 
-  private static ResponseEntity<TokenPair> tokenResponse(com.paylite.merchantaccess.dto.response.TokenPair pair) {
-    return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new TokenPair(
-        pair.accessToken(), pair.refreshToken(), TokenPair.TokenTypeEnum.fromValue(pair.tokenType()),
-        pair.expiresIn()));
+  private static ResponseEntity<TokenPair> tokenResponse(
+      com.paylite.merchantaccess.dto.response.TokenPair pair
+  ) {
+
+    return ResponseEntity.ok()
+        .cacheControl(CacheControl.noStore())
+        .body(
+            new TokenPair(
+                pair.accessToken(),
+                pair.refreshToken(),
+                TokenPair.TokenTypeEnum.fromValue(pair.tokenType()),
+                pair.expiresIn()
+            )
+        );
   }
 }

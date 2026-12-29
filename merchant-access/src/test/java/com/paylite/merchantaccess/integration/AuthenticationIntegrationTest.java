@@ -263,10 +263,12 @@ class AuthenticationIntegrationTest {
         .containsEntry("target_id", user.getId()).containsEntry("details", "FAILURE_THRESHOLD"));
     assertThat(users.findById(user.getId()).orElseThrow().getLockedUntil()).isEqualTo(START.plusSeconds(900));
     clock.set(START.plusSeconds(900));
-    pair(login(user.getEmail(), PASSWORD, correlation()));
+    var fresh = pair(login(user.getEmail(), PASSWORD, correlation()));
     assertThat(failedAttempts(user)).isZero();
     assertThat(users.findById(user.getId()).orElseThrow().getLockedUntil()).isNull();
-    pair(exchange("refresh", initial.refreshToken(), correlation()));
+    // Unlocking permits a new login. The original session reached its own idle limit.
+    problem(exchange("refresh", initial.refreshToken(), correlation()), 401, "INVALID_REFRESH_TOKEN");
+    pair(exchange("refresh", fresh.refreshToken(), correlation()));
   }
 
   @Test
@@ -417,7 +419,10 @@ class AuthenticationIntegrationTest {
     assertTrue(first.refreshToken().matches("[A-Za-z0-9_-]{43}"), "Unexpected opaque token encoding");
     var predecessor = token(first.refreshToken());
     assertTrue(predecessor.getTokenHash().matches("[0-9a-f]{64}"), "Unexpected persisted hash encoding");
-    assertThat(predecessor.getExpiresAt()).isEqualTo(START.plus(Duration.ofDays(7)));
+    assertThat(predecessor.getExpiresAt()).isEqualTo(START.plus(Duration.ofHours(10)));
+    // Simulate an otherwise active session close to its fixed deadline.
+    jdbc.update("UPDATE merchant_access.refresh_tokens SET last_activity_at = ? WHERE id = ?",
+        java.sql.Timestamp.from(predecessor.getExpiresAt().minusSeconds(40)), predecessor.getId());
     clock.set(predecessor.getExpiresAt().minusSeconds(20));
     var second = pair(exchange("refresh", first.refreshToken(), correlation()));
     var successor = token(second.refreshToken());
@@ -544,6 +549,10 @@ class AuthenticationIntegrationTest {
   }
 
   private ResultActions exchangeWithInvalidBearer(String operation, Map<String, String> body) throws Exception {
+    if ("refresh".equals(operation)) {
+      return mvc.perform(BrowserSessionRequests.restore(body.get("refreshToken"), correlation())
+          .header(HttpHeaders.AUTHORIZATION, "Bearer invalid"));
+    }
     return mvc.perform(post(AUTH + operation).header(HttpHeaders.AUTHORIZATION, "Bearer invalid")
         .accept(MediaType.APPLICATION_JSON).contentType(MediaType.APPLICATION_JSON)
         .content(json.writeValueAsBytes(body)));
@@ -561,9 +570,9 @@ class AuthenticationIntegrationTest {
     problem(postJson("login", Map.of("email", email), correlation()), 400, "VALIDATION_ERROR");
     problem(postJson("login", Map.of("email", email, "password", PASSWORD, "role", "PLATFORM_ADMIN"),
         correlation()), 400, "VALIDATION_ERROR");
-    problem(exchange("refresh", "", correlation()), 400, "VALIDATION_ERROR");
-    problem(exchange("refresh", "x".repeat(257), correlation()), 400, "VALIDATION_ERROR");
-    problem(postJson("refresh", Map.of("refreshToken", true), correlation()), 400, "VALIDATION_ERROR");
+    problem(exchange("refresh", "", correlation()), 401, "INVALID_REFRESH_TOKEN");
+    problem(exchange("refresh", "x".repeat(257), correlation()), 401, "INVALID_REFRESH_TOKEN");
+    problem(postJson("logout", Map.of("refreshToken", true), correlation()), 400, "VALIDATION_ERROR");
     problem(postJson("logout", Map.of(), correlation()), 400, "VALIDATION_ERROR");
     problem(exchange("refresh", "unknown-token", correlation()), 401, "INVALID_REFRESH_TOKEN");
   }
@@ -645,11 +654,169 @@ class AuthenticationIntegrationTest {
     return jwt.serialize();
   }
 
+  private record BrowserLogin(String refresh, String ref, String jwt) {
+
+    @Override
+    public String toString() {
+      return "BrowserLogin[REDACTED]";
+    }
+  }
+
+  private BrowserLogin browserLogin(User user) throws Exception {
+    var result = mvc.perform(post(AUTH + "browser/login").header("X-PayLite-Browser", "1")
+            .header("Sec-Fetch-Site", "same-origin").contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(Map.of("email", user.getEmail(), "password", PASSWORD))))
+        .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+        .andExpect(jsonPath("$.refreshToken").doesNotExist())
+        .andExpect(jsonPath("$.expiresIn").value(300))
+        .andExpect(jsonPath("$.idleRemainingMs").value(900000))
+        .andExpect(jsonPath("$.absoluteRemainingMs").value(36000000))
+        .andReturn().getResponse();
+    String setCookie = result.getHeader(HttpHeaders.SET_COOKIE);
+    assertTrue(setCookie.contains("HttpOnly") && setCookie.contains("Secure")
+        && setCookie.contains("SameSite=Strict") && setCookie.contains("Path=/gateway/merchant/api/v1/auth/browser"));
+    var body = json.readTree(result.getContentAsByteArray());
+    return new BrowserLogin(cookieValue(setCookie), body.get("sessionRef").asText(), body.get("accessToken").asText());
+  }
+
+  private static String cookieValue(String cookie) {
+    assertTrue(cookie.startsWith("PAYLITE_RT="));
+    return cookie.substring("PAYLITE_RT=".length(), cookie.indexOf(';'));
+  }
+
+  private ResultActions browser(String action, String secret, String session) throws Exception {
+    var request = post(AUTH + "browser/" + action).header("X-PayLite-Browser", "1")
+        .cookie(new jakarta.servlet.http.Cookie("PAYLITE_RT", secret));
+    if (session != null) {
+      request.header("X-PayLite-Session", session);
+    }
+    return mvc.perform(request);
+  }
+
+  @Test
+  void repeatedReloadReusesJwtAndKeepsIdleDeadlineAndCookie() throws Exception {
+    User user = fixture(RoleType.MERCHANT_ADMIN, MerchantStatus.ACTIVE, true);
+    var login = browserLogin(user);
+    for (int seconds : List.of(5, 10, 60, 275)) {
+      clock.set(START.plusSeconds(seconds));
+      var response = browser("refresh", login.refresh(), null).andExpect(status().isOk())
+          .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
+          .andExpect(jsonPath("$.refreshToken").doesNotExist())
+          .andExpect(jsonPath("$.expiresIn").value(300 - seconds))
+          .andExpect(jsonPath("$.idleRemainingMs").value((900 - seconds) * 1000))
+          .andReturn().getResponse();
+      assertTrue(login.jwt().equals(json.readTree(response.getContentAsByteArray()).get("accessToken").asText()));
+    }
+    assertThat(tokenCount(user)).isOne();
+    assertThat(token(login.refresh()).getLastActivityAt()).isEqualTo(START);
+  }
+
+  @Test
+  void noRenewalUntilDemandAndReplayCannotRestore() throws Exception {
+    User user = fixture(RoleType.MERCHANT_ADMIN, MerchantStatus.ACTIVE, true);
+    var login = browserLogin(user);
+    clock.set(START.plusSeconds(270));
+    var response = browser("refresh", login.refresh(), login.ref()).andExpect(status().isOk())
+        .andExpect(jsonPath("$.expiresIn").value(300))
+        .andExpect(jsonPath("$.sessionRef").value(login.ref()))
+        .andExpect(jsonPath("$.refreshToken").doesNotExist()).andReturn().getResponse();
+    String next = cookieValue(response.getHeader(HttpHeaders.SET_COOKIE));
+    assertFalse(next.equals(login.refresh()));
+    assertThat(token(login.refresh()).isRevoked()).isTrue();
+    assertThat(token(next).getLastActivityAt()).isEqualTo(START.plusSeconds(270));
+    assertThat(token(next).getExpiresAt()).isEqualTo(START.plusSeconds(36000));
+    problem(browser("refresh", login.refresh(), null), 401, "INVALID_REFRESH_TOKEN");
+    browser("refresh", next, null).andExpect(status().isOk());
+    assertThat(tokenCount(user)).isEqualTo(2);
+  }
+
+  @Test
+  void passiveRestoreAfterExpiryCannotExtendIdleOrCreateAnOverlongJwt() throws Exception {
+    var login = browserLogin(fixture(RoleType.MERCHANT_STAFF, MerchantStatus.ACTIVE, true));
+    clock.set(START.plusSeconds(850));
+    var response = browser("refresh", login.refresh(), null).andExpect(status().isOk())
+        .andExpect(jsonPath("$.expiresIn").value(50))
+        .andExpect(jsonPath("$.idleRemainingMs").value(50000)).andReturn().getResponse();
+    String next = cookieValue(response.getHeader(HttpHeaders.SET_COOKIE));
+    assertThat(token(next).getLastActivityAt()).isEqualTo(START);
+    clock.set(START.plusSeconds(900));
+    problem(browser("refresh", next, null), 401, "INVALID_REFRESH_TOKEN");
+    problem(browser("activity", next, login.ref()), 401, "INVALID_REFRESH_TOKEN");
+  }
+
+  @Test
+  void activityUpdatesOnlyTheRightSessionAndNeverMintsOrExtendsAbsoluteExpiry() throws Exception {
+    User user = fixture(RoleType.MERCHANT_ADMIN, MerchantStatus.ACTIVE, true);
+    var login = browserLogin(user);
+    var independent = browserLogin(user);
+    clock.set(START.plusSeconds(899));
+    problem(browser("activity", login.refresh(), independent.ref()), 401, "INVALID_REFRESH_TOKEN");
+    problem(browser("logout", login.refresh(), independent.ref()), 401, "INVALID_REFRESH_TOKEN");
+    problem(browser("refresh", login.refresh(), independent.ref()), 401, "INVALID_REFRESH_TOKEN");
+    browser("activity", login.refresh(), login.ref()).andExpect(status().isNoContent())
+        .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE));
+    assertThat(tokenCount(user)).isEqualTo(2);
+    assertThat(token(login.refresh()).getLastActivityAt()).isEqualTo(START.plusSeconds(899));
+    assertThat(token(independent.refresh()).getLastActivityAt()).isEqualTo(START);
+    clock.set(START.plusSeconds(900));
+    problem(browser("refresh", independent.refresh(), null), 401, "INVALID_REFRESH_TOKEN");
+    for (int seconds = 1600; seconds < 36000; seconds += 800) {
+      clock.set(START.plusSeconds(seconds));
+      browser("activity", login.refresh(), login.ref()).andExpect(status().isNoContent());
+    }
+    clock.set(START.plusSeconds(35980));
+    var response = browser("refresh", login.refresh(), login.ref()).andExpect(status().isOk())
+        .andExpect(jsonPath("$.expiresIn").value(20)).andReturn().getResponse();
+    String next = cookieValue(response.getHeader(HttpHeaders.SET_COOKIE));
+    clock.set(START.plusSeconds(36000));
+    problem(browser("refresh", next, login.ref()), 401, "INVALID_REFRESH_TOKEN");
+    problem(browser("activity", next, login.ref()), 401, "INVALID_REFRESH_TOKEN");
+  }
+
+  @Test
+  void browserLogoutClearsCookieAndRevokesCachedSession() throws Exception {
+    var login = browserLogin(fixture(RoleType.MERCHANT_STAFF, MerchantStatus.ACTIVE, true));
+    var response = browser("logout", login.refresh(), login.ref()).andExpect(status().isNoContent())
+        .andReturn().getResponse();
+    assertTrue(response.getHeader(HttpHeaders.SET_COOKIE).contains("Max-Age=0"));
+    assertThat(token(login.refresh()).isRevoked()).isTrue();
+    problem(browser("refresh", login.refresh(), null), 401, "INVALID_REFRESH_TOKEN");
+  }
+
+  @Test
+  void browserEndpointsRequireSameOriginCustomHeader() throws Exception {
+    problem(mvc.perform(post(AUTH + "browser/refresh")), 403, "ACCESS_DENIED");
+    problem(mvc.perform(post(AUTH + "browser/refresh").header("X-PayLite-Browser", "1")
+        .header("Sec-Fetch-Site", "cross-site")), 403, "ACCESS_DENIED");
+    problem(mvc.perform(post(AUTH + "browser/login").contentType(MediaType.APPLICATION_JSON)
+            .content(json.writeValueAsBytes(Map.of("email", "x@example.com", "password", PASSWORD)))),
+        403, "ACCESS_DENIED");
+    problem(browser("refresh", "bad", null), 401, "INVALID_REFRESH_TOKEN");
+  }
+
+  @Test
+  void cacheDoesNotOverrideRoleChangeOrSuspension() throws Exception {
+    User user = fixture(RoleType.MERCHANT_ADMIN, MerchantStatus.ACTIVE, true);
+    var login = browserLogin(user);
+    tx.executeWithoutResult(status -> users.findById(user.getId()).orElseThrow()
+        .changeRole(roles.findByName(RoleType.MERCHANT_STAFF).orElseThrow(), START));
+    var response = browser("refresh", login.refresh(), null).andExpect(status().isOk()).andReturn().getResponse();
+    String next = cookieValue(response.getHeader(HttpHeaders.SET_COOKIE));
+    var jwt = json.readTree(response.getContentAsByteArray()).get("accessToken").asText();
+    assertThat(jwtDecoder.decode(jwt).getClaimAsString("role")).isEqualTo("MERCHANT_STAFF");
+    tx.executeWithoutResult(status -> merchants.findById(user.getMerchant().getId()).orElseThrow()
+        .changeStatus(MerchantStatus.SUSPENDED, START));
+    problem(browser("refresh", next, null), 401, "INVALID_REFRESH_TOKEN");
+  }
+
   private ResultActions login(String email, String password, String id) throws Exception {
     return postJson("login", Map.of("email", email, "password", password), id);
   }
 
   private ResultActions exchange(String operation, String token, String id) throws Exception {
+    if ("refresh".equals(operation)) {
+      return mvc.perform(BrowserSessionRequests.restore(token, id));
+    }
     return postJson(operation, Map.of("refreshToken", token), id);
   }
 
@@ -663,9 +830,9 @@ class AuthenticationIntegrationTest {
   }
 
   private TokenPair pair(ResultActions result) throws Exception {
-    var response = result.andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
-        .andExpect(jsonPath("$.tokenType").value("Bearer")).andReturn().getResponse();
-    return json.readValue(response.getContentAsByteArray(), TokenPair.class);
+    result.andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
+        .andExpect(jsonPath("$.tokenType").value("Bearer"));
+    return BrowserSessionRequests.pair(json, result);
   }
 
   private static ResultActions problem(ResultActions result, int statusCode, String code) throws Exception {
